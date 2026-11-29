@@ -244,8 +244,14 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+      # マージ後に既定ブランチで起動する workflow（ファイル名または .github/workflows/xxx.yml のパスのJSON配列、通常は []）。
+      # ジョブの if は env を参照できないため、dispatch ジョブの起動判定に使えるよう、この1か所に置く。
+      post_merge_workflows: '[]'
     steps:
       - name: Merge verified Dependabot updates
+        id: merge
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CANDIDATES: ${{ needs.verify.outputs.candidates }}
@@ -271,6 +277,7 @@ jobs:
               return current;
             };
             // 先にマージしたPRでbaseが進んでも、headが同じで競合が無ければ、この実行の中でマージする。
+            let merged = false;
             for (const candidate of candidates) {
               const pr = await settle(candidate.number);
               if (pr.state !== 'open' || pr.draft || pr.head.sha !== candidate.sha) {
@@ -287,10 +294,59 @@ jobs:
               }
               try {
                 const result = (await github.rest.pulls.merge({owner, repo, pull_number: pr.number, sha: candidate.sha, merge_method: mergeMethod})).data;
+                // 途中で後続の処理が失敗しても、1件以上マージ済みなら dispatch ジョブが起動できるよう、マージ成功の時点で出力する。
+                if (result.merged) {
+                  merged = true;
+                  core.setOutput('merged', 'true');
+                }
                 held(pr, result.merged ? `CI成功後にマージ済み (${result.sha})` : 'GitHubのマージ要件を満たすまで保留');
               } catch (error) {
                 if (![403, 405, 409, 422].includes(error.status)) throw error;
                 held(pr, `GitHubのマージ要件により保留 (${error.status})`);
               }
             }
+            core.setOutput('merged', merged ? 'true' : 'false');
             await core.summary.addHeading('Dependabot auto-merge (merge)').addRaw(report.join('\n') || '対象PRなし').write();
+  # GITHUB_TOKEN によるマージでは既定ブランチの push トリガーのCIが起動しないため、有効なリポジトリだけ、マージ後に workflow_dispatch で起動する。
+  dispatch:
+    needs: merge
+    if: ${{ !cancelled() && needs.merge.outputs.merged == 'true' && needs.merge.outputs.post_merge_workflows != '' && needs.merge.outputs.post_merge_workflows != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch post-merge workflows
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          POST_MERGE_WORKFLOWS: ${{ needs.merge.outputs.post_merge_workflows }}
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const report = [];
+            // 失敗は警告にとどめ、1件の失敗で残りの起動を止めない（マージは済んでいる）。
+            const warn = message => {
+              core.warning(message);
+              report.push(`- ${message}`);
+            };
+            try {
+              // 全トリガーの payload に repository がある。API 呼び出しを使わない。
+              const ref = context.payload.repository?.default_branch;
+              if (!ref) {
+                warn('既定ブランチを payload から取得できなかったため、workflow を起動しない');
+                return;
+              }
+              for (const item of JSON.parse(process.env.POST_MERGE_WORKFLOWS || '[]')) {
+                const workflowId = String(item).split('/').pop();
+                try {
+                  await github.rest.actions.createWorkflowDispatch({owner, repo, workflow_id: workflowId, ref});
+                  report.push(`- 既定ブランチ (${ref}) で ${workflowId} を起動`);
+                } catch (error) {
+                  warn(`${workflowId} を起動できなかった（workflow_dispatch の有無を確認） (${error.status ?? error.message})`);
+                }
+              }
+            } catch (error) {
+              warn(`マージ後の workflow 起動を実行できなかった (${error.status ?? error.message})`);
+            } finally {
+              await core.summary.addHeading('Dependabot auto-merge (dispatch)').addRaw(report.join('\n') || '起動対象なし').write();
+            }
