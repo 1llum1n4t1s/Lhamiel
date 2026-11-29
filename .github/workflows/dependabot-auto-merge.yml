@@ -248,7 +248,7 @@ jobs:
       merged: ${{ steps.merge.outputs.merged }}
       # マージ後に既定ブランチで起動する workflow（ファイル名または .github/workflows/xxx.yml のパスのJSON配列、通常は []）。
       # ジョブの if は env を参照できないため、dispatch ジョブの起動判定に使えるよう、この1か所に置く。
-      post_merge_workflows: '[]'
+      post_merge_workflows: '[".github/workflows/dotnet-build.yml"]'
     steps:
       - name: Merge verified Dependabot updates
         id: merge
