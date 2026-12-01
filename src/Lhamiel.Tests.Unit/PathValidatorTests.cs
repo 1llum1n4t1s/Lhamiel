@@ -1,124 +1,190 @@
 using Lhamiel.Util;
 using Xunit;
+
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// PathValidator のユニットテスト（実装を信用しないエッジケース重視）
+/// PathValidator のテスト。保護フォルダーの照合規則は IsAnyCandidateProtected に固定の集合を渡して確かめ、
+/// IsProtectedDirectory / IsSystemCriticalDirectory は実行環境の特殊フォルダー（Desktop・Windows など）が
+/// 保護対象として組み立てられていることを確かめる。
 /// </summary>
 public class PathValidatorTests
 {
+    private static HashSet<string> Set(params string[] paths) => new(paths, StringComparer.OrdinalIgnoreCase);
+
+    // === IsAnyCandidateProtected（照合規則） ===
+
+    [Fact]
+    public void IsAnyCandidateProtected_ADriveRoot()
+    {
+        // 候補は末尾の区切りを除いた形（C:\ は "C:"）で渡される。
+        Assert.True(PathValidator.IsAnyCandidateProtected(Set("C:"), Set(), matchSubdirectories: false));
+    }
+
+    [Fact]
+    public void IsAnyCandidateProtected_AnExactMatch()
+    {
+        Assert.True(PathValidator.IsAnyCandidateProtected(
+            Set(@"C:\Users\me\Desktop"), Set(@"C:\Users\me\Desktop"), matchSubdirectories: false));
+    }
+
+    [Fact]
+    public void IsAnyCandidateProtected_AnExactMatchInADifferentCase()
+    {
+        Assert.True(PathValidator.IsAnyCandidateProtected(
+            Set(@"c:\users\ME\desktop"), Set(@"C:\Users\me\Desktop"), matchSubdirectories: false));
+    }
+
+    [Fact]
+    public void IsAnyCandidateProtected_AnUnrelatedFolder()
+    {
+        Assert.False(PathValidator.IsAnyCandidateProtected(
+            Set(@"C:\Work\out"), Set(@"C:\Users\me\Desktop"), matchSubdirectories: true));
+    }
+
+    [Fact]
+    public void IsAnyCandidateProtected_ASubfolderWhenSubfoldersAreAllowed()
+    {
+        Assert.False(PathValidator.IsAnyCandidateProtected(
+            Set(@"C:\Users\me\Desktop\out"), Set(@"C:\Users\me\Desktop"), matchSubdirectories: false));
+    }
+
+    [Fact]
+    public void IsAnyCandidateProtected_ASubfolderWhenSubfoldersAreBlocked()
+    {
+        Assert.True(PathValidator.IsAnyCandidateProtected(
+            Set(@"C:\Windows\System32\drivers"), Set(@"C:\Windows"), matchSubdirectories: true));
+    }
+
+    [Fact]
+    public void IsAnyCandidateProtected_ASiblingThatOnlySharesThePrefix()
+    {
+        // C:\Windows2 は C:\Windows の配下ではない。
+        Assert.False(PathValidator.IsAnyCandidateProtected(
+            Set(@"C:\Windows2"), Set(@"C:\Windows"), matchSubdirectories: true));
+    }
+
+    [Fact]
+    public void IsAnyCandidateProtected_OnlyTheLinkTargetIsProtected()
+    {
+        // 字句上のパスは安全でも、ジャンクションの実体が保護対象なら保護する。
+        Assert.True(PathValidator.IsAnyCandidateProtected(
+            Set(@"C:\Work\link", @"C:\Windows"), Set(@"C:\Windows"), matchSubdirectories: true));
+    }
+
+    [Fact]
+    public void IsAnyCandidateProtected_NoCandidates()
+    {
+        Assert.False(PathValidator.IsAnyCandidateProtected(Set(), Set(@"C:\Windows"), matchSubdirectories: true));
+    }
+
     // === IsProtectedDirectory ===
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("   ")]
-    public void IsProtectedDirectory_WithNullOrEmpty_ReturnsTrue(string? path)
+    [InlineData(null, TestDisplayName = "null")]
+    [InlineData("   ", TestDisplayName = "whitespace")]
+    public void IsProtectedDirectory_ABlankPath(string? path)
     {
-        // null/空の場合は安全のために保護されているとみなすべき
+        // null/空の場合は安全のために保護されているとみなす。
         Assert.True(PathValidator.IsProtectedDirectory(path!));
     }
 
-    [Theory]
-    [InlineData(@"C:\")]
-    public void IsProtectedDirectory_WithDriveRoot_ReturnsTrue(string path)
+    [Fact]
+    public void IsProtectedDirectory_ADriveRoot()
     {
-        Assert.True(PathValidator.IsProtectedDirectory(path));
+        Assert.True(PathValidator.IsProtectedDirectory(@"C:\"));
     }
 
     [Fact]
-    public void IsProtectedDirectory_WithDesktop_ReturnsTrue()
+    public void IsProtectedDirectory_TheDesktop()
     {
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-        if (!string.IsNullOrEmpty(desktop))
-            Assert.True(PathValidator.IsProtectedDirectory(desktop));
+        Assert.SkipWhen(string.IsNullOrEmpty(desktop), "Desktop フォルダーが解決できない");
+
+        Assert.True(PathValidator.IsProtectedDirectory(desktop));
     }
 
     [Fact]
-    public void IsProtectedDirectory_WithUserProfile_ReturnsTrue()
+    public void IsProtectedDirectory_TheUserProfile()
     {
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (!string.IsNullOrEmpty(profile))
-            Assert.True(PathValidator.IsProtectedDirectory(profile));
+        Assert.SkipWhen(string.IsNullOrEmpty(profile), "UserProfile フォルダーが解決できない");
+
+        Assert.True(PathValidator.IsProtectedDirectory(profile));
     }
 
     [Fact]
-    public void IsProtectedDirectory_WithTempSubfolder_ReturnsFalse()
-    {
-        var tempPath = Path.Combine(Path.GetTempPath(), "test_subfolder_" + Guid.NewGuid());
-        Assert.False(PathValidator.IsProtectedDirectory(tempPath));
-    }
-
-    [Fact]
-    public void IsProtectedDirectory_WithTrailingSeparator_StillDetects()
+    public void IsProtectedDirectory_TheDesktopWithATrailingSeparator()
     {
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-        if (!string.IsNullOrEmpty(desktop))
-        {
-            // 末尾にセパレータをつけても検出すること
-            Assert.True(PathValidator.IsProtectedDirectory(desktop + @"\"));
-        }
+        Assert.SkipWhen(string.IsNullOrEmpty(desktop), "Desktop フォルダーが解決できない");
+
+        Assert.True(PathValidator.IsProtectedDirectory(desktop + @"\"));
     }
 
-    // === IsSystemCriticalDirectory（直接テスト） ===
-    // 旧来は Settings.SanitizeAfterLoad 経由の間接テストしかなく、
-    // ProgramFiles / System32 / プロファイル根の網羅性が確認できない構造だった。
+    [Fact]
+    public void IsProtectedDirectory_ASubfolderOfTemp()
+    {
+        Assert.False(PathValidator.IsProtectedDirectory(Path.Combine(Path.GetTempPath(), "test_subfolder_" + Guid.NewGuid())));
+    }
+
+    // === IsSystemCriticalDirectory ===
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("   ")]
-    public void IsSystemCriticalDirectory_WithNullOrEmpty_ReturnsTrue(string? path)
+    [InlineData(null, TestDisplayName = "null")]
+    [InlineData("   ", TestDisplayName = "whitespace")]
+    public void IsSystemCriticalDirectory_ABlankPath(string? path)
     {
         Assert.True(PathValidator.IsSystemCriticalDirectory(path!));
     }
 
-    [Theory]
-    [InlineData(@"C:\")]
-    public void IsSystemCriticalDirectory_WithDriveRoot_ReturnsTrue(string path)
+    [Fact]
+    public void IsSystemCriticalDirectory_ADriveRoot()
     {
-        Assert.True(PathValidator.IsSystemCriticalDirectory(path));
+        Assert.True(PathValidator.IsSystemCriticalDirectory(@"C:\"));
     }
 
     [Fact]
-    public void IsSystemCriticalDirectory_WithWindowsFolder_ReturnsTrue()
+    public void IsSystemCriticalDirectory_TheWindowsFolder()
     {
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        Assert.SkipWhen(string.IsNullOrEmpty(windows), "Windows フォルダが解決できないためスキップ");
+        Assert.SkipWhen(string.IsNullOrEmpty(windows), "Windows フォルダーが解決できない");
+
         Assert.True(PathValidator.IsSystemCriticalDirectory(windows));
     }
 
     [Fact]
-    public void IsSystemCriticalDirectory_WithProgramFiles_ReturnsTrue()
+    public void IsSystemCriticalDirectory_ProgramFiles()
     {
-        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        Assert.SkipWhen(string.IsNullOrEmpty(pf), "ProgramFiles フォルダが解決できないためスキップ");
-        Assert.True(PathValidator.IsSystemCriticalDirectory(pf));
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        Assert.SkipWhen(string.IsNullOrEmpty(programFiles), "ProgramFiles フォルダーが解決できない");
+
+        Assert.True(PathValidator.IsSystemCriticalDirectory(programFiles));
     }
 
     [Fact]
-    public void IsSystemCriticalDirectory_WithUserProfileRoot_ReturnsTrue()
+    public void IsSystemCriticalDirectory_TheUserProfileRoot()
     {
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        Assert.SkipWhen(string.IsNullOrEmpty(profile), "UserProfile フォルダが解決できないためスキップ");
+        Assert.SkipWhen(string.IsNullOrEmpty(profile), "UserProfile フォルダーが解決できない");
+
         Assert.True(PathValidator.IsSystemCriticalDirectory(profile));
     }
 
     [Fact]
-    public void IsSystemCriticalDirectory_WithSystemSubdirectory_ReturnsTrue()
+    public void IsSystemCriticalDirectory_ASubfolderOfSystem32()
     {
-        // 回帰防止: Windows/System32/drivers 等のサブディレクトリも保護対象であること。
-        // 旧実装では HashSet.Contains の完全一致のみで判定しており、
-        // settings.json 改竄経由で `C:\Windows\System32\drivers` を出力先に設定する
-        // 経路が通り抜けていた（PR #48 round 10 で StartsWith ベースに修正）。
+        // 回帰防止: Windows/System32/drivers 等のサブフォルダーも保護対象であること。
+        // 旧実装は完全一致のみで、settings.json 改竄経由で `C:\Windows\System32\drivers` を出力先に設定できた。
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        Assert.SkipWhen(string.IsNullOrEmpty(windows), "Windows フォルダが解決できないためスキップ");
-        var system32Drivers = Path.Combine(windows, "System32", "drivers");
-        Assert.True(PathValidator.IsSystemCriticalDirectory(system32Drivers));
+        Assert.SkipWhen(string.IsNullOrEmpty(windows), "Windows フォルダーが解決できない");
+
+        Assert.True(PathValidator.IsSystemCriticalDirectory(Path.Combine(windows, "System32", "drivers")));
     }
 
     [Fact]
-    public void IsSystemCriticalDirectory_WithTempSubfolder_ReturnsFalse()
+    public void IsSystemCriticalDirectory_ASubfolderOfTemp()
     {
-        var tempPath = Path.Combine(Path.GetTempPath(), "MyExtraction");
-        Assert.False(PathValidator.IsSystemCriticalDirectory(tempPath));
+        Assert.False(PathValidator.IsSystemCriticalDirectory(Path.Combine(Path.GetTempPath(), "MyExtraction")));
     }
 }

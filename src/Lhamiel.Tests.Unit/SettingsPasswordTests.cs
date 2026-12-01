@@ -8,120 +8,143 @@ namespace Lhamiel.Tests.Unit;
 /// (<see cref="Settings.IsPasswordProtectionEnabled"/> /
 /// <see cref="Settings.PasswordMode"/> /
 /// <see cref="Settings.EncryptedCompressionPassword"/>) に対する
-/// <see cref="Settings.SanitizeAfterLoad"/> と <c>Settings.TryRecoverFromJsonDocument</c> のテスト。
+/// <see cref="Settings.SanitizeAfterLoad"/> のテストと、実行時だけの EncryptFileNames のスナップショット。
+/// 回収（<c>TryRecoverFromJsonDocument</c>）の各フィールドは SettingsRecoveryTests が持つ。
 /// </summary>
 public class SettingsPasswordTests
 {
-    [Fact]
-    public void SanitizeAfterLoad_UnknownPasswordMode_DowngradesToPromptEachTime()
+    private static Settings Sanitized(Action<Settings> arrange)
     {
-        var s = new Settings { PasswordMode = "GarbageMode" };
-        s.SanitizeAfterLoad();
-        Assert.Equal("PromptEachTime", s.PasswordMode);
+        var settings = new Settings();
+        arrange(settings);
+        settings.SanitizeAfterLoad();
+        return settings;
     }
 
+    // === PasswordMode ===
+
+    [Fact]
+    public void PasswordMode_Unknown_DowngradesToPromptEachTime()
+    {
+        Assert.Equal("PromptEachTime", Sanitized(s => s.PasswordMode = "GarbageMode").PasswordMode);
+    }
+
+    /// <summary>
+    /// SupportedPasswordModes のいずれかに含まれる（= 大文字小文字を保ったまま OK）とも誤読されないよう、
+    /// SanitizeAfterLoad が正規綴り（PromptEachTime / Remember）へ厳密に揃えることを Assert.Equal で明示する。
+    /// </summary>
     [Theory]
     [InlineData("REMEMBER", "Remember")]
     [InlineData("prompteachtime", "PromptEachTime")]
-    public void SanitizeAfterLoad_PasswordModeCaseInsensitive_Normalized(string input, string expected)
+    public void PasswordMode_CaseInsensitive_IsNormalizedToCanonicalSpelling(string input, string expected)
     {
-        // CodeRabbit (outside-diff Review Run 6d98e252): Assert.Contains だけだと
-        // 「SupportedPasswordModes のいずれかに含まれる」 (= 大文字小文字を保ったまま OK)
-        // とも誤読されうるので、SanitizeAfterLoad が「PromptEachTime / Remember の正規綴り」
-        // に厳密に揃えることを Assert.Equal で明示する。
-        var s = new Settings
+        Assert.Equal(expected, Sanitized(s => s.PasswordMode = input).PasswordMode);
+    }
+
+    /// <summary>
+    /// 「Remember」を選んで初回圧縮前にアプリを閉じた場合や保存パスワードを削除した直後でも、Remember 選好を保持する
+    /// （TryResolveCompressionPasswordAsync が null ciphertext を「初回プロンプト → 保存」として扱うため、PromptEachTime へ巻き戻さない）。
+    /// </summary>
+    [Fact]
+    public void PasswordMode_RememberWithoutCiphertext_StaysRemember()
+    {
+        var settings = Sanitized(s =>
         {
-            PasswordMode = input,
-            IsPasswordProtectionEnabled = true,
-            EncryptedCompressionPassword = string.Equals(input, "REMEMBER", StringComparison.OrdinalIgnoreCase)
-                ? new byte[] { 0x01 } : null,
-        };
-        s.SanitizeAfterLoad();
-        Assert.Equal(expected, s.PasswordMode);
+            s.IsPasswordProtectionEnabled = true;
+            s.PasswordMode = "Remember";
+            s.EncryptedCompressionPassword = null;
+        });
+
+        Assert.Equal("Remember", settings.PasswordMode);
+    }
+
+    // === EncryptedCompressionPassword の長さ（上限 4096 バイト） ===
+
+    [Fact]
+    public void EncryptedCompressionPassword_JustOverTheLimit_IsDiscarded()
+    {
+        Assert.Null(Sanitized(s => s.EncryptedCompressionPassword = new byte[4097]).EncryptedCompressionPassword);
     }
 
     [Fact]
-    public void SanitizeAfterLoad_OverlongCiphertext_Discarded()
+    public void EncryptedCompressionPassword_AtTheLimit_IsPreserved()
     {
-        var s = new Settings { EncryptedCompressionPassword = new byte[5000] };
-        s.SanitizeAfterLoad();
-        Assert.Null(s.EncryptedCompressionPassword);
+        var settings = Sanitized(s => s.EncryptedCompressionPassword = new byte[4096]);
+
+        Assert.Equal(4096, settings.EncryptedCompressionPassword?.Length);
     }
 
-    [Fact]
-    public void SanitizeAfterLoad_BoundaryCiphertext4096_Preserved()
-    {
-        var s = new Settings { EncryptedCompressionPassword = new byte[4096] };
-        s.SanitizeAfterLoad();
-        // 境界値 4096 はちょうど上限なので破棄されない
-        Assert.NotNull(s.EncryptedCompressionPassword);
-        Assert.Equal(4096, s.EncryptedCompressionPassword!.Length);
-    }
+    // === パスワード非対応形式 + 保護 ON の矛盾状態（ZIP・7z だけがパスワード対応） ===
 
-    [Fact]
-    public void SanitizeAfterLoad_RememberWithoutCiphertext_PreservesRemember()
+    private static Settings SanitizedWithProtectionOn(string format) => Sanitized(s =>
     {
-        // codex P2 #3381313190: Remember を選んで初回圧縮前にアプリを閉じた場合や
-        // 保存パスワードを削除した直後でも、Remember 選好を保持する。
-        // TryResolveCompressionPasswordAsync 側で null ciphertext を「初回プロンプト → 保存」
-        // として扱うので、ここで PromptEachTime に巻き戻さない。
-        var s = new Settings
-        {
-            IsPasswordProtectionEnabled = true,
-            PasswordMode = "Remember",
-            EncryptedCompressionPassword = null,
-        };
-        s.SanitizeAfterLoad();
-        Assert.Equal("Remember", s.PasswordMode);
-    }
+        s.CompressionFormat = format;
+        s.IsPasswordProtectionEnabled = true;
+        s.PasswordMode = "Remember";
+        s.EncryptedCompressionPassword = [0x01];
+    });
 
+    /// <summary>永続層の矛盾状態は load 時に矯正する。残るとシェル/CLI 圧縮が暗号化されたと誤認させるか、圧縮前に失敗する。</summary>
     [Theory]
     [InlineData("TAR")]
     [InlineData("LZH")]
     [InlineData("LHA")]
-    public void SanitizeAfterLoad_PasswordUnsupportedFormatWithProtectionOn_DisablesProtection(string format)
+    public void ProtectionOn_WithPasswordUnsupportedFormat_IsDisabled(string format)
     {
-        // 永続層の「パスワード非対応形式 + 保護 ON」矛盾状態は load 時に矯正する。
-        // この状態が残るとシェル/CLI 圧縮で暗号化されたと誤認させるか、圧縮前に失敗する。
-        var s = new Settings
-        {
-            CompressionFormat = format,
-            IsPasswordProtectionEnabled = true,
-            PasswordMode = "Remember",
-            EncryptedCompressionPassword = new byte[] { 0x01 },
-        };
-        s.SanitizeAfterLoad();
-        Assert.False(s.IsPasswordProtectionEnabled);
-        // ZIP/7z 用の選好 (Mode / ciphertext) は保持する
-        Assert.Equal("Remember", s.PasswordMode);
-        Assert.NotNull(s.EncryptedCompressionPassword);
+        Assert.False(SanitizedWithProtectionOn(format).IsPasswordProtectionEnabled);
+    }
+
+    /// <summary>ZIP/7z へ戻したときのために、PasswordMode は保持する。</summary>
+    [Theory]
+    [InlineData("TAR")]
+    [InlineData("LZH")]
+    public void ProtectionOn_WithPasswordUnsupportedFormat_KeepsPasswordMode(string format)
+    {
+        Assert.Equal("Remember", SanitizedWithProtectionOn(format).PasswordMode);
+    }
+
+    /// <summary>ZIP/7z へ戻したときのために、保存済みの暗号文も保持する。</summary>
+    [Theory]
+    [InlineData("TAR")]
+    [InlineData("LZH")]
+    public void ProtectionOn_WithPasswordUnsupportedFormat_KeepsCiphertext(string format)
+    {
+        Assert.Equal([0x01], SanitizedWithProtectionOn(format).EncryptedCompressionPassword);
     }
 
     [Theory]
     [InlineData("ZIP")]
     [InlineData("7z")]
-    public void SanitizeAfterLoad_PasswordSupportedFormatWithProtectionOn_PreservesProtection(string format)
+    [InlineData("zip")] // 形式の正規化後に判定される
+    [InlineData("7Z")]
+    public void ProtectionOn_WithPasswordSupportedFormat_StaysOn(string format)
     {
-        var s = new Settings
-        {
-            CompressionFormat = format,
-            IsPasswordProtectionEnabled = true,
-            PasswordMode = "PromptEachTime",
-        };
-        s.SanitizeAfterLoad();
-        Assert.True(s.IsPasswordProtectionEnabled);
+        Assert.True(SanitizedWithProtectionOn(format).IsPasswordProtectionEnabled);
     }
 
-    // パスワード欄の既定値とリセットは SettingsEdgeCaseTests.NewSettings_AndResetToDefaults_ProduceSameValues に集約。
+    [Fact]
+    public void ProtectionOff_WithPasswordUnsupportedFormat_StaysOff()
+    {
+        var settings = Sanitized(s =>
+        {
+            s.CompressionFormat = "TAR";
+            s.IsPasswordProtectionEnabled = false;
+        });
 
+        Assert.False(settings.IsPasswordProtectionEnabled);
+    }
+
+    // パスワード欄の既定値とリセットは SettingsDefaultsTests に集約。
+
+    /// <summary>
+    /// シェル/IPC 圧縮は FlushPendingAutoSave で in-memory の Settings に同期した EncryptFileNames を CreateSnapshot 経由で読む。
+    /// Snapshot (MemberwiseClone) が [JsonIgnore] の実行時のみ選択値を落とさないことを担保する。
+    /// </summary>
     [Fact]
     public void Snapshot_PreservesRuntimeOnlyEncryptFileNames()
     {
-        // codex P2 #3385301556: シェル/IPC 圧縮は FlushPendingAutoSave で in-memory の
-        // Settings に同期した EncryptFileNames を CreateSnapshot 経由で読む。
-        // Snapshot (MemberwiseClone) が [JsonIgnore] の実行時のみ選択値を落とさないことを担保する。
-        var s = new Settings { EncryptFileNames = false };
-        var snap = s.Snapshot();
-        Assert.False(snap.EncryptFileNames);
+        var snapshot = new Settings { EncryptFileNames = false }.Snapshot();
+
+        Assert.False(snapshot.EncryptFileNames);
     }
 }

@@ -468,7 +468,11 @@ public class Settings
     /// </summary>
     internal sealed record LoadFileHooks(
         Func<string, string, Exception?>? AdoptLegacy = null,
-        Func<string, string, bool>? CreateNew = null);
+        Func<string, string, bool>? CreateNew = null,
+        int? RetryInitialDelayMs = null);
+
+    /// <summary>読込みの再試行で最初に待つミリ秒。本番は <see cref="ReadInitialDelayMs"/> で、テストだけが <see cref="LoadFileHooks.RetryInitialDelayMs"/> で短縮する。</summary>
+    private static int ReadRetryInitialDelayMs => LoadFileHooksForTests.Value?.RetryInitialDelayMs ?? ReadInitialDelayMs;
 
     internal static readonly AsyncLocal<LoadFileHooks?> LoadFileHooksForTests = new();
 
@@ -563,7 +567,7 @@ public class Settings
         try
         {
             return (LockedFileRetryPolicy.Execute<string?>(
-                () => File.ReadAllText(path), path, ReadMaxAttempts, ReadInitialDelayMs), null);
+                () => File.ReadAllText(path), path, ReadMaxAttempts, ReadRetryInitialDelayMs), null);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -586,7 +590,7 @@ public class Settings
         try
         {
             var json = LockedFileRetryPolicy.Execute(
-                () => File.ReadAllText(legacySettingsPath), legacySettingsPath, ReadMaxAttempts, ReadInitialDelayMs);
+                () => File.ReadAllText(legacySettingsPath), legacySettingsPath, ReadMaxAttempts, ReadRetryInitialDelayMs);
             AtomicFileWriter.TryCreateNew(settingsPath, json, Utf8NoBom);
         }
         catch (Exception ex)

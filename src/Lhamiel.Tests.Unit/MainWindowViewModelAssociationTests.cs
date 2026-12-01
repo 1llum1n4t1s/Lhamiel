@@ -4,62 +4,181 @@ using Xunit;
 
 namespace Lhamiel.Tests.Unit;
 
-/// <summary>関連付けの適用結果の判定（レジストリや実際の関連付けには触れず、操作を差し替えて確認する）。</summary>
+/// <summary>
+/// 関連付けの適用結果の判定（<see cref="MainWindowViewModel.SyncAssociations"/>）。
+/// レジストリや実際の関連付けには触れず、操作を差し替えて確認する。
+/// </summary>
 public class MainWindowViewModelAssociationTests
 {
     private static FileAssociationItem Item(string extension, bool isAssociated)
         => new() { Extension = extension, IsAssociated = isAssociated };
 
-    [Fact]
-    public void SyncAssociations_ReturnsTrue_WhenAssociateFails()
+    /// <summary>適用した操作を "associate:拡張子" / "disassociate:拡張子" の呼び出し順で返す。</summary>
+    private static (bool AnyFailed, List<string> Calls) Sync(
+        FileAssociationItem[] items,
+        Dictionary<string, bool> currentStatus,
+        bool refreshAssociatedIcons = false,
+        Func<string, bool>? associateResult = null,
+        Func<string, bool>? disassociateResult = null)
     {
-        var items = new[] { Item("zip", true) };
-
+        var calls = new List<string>();
         var anyFailed = MainWindowViewModel.SyncAssociations(
-            items, new Dictionary<string, bool> { ["zip"] = false }, false, _ => false, _ => true);
-
-        Assert.True(anyFailed);
+            items,
+            currentStatus,
+            refreshAssociatedIcons,
+            e => { calls.Add("associate:" + e); return associateResult?.Invoke(e) ?? true; },
+            e => { calls.Add("disassociate:" + e); return disassociateResult?.Invoke(e) ?? true; });
+        return (anyFailed, calls);
     }
 
     [Fact]
-    public void SyncAssociations_ReturnsTrue_WhenDisassociateFails()
+    public void NoItems()
     {
-        var items = new[] { Item("zip", false) };
-
-        var anyFailed = MainWindowViewModel.SyncAssociations(
-            items, new Dictionary<string, bool> { ["zip"] = true }, false, _ => true, _ => false);
-
-        Assert.True(anyFailed);
-    }
-
-    [Fact]
-    public void SyncAssociations_ReturnsFalse_AndAppliesOnlyDifferences_WhenAllSucceed()
-    {
-        var items = new[] { Item("zip", true), Item("7z", false), Item("lzh", true) };
-        var status = new Dictionary<string, bool> { ["zip"] = false, ["7z"] = true, ["lzh"] = true };
-        var associated = new List<string>();
-        var disassociated = new List<string>();
-
-        var anyFailed = MainWindowViewModel.SyncAssociations(
-            items, status, false,
-            e => { associated.Add(e); return true; },
-            e => { disassociated.Add(e); return true; });
+        var (anyFailed, calls) = Sync([], new Dictionary<string, bool>());
 
         Assert.False(anyFailed);
-        Assert.Equal(["zip"], associated);
-        Assert.Equal(["7z"], disassociated);
+        Assert.Empty(calls);
     }
 
     [Fact]
-    public void SyncAssociations_ReassociatesAlreadyAssociated_WhenRefreshing()
+    public void AnAssociatedItemThatIsNotRegistered()
     {
-        var items = new[] { Item("zip", true) };
-        var associated = new List<string>();
+        var (anyFailed, calls) = Sync([Item("zip", true)], new Dictionary<string, bool> { ["zip"] = false });
 
-        MainWindowViewModel.SyncAssociations(
-            items, new Dictionary<string, bool> { ["zip"] = true }, true,
-            e => { associated.Add(e); return true; }, _ => true);
+        Assert.False(anyFailed);
+        Assert.Equal(["associate:zip"], calls);
+    }
 
-        Assert.Equal(["zip"], associated);
+    [Fact]
+    public void AnAssociatedItemThatIsAlreadyRegistered()
+    {
+        var (anyFailed, calls) = Sync([Item("zip", true)], new Dictionary<string, bool> { ["zip"] = true });
+
+        Assert.False(anyFailed);
+        Assert.Empty(calls);
+    }
+
+    [Fact]
+    public void AnAssociatedItemThatIsAlreadyRegistered_WhenRefreshing()
+    {
+        var (anyFailed, calls) = Sync(
+            [Item("zip", true)], new Dictionary<string, bool> { ["zip"] = true }, refreshAssociatedIcons: true);
+
+        Assert.False(anyFailed);
+        Assert.Equal(["associate:zip"], calls);
+    }
+
+    [Fact]
+    public void AnUnassociatedItemThatIsStillRegistered()
+    {
+        var (anyFailed, calls) = Sync([Item("zip", false)], new Dictionary<string, bool> { ["zip"] = true });
+
+        Assert.False(anyFailed);
+        Assert.Equal(["disassociate:zip"], calls);
+    }
+
+    [Fact]
+    public void AnUnassociatedItemThatIsStillRegistered_WhenRefreshing()
+    {
+        var (anyFailed, calls) = Sync(
+            [Item("zip", false)], new Dictionary<string, bool> { ["zip"] = true }, refreshAssociatedIcons: true);
+
+        Assert.False(anyFailed);
+        Assert.Equal(["disassociate:zip"], calls);
+    }
+
+    [Fact]
+    public void AnUnassociatedItemThatIsNotRegistered()
+    {
+        var (anyFailed, calls) = Sync([Item("zip", false)], new Dictionary<string, bool> { ["zip"] = false });
+
+        Assert.False(anyFailed);
+        Assert.Empty(calls);
+    }
+
+    [Fact]
+    public void AnUnassociatedItemThatIsNotRegistered_WhenRefreshing()
+    {
+        var (anyFailed, calls) = Sync(
+            [Item("zip", false)], new Dictionary<string, bool> { ["zip"] = false }, refreshAssociatedIcons: true);
+
+        Assert.False(anyFailed);
+        Assert.Empty(calls);
+    }
+
+    [Fact]
+    public void AnAssociatedItemMissingFromTheStatus()
+    {
+        var (anyFailed, calls) = Sync([Item("zip", true)], []);
+
+        Assert.False(anyFailed);
+        Assert.Equal(["associate:zip"], calls);
+    }
+
+    [Fact]
+    public void AnUnassociatedItemMissingFromTheStatus()
+    {
+        var (anyFailed, calls) = Sync([Item("zip", false)], []);
+
+        Assert.False(anyFailed);
+        Assert.Empty(calls);
+    }
+
+    [Fact]
+    public void ManyItemsWhereOnlyTheDifferencesAreApplied()
+    {
+        var (anyFailed, calls) = Sync(
+            [Item("zip", true), Item("7z", false), Item("lzh", true)],
+            new Dictionary<string, bool> { ["zip"] = false, ["7z"] = true, ["lzh"] = true });
+
+        Assert.False(anyFailed);
+        Assert.Equal(["associate:zip", "disassociate:7z"], calls);
+    }
+
+    [Fact]
+    public void AssociateFails()
+    {
+        var (anyFailed, calls) = Sync(
+            [Item("zip", true)],
+            new Dictionary<string, bool> { ["zip"] = false },
+            associateResult: _ => false);
+
+        Assert.True(anyFailed);
+        Assert.Equal(["associate:zip"], calls);
+    }
+
+    [Fact]
+    public void DisassociateFails()
+    {
+        var (anyFailed, calls) = Sync(
+            [Item("zip", false)],
+            new Dictionary<string, bool> { ["zip"] = true },
+            disassociateResult: _ => false);
+
+        Assert.True(anyFailed);
+        Assert.Equal(["disassociate:zip"], calls);
+    }
+
+    [Fact]
+    public void AFailureDoesNotStopTheLaterItems()
+    {
+        var (anyFailed, calls) = Sync(
+            [Item("zip", true), Item("7z", true)],
+            new Dictionary<string, bool> { ["zip"] = false, ["7z"] = false },
+            associateResult: e => e != "zip");
+
+        Assert.True(anyFailed);
+        Assert.Equal(["associate:zip", "associate:7z"], calls);
+    }
+
+    [Fact]
+    public void AFailureIsKeptWhenALaterItemSucceeds()
+    {
+        var (anyFailed, _) = Sync(
+            [Item("zip", true), Item("7z", false)],
+            new Dictionary<string, bool> { ["zip"] = false, ["7z"] = true },
+            associateResult: _ => false);
+
+        Assert.True(anyFailed);
     }
 }

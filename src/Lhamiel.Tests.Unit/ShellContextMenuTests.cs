@@ -1,109 +1,142 @@
+using System.Runtime.Versioning;
 using Lhamiel.Util;
 using Microsoft.Win32;
-using System.Runtime.Versioning;
 using Xunit;
 
 namespace Lhamiel.Tests.Unit;
 
-/// <summary>エクスプローラー右クリックメニュー登録のテスト。</summary>
+/// <summary>
+/// エクスプローラー右クリックメニュー登録のテスト。
+/// レジストリは HKCU 配下の GUID で一意化したテスト用の根にだけ書き、実際の Software\Classes には触れない。
+/// パッケージの配置・照合・COM 能力確認のネイティブ呼び出しは引数のデリゲートで差し替える。
+/// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class ShellContextMenuTests : IDisposable
 {
+    private const string AppPath = @"C:\Program Files\Lhamiel\Lhamiel.exe";
+    private const int EFail = unchecked((int)0x80004005);
+    private const int ENoInterface = unchecked((int)0x80004002);
+
     private readonly string _testRootPath = $@"Software\Lhamiel.Tests\ShellContextMenu\{Guid.NewGuid():N}";
+    private readonly List<string> _artifactDirectories = [];
+
+    public void Dispose()
+    {
+        Registry.CurrentUser.DeleteSubKeyTree(_testRootPath, throwOnMissingSubKey: false);
+        foreach (var directory in _artifactDirectories.Where(Directory.Exists))
+            Directory.Delete(directory, recursive: true);
+    }
+
+    // ── Register ──
+
+    [Fact]
+    public void Register_ExtractOnly_AddsExtractVerbForFilesOnly()
+    {
+        Register(AppPath, extractEnabled: true, compressEnabled: false);
+
+        AssertVerb("*", AppPath, ContextMenuOperation.Extract);
+        Assert.False(VerbExists("Directory", ContextMenuOperation.Extract));
+        Assert.False(VerbExists("*", ContextMenuOperation.Compress));
+        Assert.False(VerbExists("Directory", ContextMenuOperation.Compress));
+    }
+
+    [Fact]
+    public void Register_CompressOnly_AddsCompressVerbForFilesAndDirectories()
+    {
+        Register(AppPath, extractEnabled: false, compressEnabled: true);
+
+        AssertVerb("*", AppPath, ContextMenuOperation.Compress);
+        AssertVerb("Directory", AppPath, ContextMenuOperation.Compress);
+        Assert.False(VerbExists("*", ContextMenuOperation.Extract));
+        Assert.False(VerbExists("Directory", ContextMenuOperation.Extract));
+    }
 
     [Fact]
     public void Register_BothEnabled_AddsExtractionForFilesAndCompressionForFilesAndDirectories()
     {
-        const string appPath = @"C:\Program Files\Lhamiel\Lhamiel.exe";
-        using (Registry.CurrentUser.CreateSubKey($@"{_testRootPath}\*\shell\Lhamiel.Extract")) { }
-        using (Registry.CurrentUser.CreateSubKey($@"{_testRootPath}\*\shell\Lhamiel.Compress")) { }
-        using (Registry.CurrentUser.CreateSubKey($@"{_testRootPath}\Directory\shell\Lhamiel.Compress")) { }
+        Register(AppPath, extractEnabled: true, compressEnabled: true);
 
-        ShellContextMenu.Register(
-            Registry.CurrentUser, _testRootPath, appPath, extractEnabled: true, compressEnabled: true);
-
-        AssertVerb("*", appPath, ContextMenuOperation.Extract);
-        AssertVerb("*", appPath, ContextMenuOperation.Compress);
-        AssertVerb("Directory", appPath, ContextMenuOperation.Compress);
-        Assert.Null(Registry.CurrentUser.OpenSubKey($@"{_testRootPath}\*\shell\Lhamiel.Extract"));
-        Assert.Null(Registry.CurrentUser.OpenSubKey($@"{_testRootPath}\*\shell\Lhamiel.Compress"));
-        Assert.Null(Registry.CurrentUser.OpenSubKey($@"{_testRootPath}\Directory\shell\Lhamiel.Compress"));
-        Assert.Null(Registry.CurrentUser.OpenSubKey(
-            ShellContextMenu.BuildVerbPath(_testRootPath, "Directory", ContextMenuOperation.Extract)));
+        AssertVerb("*", AppPath, ContextMenuOperation.Extract);
+        AssertVerb("*", AppPath, ContextMenuOperation.Compress);
+        AssertVerb("Directory", AppPath, ContextMenuOperation.Compress);
+        Assert.False(VerbExists("Directory", ContextMenuOperation.Extract));
     }
 
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void Register_OnlyAddsEnabledOperations(bool extractEnabled, bool compressEnabled)
+    [Fact]
+    public void Register_WithSelectionHandler_WritesDelegateExecuteClsidForEveryVerb()
     {
-        const string appPath = @"C:\Program Files\Lhamiel\Lhamiel.exe";
+        Register(AppPath, extractEnabled: true, compressEnabled: true, useSelectionHandler: true);
 
-        ShellContextMenu.Register(
-            Registry.CurrentUser, _testRootPath, appPath, extractEnabled, compressEnabled);
-
-        Assert.Equal(extractEnabled, VerbExists("*", ContextMenuOperation.Extract));
-        Assert.Equal(compressEnabled, VerbExists("*", ContextMenuOperation.Compress));
-        Assert.Equal(compressEnabled, VerbExists("Directory", ContextMenuOperation.Compress));
+        AssertVerb("*", AppPath, ContextMenuOperation.Extract, useSelectionHandler: true);
+        AssertVerb("*", AppPath, ContextMenuOperation.Compress, useSelectionHandler: true);
+        AssertVerb("Directory", AppPath, ContextMenuOperation.Compress, useSelectionHandler: true);
     }
+
+    [Fact]
+    public void Register_WhenPreviousNamedVerbsExist_ReplacesThemWithCommandGuidVerbs()
+    {
+        foreach (var path in new[]
+        {
+            $@"{_testRootPath}\*\shell\Lhamiel.Extract",
+            $@"{_testRootPath}\*\shell\Lhamiel.Compress",
+            $@"{_testRootPath}\Directory\shell\Lhamiel.Compress",
+        })
+        {
+            Registry.CurrentUser.CreateSubKey(path).Dispose();
+        }
+
+        Register(AppPath, extractEnabled: true, compressEnabled: true);
+
+        Assert.False(KeyExists($@"{_testRootPath}\*\shell\Lhamiel.Extract"));
+        Assert.False(KeyExists($@"{_testRootPath}\*\shell\Lhamiel.Compress"));
+        Assert.False(KeyExists($@"{_testRootPath}\Directory\shell\Lhamiel.Compress"));
+        AssertVerb("*", AppPath, ContextMenuOperation.Extract);
+    }
+
+    // ── Unregister ──
 
     [Fact]
     public void Unregister_RemovesNewAndLegacyLhamielVerbs()
     {
-        const string appPath = @"C:\Program Files\Lhamiel\Lhamiel.exe";
-        ShellContextMenu.Register(
-            Registry.CurrentUser, _testRootPath, appPath, extractEnabled: true, compressEnabled: true);
-        using (Registry.CurrentUser.CreateSubKey(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "*"))) { }
+        Register(AppPath, extractEnabled: true, compressEnabled: true);
+        Registry.CurrentUser.CreateSubKey(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "*")).Dispose();
 
         ShellContextMenu.Unregister(Registry.CurrentUser, _testRootPath);
 
         Assert.False(VerbExists("*", ContextMenuOperation.Extract));
         Assert.False(VerbExists("*", ContextMenuOperation.Compress));
-        Assert.Null(Registry.CurrentUser.OpenSubKey(
-            ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "*")));
+        Assert.False(KeyExists(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "*")));
     }
+
+    // ── ApplyRegistration: 公開（モダン登録・従来 verb・表示状態） ──
 
     [Fact]
     public void ApplyRegistration_OnWindows11_RegistersSparsePackageAndWritesIndependentState()
     {
-        var applicationDirectory = CreateModernArtifacts();
-        try
-        {
-            var appPath = Path.Combine(applicationDirectory, "Lhamiel.exe");
-            (string ExtensionPath, string PackageUri, string ExternalLocationUri)? invocation = null;
-            ShellContextMenu.Register(
-                Registry.CurrentUser, _testRootPath, appPath, extractEnabled: true, compressEnabled: true);
-            using (Registry.CurrentUser.CreateSubKey(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "*"))) { }
-            using (Registry.CurrentUser.CreateSubKey(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "Directory"))) { }
+        var appPath = CreateModernAppPath();
+        var applicationDirectory = Path.GetDirectoryName(appPath)!;
+        (string ExtensionPath, string PackageUri, string ExternalLocationUri)? invocation = null;
+        Register(appPath, extractEnabled: true, compressEnabled: true);
+        Registry.CurrentUser.CreateSubKey(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "*")).Dispose();
+        Registry.CurrentUser.CreateSubKey(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "Directory")).Dispose();
 
-            ShellContextMenu.ApplyRegistration(
-                Registry.CurrentUser,
-                _testRootPath,
-                appPath,
-                extractEnabled: true,
-                compressEnabled: false,
-                preferModernMenu: true,
-                (extensionPath, packageUri, externalLocationUri) =>
-                {
-                    invocation = (extensionPath, packageUri, externalLocationUri);
-                    return 0;
-                });
-
-            Assert.NotNull(invocation);
-            Assert.Equal(Path.Combine(applicationDirectory, ShellContextMenu.ShellExtensionFileName), invocation!.Value.ExtensionPath);
-            Assert.Equal(new Uri(Path.Combine(applicationDirectory, ShellContextMenu.ModernPackageFileName)).AbsoluteUri, invocation.Value.PackageUri);
-            Assert.Equal(new Uri(applicationDirectory + Path.DirectorySeparatorChar).AbsoluteUri, invocation.Value.ExternalLocationUri);
-            AssertVerb("*", appPath, ContextMenuOperation.Extract, useSelectionHandler: true);
-            Assert.False(VerbExists("*", ContextMenuOperation.Compress));
-            Assert.False(VerbExists("Directory", ContextMenuOperation.Compress));
-            Assert.Null(Registry.CurrentUser.OpenSubKey(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "*")));
-            Assert.Null(Registry.CurrentUser.OpenSubKey(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "Directory")));
-            AssertState(extractEnabled: true, compressEnabled: false);
-        }
-        finally
+        Apply(appPath, extract: true, compress: false, register: (extensionPath, packageUri, externalLocationUri) =>
         {
-            Directory.Delete(applicationDirectory, recursive: true);
-        }
+            invocation = (extensionPath, packageUri, externalLocationUri);
+            return 0;
+        });
+
+        Assert.Equal(
+            (Path.Combine(applicationDirectory, ShellContextMenu.ShellExtensionFileName),
+                new Uri(Path.Combine(applicationDirectory, ShellContextMenu.ModernPackageFileName)).AbsoluteUri,
+                new Uri(applicationDirectory + Path.DirectorySeparatorChar).AbsoluteUri),
+            invocation);
+        AssertVerb("*", appPath, ContextMenuOperation.Extract, useSelectionHandler: true);
+        Assert.False(VerbExists("*", ContextMenuOperation.Compress));
+        Assert.False(VerbExists("Directory", ContextMenuOperation.Compress));
+        Assert.False(KeyExists(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "*")));
+        Assert.False(KeyExists(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "Directory")));
+        AssertState(extractEnabled: true, compressEnabled: false);
     }
 
     [Fact]
@@ -111,14 +144,8 @@ public sealed class ShellContextMenuTests : IDisposable
     {
         var appPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "Lhamiel.exe");
 
-        ShellContextMenu.ApplyRegistration(
-            Registry.CurrentUser,
-            _testRootPath,
-            appPath,
-            extractEnabled: false,
-            compressEnabled: true,
-            preferModernMenu: true,
-            (_, _, _) => throw new InvalidOperationException("配布物が無い場合は呼ばれません。"));
+        Apply(appPath, extract: false, compress: true,
+            register: (_, _, _) => throw new InvalidOperationException("配布物が無い場合は呼ばれません。"));
 
         Assert.False(VerbExists("*", ContextMenuOperation.Extract));
         AssertVerb("*", appPath, ContextMenuOperation.Compress);
@@ -127,178 +154,287 @@ public sealed class ShellContextMenuTests : IDisposable
     }
 
     [Fact]
-    public void ApplyRegistration_WhenModernRegistrationFails_PreservesPreviousPublishedState()
+    public void ApplyRegistration_WhenModernMenuIsNotPreferred_UsesLegacyVerbsWithoutRegisteringPackage()
     {
-        var applicationDirectory = CreateModernArtifacts();
-        try
-        {
-            var appPath = Path.Combine(applicationDirectory, "Lhamiel.exe");
-            ShellContextMenu.Register(
-                Registry.CurrentUser,
-                _testRootPath,
-                appPath,
-                extractEnabled: false,
-                compressEnabled: true);
-            ShellContextMenu.WriteState(
-                Registry.CurrentUser,
-                _testRootPath,
-                extractEnabled: false,
-                compressEnabled: true);
+        var appPath = CreateModernAppPath();
 
-            Assert.ThrowsAny<Exception>(() =>
-                ShellContextMenu.ApplyRegistration(
-                    Registry.CurrentUser,
-                    _testRootPath,
-                    appPath,
-                    extractEnabled: true,
-                    compressEnabled: false,
-                    preferModernMenu: true,
-                    (_, _, _) => unchecked((int)0x80004005)));
+        Apply(appPath, extract: true, compress: false, preferModernMenu: false,
+            register: (_, _, _) => throw new InvalidOperationException("モダンメニュー非対応では呼ばれません。"));
 
-            AssertState(extractEnabled: false, compressEnabled: true);
-            Assert.False(VerbExists("*", ContextMenuOperation.Extract));
-            AssertVerb("*", appPath, ContextMenuOperation.Compress);
-            AssertVerb("Directory", appPath, ContextMenuOperation.Compress);
-        }
-        finally
-        {
-            Directory.Delete(applicationDirectory, recursive: true);
-        }
-    }
-
-    [Fact]
-    public void ApplyRegistration_WhenPackageRemovalIsPending_PreservesPreviousPublishedState()
-    {
-        var applicationDirectory = CreateModernArtifacts();
-        try
-        {
-            var appPath = Path.Combine(applicationDirectory, "Lhamiel.exe");
-            ShellContextMenu.Register(
-                Registry.CurrentUser, _testRootPath, appPath, extractEnabled: true, compressEnabled: true);
-            ShellContextMenu.WriteState(Registry.CurrentUser, _testRootPath, true, true);
-
-            var exception = Assert.Throws<System.Runtime.InteropServices.COMException>(() => ShellContextMenu.ApplyRegistration(
-                Registry.CurrentUser,
-                _testRootPath,
-                appPath,
-                extractEnabled: true,
-                compressEnabled: false,
-                preferModernMenu: true,
-                (_, _, _) => ShellContextMenu.PackagePendingRemovalHResult));
-
-            Assert.Equal(ShellContextMenu.PackagePendingRemovalHResult, exception.HResult);
-
-            AssertVerb("*", appPath, ContextMenuOperation.Extract);
-            AssertVerb("*", appPath, ContextMenuOperation.Compress);
-            AssertVerb("Directory", appPath, ContextMenuOperation.Compress);
-            AssertState(extractEnabled: true, compressEnabled: true);
-        }
-        finally
-        {
-            Directory.Delete(applicationDirectory, recursive: true);
-        }
+        AssertVerb("*", appPath, ContextMenuOperation.Extract);
+        Assert.False(VerbExists("*", ContextMenuOperation.Compress));
+        AssertState(extractEnabled: true, compressEnabled: false);
     }
 
     [Fact]
     public void ApplyRegistration_WhenBothDisabled_KeepsSparsePackageAndWritesDisabledState()
     {
-        const string appPath = @"C:\Program Files\Lhamiel\Lhamiel.exe";
-        ShellContextMenu.Register(
-            Registry.CurrentUser, _testRootPath, appPath, extractEnabled: true, compressEnabled: true);
-        ShellContextMenu.WriteState(Registry.CurrentUser, _testRootPath, true, true);
+        SeedPublishedState(AppPath, extractEnabled: true, compressEnabled: true);
 
-        ShellContextMenu.ApplyRegistration(
-            Registry.CurrentUser,
-            _testRootPath,
-            appPath,
-            extractEnabled: false,
-            compressEnabled: false,
-            preferModernMenu: true,
-            (_, _, _) => throw new InvalidOperationException("登録処理は呼ばれません。"));
+        Apply(AppPath, extract: false, compress: false,
+            register: (_, _, _) => throw new InvalidOperationException("登録処理は呼ばれません。"));
 
         Assert.False(VerbExists("*", ContextMenuOperation.Extract));
         Assert.False(VerbExists("*", ContextMenuOperation.Compress));
         AssertState(extractEnabled: false, compressEnabled: false);
     }
 
+    // ── ApplyRegistration: パッケージ配置の失敗と寿命（失敗時は公開済みの状態を変えない） ──
+
+    [Fact]
+    public void ApplyRegistration_WhenModernRegistrationFails_PreservesPreviousPublishedState()
+    {
+        var appPath = CreateModernAppPath();
+        SeedPublishedState(appPath, extractEnabled: false, compressEnabled: true);
+
+        AssertThrowsHResult(EFail, () => Apply(appPath, extract: true, compress: false, register: (_, _, _) => EFail));
+
+        AssertState(extractEnabled: false, compressEnabled: true);
+        Assert.False(VerbExists("*", ContextMenuOperation.Extract));
+        AssertVerb("*", appPath, ContextMenuOperation.Compress);
+        AssertVerb("Directory", appPath, ContextMenuOperation.Compress);
+    }
+
+    [Fact]
+    public void ApplyRegistration_WhenPackageRemovalIsPending_PreservesPreviousPublishedState()
+    {
+        var appPath = CreateModernAppPath();
+        SeedPublishedState(appPath, extractEnabled: true, compressEnabled: true);
+
+        AssertThrowsHResult(
+            ShellContextMenu.PackagePendingRemovalHResult,
+            () => Apply(appPath, extract: true, compress: false,
+                register: (_, _, _) => ShellContextMenu.PackagePendingRemovalHResult));
+
+        AssertVerb("*", appPath, ContextMenuOperation.Extract);
+        AssertVerb("*", appPath, ContextMenuOperation.Compress);
+        AssertVerb("Directory", appPath, ContextMenuOperation.Compress);
+        AssertState(extractEnabled: true, compressEnabled: true);
+    }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public void ApplyRegistration_DeploysPackageOnlyWhenItIsNotCurrent(bool current, int expectedDeployCount)
+    {
+        var appPath = CreateModernAppPath();
+        var directory = Path.GetDirectoryName(appPath)!;
+        WritePackageManifest(Path.Combine(directory, ShellContextMenu.ModernPackageFileName), "1.2.3.4");
+        var deployed = 0;
+        (string Dll, string ExternalDirectory, ulong Version)? query = null;
+
+        Apply(appPath, extract: true, compress: false,
+            register: (_, _, _) => { deployed++; return 0; },
+            isModernPackageCurrent: (dll, externalDirectory, version) =>
+            {
+                query = (dll, externalDirectory, version);
+                return current;
+            });
+
+        Assert.Equal(expectedDeployCount, deployed);
+        Assert.Equal(
+            (Path.Combine(directory, ShellContextMenu.ShellExtensionFileName), directory, 0x0001000200030004UL),
+            query);
+        AssertVerb("*", appPath, ContextMenuOperation.Extract, useSelectionHandler: true);
+        Assert.False(VerbExists("*", ContextMenuOperation.Compress));
+        AssertState(extractEnabled: true, compressEnabled: false);
+    }
+
+    // ── ApplyRegistration: COM 能力確認（E_NOINTERFACE・他の負の HRESULT・再適用後の回復） ──
+
+    [Fact]
+    public void ApplyRegistration_WhenCapabilityIsAvailableForBoth_UsesSelectionHandlerForEveryVerb()
+    {
+        var appPath = CreateModernAppPath();
+        var checkedClassIds = new List<string>();
+
+        Apply(appPath, extract: true, compress: true, checkSelectionCommandActivation: Capability(checkedClassIds, 0, 0));
+
+        Assert.Equal([ShellContextMenu.ExtractCommandClsid, ShellContextMenu.CompressCommandClsid], checkedClassIds);
+        AssertVerb("*", appPath, ContextMenuOperation.Extract, useSelectionHandler: true);
+        AssertVerb("*", appPath, ContextMenuOperation.Compress, useSelectionHandler: true);
+        AssertVerb("Directory", appPath, ContextMenuOperation.Compress, useSelectionHandler: true);
+        AssertState(extractEnabled: true, compressEnabled: true);
+    }
+
+    [Fact]
+    public void ApplyRegistration_WhenExtractOnlyIsEnabledAndLacksCapability_FallsBackToStaticCommandAndChecksOnlyExtract()
+    {
+        var appPath = CreateModernAppPath();
+        var checkedClassIds = new List<string>();
+
+        Apply(appPath, extract: true, compress: false,
+            checkSelectionCommandActivation: Capability(checkedClassIds, ENoInterface, 0));
+
+        Assert.Equal([ShellContextMenu.ExtractCommandClsid], checkedClassIds);
+        AssertVerb("*", appPath, ContextMenuOperation.Extract);
+        Assert.False(VerbExists("*", ContextMenuOperation.Compress));
+        AssertState(extractEnabled: true, compressEnabled: false);
+    }
+
+    [Fact]
+    public void ApplyRegistration_WhenCompressOnlyIsEnabledAndLacksCapability_FallsBackToStaticCommandAndChecksOnlyCompress()
+    {
+        var appPath = CreateModernAppPath();
+        var checkedClassIds = new List<string>();
+
+        Apply(appPath, extract: false, compress: true,
+            checkSelectionCommandActivation: Capability(checkedClassIds, 0, ENoInterface));
+
+        Assert.Equal([ShellContextMenu.CompressCommandClsid], checkedClassIds);
+        AssertVerb("*", appPath, ContextMenuOperation.Compress);
+        AssertVerb("Directory", appPath, ContextMenuOperation.Compress);
+        Assert.False(VerbExists("*", ContextMenuOperation.Extract));
+        AssertState(extractEnabled: false, compressEnabled: true);
+    }
+
+    [Fact]
+    public void ApplyRegistration_WhenOnlyCompressLacksCapability_FallsBackToStaticCommandsForBoth()
+    {
+        var appPath = CreateModernAppPath();
+
+        Apply(appPath, extract: true, compress: true,
+            checkSelectionCommandActivation: Capability([], 0, ENoInterface));
+
+        AssertVerb("*", appPath, ContextMenuOperation.Extract);
+        AssertVerb("*", appPath, ContextMenuOperation.Compress);
+        AssertVerb("Directory", appPath, ContextMenuOperation.Compress);
+        AssertState(extractEnabled: true, compressEnabled: true);
+    }
+
+    [Fact]
+    public void ApplyRegistration_AfterFallback_ReapplyingWithCapabilityRestoresSelectionHandler()
+    {
+        var appPath = CreateModernAppPath();
+        Apply(appPath, extract: true, compress: true, checkSelectionCommandActivation: Capability([], ENoInterface, ENoInterface));
+
+        Apply(appPath, extract: true, compress: true, checkSelectionCommandActivation: Capability([], 0, 0));
+
+        AssertVerb("*", appPath, ContextMenuOperation.Extract, useSelectionHandler: true);
+        AssertVerb("*", appPath, ContextMenuOperation.Compress, useSelectionHandler: true);
+        AssertVerb("Directory", appPath, ContextMenuOperation.Compress, useSelectionHandler: true);
+    }
+
+    [Theory]
+    [InlineData(EFail)]
+    [InlineData(unchecked((int)0x80070005))]
+    [InlineData(unchecked((int)0x80040154))]
+    public void ApplyRegistration_WhenCapabilityCheckFailsOtherwise_ThrowsHResultAndPreservesPreviousPublishedState(
+        int hResult)
+    {
+        var appPath = CreateModernAppPath();
+        SeedPublishedState(appPath, extractEnabled: false, compressEnabled: true);
+
+        AssertThrowsHResult(hResult, () => Apply(appPath, extract: true, compress: false,
+            checkSelectionCommandActivation: (_, _) => hResult));
+
+        AssertState(extractEnabled: false, compressEnabled: true);
+        Assert.False(VerbExists("*", ContextMenuOperation.Extract));
+        AssertVerb("*", appPath, ContextMenuOperation.Compress);
+    }
+
+    // ── RemoveRegistration ──
+
     [Fact]
     public void RemoveRegistration_UnregistersEverythingAndDeletesState()
     {
-        var applicationDirectory = CreateModernArtifacts();
-        try
-        {
-            var appPath = Path.Combine(applicationDirectory, "Lhamiel.exe");
-            ShellContextMenu.Register(
-                Registry.CurrentUser, _testRootPath, appPath, extractEnabled: true, compressEnabled: true);
-            ShellContextMenu.WriteState(Registry.CurrentUser, _testRootPath, true, true);
-            (string ExtensionPath, string PackageFamilyName)? invocation = null;
+        var appPath = CreateModernAppPath();
+        SeedPublishedState(appPath, extractEnabled: true, compressEnabled: true);
+        (string ExtensionPath, string PackageFamilyName)? invocation = null;
 
-            ShellContextMenu.RemoveRegistration(
-                Registry.CurrentUser,
-                _testRootPath,
-                appPath,
-                (extensionPath, packageFamilyName) =>
-                {
-                    invocation = (extensionPath, packageFamilyName);
-                    return 0;
-                });
+        ShellContextMenu.RemoveRegistration(
+            Registry.CurrentUser,
+            _testRootPath,
+            appPath,
+            (extensionPath, packageFamilyName) =>
+            {
+                invocation = (extensionPath, packageFamilyName);
+                return 0;
+            });
 
-            Assert.NotNull(invocation);
-            Assert.Equal(ShellContextMenu.ModernPackageFamilyName, invocation!.Value.PackageFamilyName);
-            Assert.False(VerbExists("*", ContextMenuOperation.Extract));
-            Assert.False(VerbExists("*", ContextMenuOperation.Compress));
-            Assert.Null(Registry.CurrentUser.OpenSubKey(ShellContextMenu.BuildStatePath(_testRootPath)));
-        }
-        finally
-        {
-            Directory.Delete(applicationDirectory, recursive: true);
-        }
+        Assert.Equal(
+            (Path.Combine(Path.GetDirectoryName(appPath)!, ShellContextMenu.ShellExtensionFileName),
+                ShellContextMenu.ModernPackageFamilyName),
+            invocation);
+        Assert.False(VerbExists("*", ContextMenuOperation.Extract));
+        Assert.False(VerbExists("*", ContextMenuOperation.Compress));
+        Assert.False(KeyExists(ShellContextMenu.BuildStatePath(_testRootPath)));
     }
 
-    public void Dispose() =>
-        Registry.CurrentUser.DeleteSubKeyTree(_testRootPath, throwOnMissingSubKey: false);
+    // ── 補助 ──
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ApplyRegistration_OnlyDeploysWhenPackageIsNotCurrent(bool current)
+    private void Register(string appPath, bool extractEnabled, bool compressEnabled, bool useSelectionHandler = false) =>
+        ShellContextMenu.Register(
+            Registry.CurrentUser, _testRootPath, appPath, extractEnabled, compressEnabled, useSelectionHandler);
+
+    private void Apply(
+        string appPath,
+        bool extract,
+        bool compress,
+        bool preferModernMenu = true,
+        Func<string, string, string, int>? register = null,
+        Func<string, string, ulong, bool>? isModernPackageCurrent = null,
+        Func<string, string, int>? checkSelectionCommandActivation = null) =>
+        ShellContextMenu.ApplyRegistration(
+            Registry.CurrentUser,
+            _testRootPath,
+            appPath,
+            extract,
+            compress,
+            preferModernMenu,
+            register ?? ((_, _, _) => 0),
+            isModernPackageCurrent,
+            checkSelectionCommandActivation);
+
+    /// <summary>公開済みの verb と表示状態を作り、失敗後に保たれることを確かめる前提にする。</summary>
+    private void SeedPublishedState(string appPath, bool extractEnabled, bool compressEnabled)
     {
-        var directory = CreateModernArtifacts();
-        try
-        {
-            var packagePath = Path.Combine(directory, ShellContextMenu.ModernPackageFileName);
-            using (var file = File.Create(packagePath))
-            using (var zip = new System.IO.Compression.ZipArchive(file, System.IO.Compression.ZipArchiveMode.Create))
-            using (var writer = new StreamWriter(zip.CreateEntry("AppxManifest.xml").Open()))
-                writer.Write("<Package xmlns=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10\"><Identity Version=\"1.2.3.4\" /></Package>");
-            var deployed = 0;
-            ShellContextMenu.Register(Registry.CurrentUser, _testRootPath,
-                Path.Combine(directory, "Lhamiel.exe"), extractEnabled: true, compressEnabled: true);
-            ShellContextMenu.ApplyRegistration(Registry.CurrentUser, _testRootPath,
-                Path.Combine(directory, "Lhamiel.exe"), true, false, true,
-                (_, _, _) => { deployed++; return 0; },
-                (dll, externalDirectory, version) =>
-                {
-                    Assert.Equal(directory, externalDirectory);
-                    Assert.Equal(Path.Combine(directory, ShellContextMenu.ShellExtensionFileName), dll);
-                    Assert.Equal(0x0001000200030004UL, version);
-                    return current;
-                });
-            Assert.Equal(current ? 0 : 1, deployed);
-            AssertVerb("*", Path.Combine(directory, "Lhamiel.exe"), ContextMenuOperation.Extract, useSelectionHandler: true);
-            Assert.False(VerbExists("*", ContextMenuOperation.Compress));
-            Assert.False(VerbExists("Directory", ContextMenuOperation.Compress));
-            AssertState(true, false);
-        }
-        finally { Directory.Delete(directory, recursive: true); }
+        Register(appPath, extractEnabled, compressEnabled);
+        ShellContextMenu.WriteState(Registry.CurrentUser, _testRootPath, extractEnabled, compressEnabled);
     }
 
-    private bool VerbExists(string targetClass, ContextMenuOperation operation)
+    /// <summary>展開・圧縮それぞれの COM 能力確認が返す HRESULT を、確認された CLSID の記録つきで差し替える。</summary>
+    private static Func<string, string, int> Capability(List<string> checkedClassIds, int extractResult, int compressResult) =>
+        (_, classId) =>
+        {
+            checkedClassIds.Add(classId);
+            return classId == ShellContextMenu.ExtractCommandClsid ? extractResult : compressResult;
+        };
+
+    /// <summary>Marshal.ThrowExceptionForHR の例外型は HRESULT によって異なるため、型でなく HRESULT で照合する。</summary>
+    private static void AssertThrowsHResult(int expected, Action action)
     {
-        using var key = Registry.CurrentUser.OpenSubKey(
-            ShellContextMenu.BuildVerbPath(_testRootPath, targetClass, operation));
+        var exception = Assert.ThrowsAny<Exception>(action);
+        Assert.Equal(expected, exception.HResult);
+    }
+
+    private static void WritePackageManifest(string packagePath, string version)
+    {
+        using var file = File.Create(packagePath);
+        using var zip = new System.IO.Compression.ZipArchive(file, System.IO.Compression.ZipArchiveMode.Create);
+        using var writer = new StreamWriter(zip.CreateEntry("AppxManifest.xml").Open());
+        writer.Write(
+            $"<Package xmlns=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10\"><Identity Version=\"{version}\" /></Package>");
+    }
+
+    private string CreateModernAppPath()
+    {
+        var applicationDirectory = Path.Combine(Path.GetTempPath(), "Lhamiel.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(applicationDirectory);
+        _artifactDirectories.Add(applicationDirectory);
+        File.WriteAllText(Path.Combine(applicationDirectory, ShellContextMenu.ShellExtensionFileName), string.Empty);
+        File.WriteAllText(Path.Combine(applicationDirectory, ShellContextMenu.ModernPackageFileName), string.Empty);
+        return Path.Combine(applicationDirectory, "Lhamiel.exe");
+    }
+
+    private static bool KeyExists(string path)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(path);
         return key != null;
     }
+
+    private bool VerbExists(string targetClass, ContextMenuOperation operation) =>
+        KeyExists(ShellContextMenu.BuildVerbPath(_testRootPath, targetClass, operation));
 
     private void AssertVerb(string targetClass, string appPath, ContextMenuOperation operation, bool useSelectionHandler = false)
     {
@@ -330,14 +466,5 @@ public sealed class ShellContextMenuTests : IDisposable
         Assert.NotNull(stateKey);
         Assert.Equal(extractEnabled ? 1 : 0, stateKey!.GetValue(ShellContextMenu.ExtractEnabledValueName));
         Assert.Equal(compressEnabled ? 1 : 0, stateKey.GetValue(ShellContextMenu.CompressEnabledValueName));
-    }
-
-    private static string CreateModernArtifacts()
-    {
-        var applicationDirectory = Path.Combine(Path.GetTempPath(), "Lhamiel.Tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(applicationDirectory);
-        File.WriteAllText(Path.Combine(applicationDirectory, ShellContextMenu.ShellExtensionFileName), string.Empty);
-        File.WriteAllText(Path.Combine(applicationDirectory, ShellContextMenu.ModernPackageFileName), string.Empty);
-        return applicationDirectory;
     }
 }

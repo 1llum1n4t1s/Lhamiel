@@ -1,293 +1,165 @@
-using Lhamiel.Util;
 using System.IO.Compression;
+using Lhamiel.Util;
 using Xunit;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// CPU並列処理のユニットテスト
+/// 複数アーカイブの並列展開・複数項目の並列圧縮 (<see cref="ArchiveProcessor.ExtractArchivesAsync"/> /
+/// <see cref="ArchiveProcessor.CompressItemsAsync"/>) のテスト。実ファイルの入出力を伴う。
 /// </summary>
 [Collection("Sequential")]
 public class ParallelProcessingTests
 {
-    /// <summary>
-    /// テスト用の一時ディレクトリを作成する
-    /// </summary>
-    /// <returns>一時ディレクトリのパス</returns>
-    private static string CreateTemporaryTestDirectory()
-    {
-        var tempDir = Path.Combine(Path.GetTempPath(), "ParallelProcessingTests_" + Guid.NewGuid());
-        Directory.CreateDirectory(tempDir);
-        return tempDir;
-    }
+    private static readonly string[] _contentFileNames = ["file0.txt", "file1.txt", "file2.txt", "file3.txt", "file4.txt"];
 
-    /// <summary>
-    /// テスト用のZIPファイルを作成する
-    /// </summary>
-    /// <param name="testDir">テスト用ディレクトリ</param>
-    /// <param name="fileName">ファイル名（拡張子なし）</param>
-    /// <returns>作成されたZIPファイルのパス</returns>
+    /// <summary>file0.txt〜file4.txt を持つ ZIP を <paramref name="testDir"/> に作成する。</summary>
     private static string CreateTestZipFile(string testDir, string fileName)
     {
-        var sourceDir = Path.Combine(testDir, $"source_{fileName}");
-        Directory.CreateDirectory(sourceDir);
-
-        // テストファイルを作成
-        for (var i = 0; i < 5; i++)
-        {
-            File.WriteAllText(Path.Combine(sourceDir, $"file{i}.txt"), $"Content {i}");
-        }
-
         var zipPath = Path.Combine(testDir, $"{fileName}.zip");
-        ZipFile.CreateFromDirectory(sourceDir, zipPath);
-
-        // ソースディレクトリを削除
-        Directory.Delete(sourceDir, true);
+        using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
+        for (var i = 0; i < _contentFileNames.Length; i++)
+        {
+            var entry = zip.CreateEntry(_contentFileNames[i]);
+            using var writer = new StreamWriter(entry.Open());
+            writer.Write($"Content {i}");
+        }
 
         return zipPath;
     }
 
-    /// <summary>
-    /// テスト用のフォルダを作成する
-    /// </summary>
-    /// <param name="testDir">テスト用ディレクトリ</param>
-    /// <param name="folderName">フォルダ名</param>
-    /// <returns>作成されたフォルダのパス</returns>
+    /// <summary>file0.txt〜file4.txt を持つフォルダーを作成する。</summary>
     private static string CreateTestFolder(string testDir, string folderName)
     {
         var folderPath = Path.Combine(testDir, folderName);
         Directory.CreateDirectory(folderPath);
-
-        // テストファイルを作成
-        for (var i = 0; i < 5; i++)
-        {
-            File.WriteAllText(Path.Combine(folderPath, $"file{i}.txt"), $"Folder content {i}");
-        }
+        for (var i = 0; i < _contentFileNames.Length; i++)
+            File.WriteAllText(Path.Combine(folderPath, _contentFileNames[i]), $"Folder content {i}");
 
         return folderPath;
     }
 
-    /// <summary>
-    /// 複数ファイルの並列展開が正しく実行されることを確認
-    /// </summary>
-    [Fact]
-    public async Task ExtractArchivesAsync_MultipleFiles_AllExtractedSuccessfully()
+    private static string[] RelativeFiles(string root)
+        => [.. Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(root, path))
+            .Order(StringComparer.Ordinal)];
+
+    private static string[] RelativeDirectories(string root)
+        => [.. Directory.GetDirectories(root)
+            .Select(path => Path.GetFileName(path))
+            .Order(StringComparer.Ordinal)];
+
+    private static string[] ZipFileEntryNames(string zipPath)
     {
-        var testDir = CreateTemporaryTestDirectory();
-        try
-        {
-            // 3つのZIPファイルを作成
-            var zipFile1 = CreateTestZipFile(testDir, "archive1");
-            var zipFile2 = CreateTestZipFile(testDir, "archive2");
-            var zipFile3 = CreateTestZipFile(testDir, "archive3");
-
-            var outputDir = Path.Combine(testDir, "output");
-            Directory.CreateDirectory(outputDir);
-
-            // 複数ファイル展開を実行
-            var results = await ArchiveProcessor.ExtractArchivesAsync([zipFile1, zipFile2, zipFile3],
-                outputDir,
-                outputToSameDirectory: false,
-                progressWindow: null!,
-                cancellationToken: TestContext.Current.CancellationToken
-            );
-
-            // 結果を確認
-            Assert.Equal(3, results.Count);
-            Assert.All(results, r => Assert.NotNull(r.OutputPath));
-
-            // 展開されたファイルが存在することを確認
-            var extractedDirs = Directory.GetDirectories(outputDir);
-            Assert.Equal(3, extractedDirs.Length);
-
-            // 各展開ディレクトリにファイルが存在することを確認
-            foreach (var dir in extractedDirs)
-            {
-                var files = Directory.GetFiles(dir);
-                Assert.NotEmpty(files);
-            }
-        }
-        finally
-        {
-            // テスト用ディレクトリを削除
-            if (Directory.Exists(testDir))
-            {
-                Directory.Delete(testDir, true);
-            }
-        }
+        using var zip = ZipFile.OpenRead(zipPath);
+        return [.. zip.Entries
+            .Where(entry => !string.IsNullOrEmpty(entry.Name))
+            .Select(entry => entry.Name)
+            .Order(StringComparer.Ordinal)];
     }
 
+    [Fact]
+    public async Task ExtractArchivesAsync_MultipleFiles_ExtractsEveryEntryIntoItsOwnFolder()
+    {
+        using var temp = TestDirectory.Create("ParallelProcessingTests");
+        string[] zips = [CreateTestZipFile(temp.Path, "archive1"), CreateTestZipFile(temp.Path, "archive2"), CreateTestZipFile(temp.Path, "archive3")];
+        var outputDir = Path.Combine(temp.Path, "output");
+        Directory.CreateDirectory(outputDir);
 
-    /// <summary>
-    /// キャンセル済みトークンを渡した場合に OperationCanceledException がスローされることを確認
-    /// </summary>
+        var results = await ArchiveProcessor.ExtractArchivesAsync(
+            zips, outputDir, outputToSameDirectory: false, progressWindow: null!,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            zips.Order(StringComparer.Ordinal),
+            results.Select(r => r.SourcePath).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            [.. new[] { "archive1", "archive2", "archive3" }
+                .SelectMany(folder => _contentFileNames.Select(name => Path.Combine(folder, name)))
+                .Order(StringComparer.Ordinal)],
+            RelativeFiles(outputDir));
+    }
+
+    [Fact]
+    public async Task ExtractArchivesAsync_EmptyList_ReturnsNoResults()
+    {
+        using var temp = TestDirectory.Create("ParallelProcessingTests");
+
+        var results = await ArchiveProcessor.ExtractArchivesAsync(
+            [], temp.Path, outputToSameDirectory: false, progressWindow: null!,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(results);
+    }
+
     [Fact]
     public async Task ExtractArchivesAsync_WhenTokenCanceled_ThrowsOperationCanceledException()
     {
+        using var temp = TestDirectory.Create("ParallelProcessingTests");
+        var zipPath = CreateTestZipFile(temp.Path, "archive");
+        var outputDir = Path.Combine(temp.Path, "output");
+        Directory.CreateDirectory(outputDir);
         using var cts = new CancellationTokenSource();
-        cts.Cancel();
+        await cts.CancelAsync();
 
-        var testDir = CreateTemporaryTestDirectory();
-        try
-        {
-            var zipPath = CreateTestZipFile(testDir, "archive");
-            var outputDir = Path.Combine(testDir, "output");
-            Directory.CreateDirectory(outputDir);
-
-            var ex = await Record.ExceptionAsync(async () =>
-                await ArchiveProcessor.ExtractArchivesAsync(
-                    [zipPath],
-                    outputDir,
-                    outputToSameDirectory: false,
-                    progressWindow: null!,
-                    cancellationToken: cts.Token
-                ));
-            Assert.NotNull(ex);
-            Assert.IsAssignableFrom<OperationCanceledException>(ex);
-        }
-        finally
-        {
-            if (Directory.Exists(testDir))
-            {
-                Directory.Delete(testDir, true);
-            }
-        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ArchiveProcessor.ExtractArchivesAsync(
+                [zipPath], outputDir, outputToSameDirectory: false, progressWindow: null!,
+                cancellationToken: cts.Token));
     }
 
-    /// <summary>
-    /// 複数フォルダの並列圧縮が正しく実行されることを確認
-    /// </summary>
     [Fact]
-    public async Task CompressItemsAsync_MultipleFolders_AllCompressedSuccessfully()
+    public async Task ExtractArchivesAsync_TwoConcurrentBatches_EachExtractsEveryArchive()
     {
-        var testDir = CreateTemporaryTestDirectory();
-        try
-        {
-            // 複数のフォルダを作成
-            var folder1 = CreateTestFolder(testDir, "folder1");
-            var folder2 = CreateTestFolder(testDir, "folder2");
-            var folder3 = CreateTestFolder(testDir, "folder3");
+        using var temp = TestDirectory.Create("ParallelProcessingTests");
+        string[] zips = [.. Enumerable.Range(0, 3).Select(i => CreateTestZipFile(temp.Path, $"archive{i}"))];
+        var outputDir = Path.Combine(temp.Path, "output");
+        Directory.CreateDirectory(outputDir);
 
-            var outputDir = Path.Combine(testDir, "output");
-            Directory.CreateDirectory(outputDir);
+        await Task.WhenAll(Enumerable.Range(0, 2).Select(i =>
+            ArchiveProcessor.ExtractArchivesAsync(
+                zips, Path.Combine(outputDir, $"batch{i}"), outputToSameDirectory: false, progressWindow: null!,
+                cancellationToken: TestContext.Current.CancellationToken)));
 
-            // 複数フォルダ圧縮を実行
-            var result = await ArchiveProcessor.CompressItemsAsync([folder1, folder2, folder3],
-                outputDir,
-                outputToSameDirectory: false,
-                format: "zip",
-                progressWindow: null!,
-                cancellationToken: TestContext.Current.CancellationToken
-            );
-
-            // 結果を確認
-            Assert.True(result, "複数フォルダ圧縮が失敗しました");
-
-            // 圧縮ファイルが存在することを確認
-            var zipFiles = Directory.GetFiles(outputDir, "*.zip");
-            Assert.Equal(3, zipFiles.Length);
-
-            // 各圧縮ファイルが正しく作成されたことを確認
-            foreach (var zipFile in zipFiles)
-            {
-                Assert.True(File.Exists(zipFile));
-                Assert.True(new FileInfo(zipFile).Length > 0);
-            }
-        }
-        finally
-        {
-            if (Directory.Exists(testDir))
-            {
-                Directory.Delete(testDir, true);
-            }
-        }
+        string[] expected = ["archive0", "archive1", "archive2"];
+        Assert.Equal(expected, RelativeDirectories(Path.Combine(outputDir, "batch0")));
+        Assert.Equal(expected, RelativeDirectories(Path.Combine(outputDir, "batch1")));
     }
 
+    [Fact]
+    public async Task CompressItemsAsync_MultipleFolders_CreatesOneZipPerFolderHoldingItsFiles()
+    {
+        using var temp = TestDirectory.Create("ParallelProcessingTests");
+        string[] folders = [CreateTestFolder(temp.Path, "folder1"), CreateTestFolder(temp.Path, "folder2"), CreateTestFolder(temp.Path, "folder3")];
+        var outputDir = Path.Combine(temp.Path, "output");
+        Directory.CreateDirectory(outputDir);
 
-    /// <summary>
-    /// キャンセル済みトークンを渡した場合に OperationCanceledException がスローされることを確認
-    /// </summary>
+        var result = await ArchiveProcessor.CompressItemsAsync(
+            folders, outputDir, outputToSameDirectory: false, format: "zip", progressWindow: null!,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(result);
+        string[] zipNames = ["folder1.zip", "folder2.zip", "folder3.zip"];
+        Assert.Equal(
+            zipNames,
+            Directory.GetFiles(outputDir).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            zipNames.Select(_ => _contentFileNames),
+            zipNames.Select(name => ZipFileEntryNames(Path.Combine(outputDir, name))));
+    }
+
     [Fact]
     public async Task CompressItemsAsync_WhenTokenCanceled_ThrowsOperationCanceledException()
     {
+        using var temp = TestDirectory.Create("ParallelProcessingTests");
+        var folder = CreateTestFolder(temp.Path, "folder");
+        var outputDir = Path.Combine(temp.Path, "output");
+        Directory.CreateDirectory(outputDir);
         using var cts = new CancellationTokenSource();
-        cts.Cancel();
+        await cts.CancelAsync();
 
-        var testDir = CreateTemporaryTestDirectory();
-        try
-        {
-            var folder = CreateTestFolder(testDir, "folder");
-            var outputDir = Path.Combine(testDir, "output");
-            Directory.CreateDirectory(outputDir);
-
-            var ex = await Record.ExceptionAsync(async () =>
-                await ArchiveProcessor.CompressItemsAsync([folder],
-                    outputDir,
-                    outputToSameDirectory: false,
-                    format: "zip",
-                    progressWindow: null!,
-                    cancellationToken: cts.Token
-                ));
-            Assert.NotNull(ex);
-            Assert.IsAssignableFrom<OperationCanceledException>(ex);
-        }
-        finally
-        {
-            if (Directory.Exists(testDir))
-            {
-                Directory.Delete(testDir, true);
-            }
-        }
-    }
-
-    /// <summary>
-    /// スレッドセーフティを確認（複数スレッドからの同時アクセス）
-    /// </summary>
-    [Fact]
-    public async Task ExtractArchivesAsync_ThreadSafety_NoRaceConditions()
-    {
-        var testDir = CreateTemporaryTestDirectory();
-        try
-        {
-            // 複数のZIPファイルを作成
-            var zipFiles = new List<string>();
-            for (var i = 0; i < 5; i++)
-            {
-                zipFiles.Add(CreateTestZipFile(testDir, $"archive{i}"));
-            }
-
-            var outputDir = Path.Combine(testDir, "output");
-            Directory.CreateDirectory(outputDir);
-
-            // 複数の非同期タスクで並列展開を実行
-            var tasks = new List<Task>();
-            for (var i = 0; i < 2; i++)
-            {
-                var task = ArchiveProcessor.ExtractArchivesAsync(
-                    zipFiles.ToArray(),
-                    Path.Combine(outputDir, $"batch{i}"),
-                    outputToSameDirectory: false,
-                    progressWindow: null!,
-                    cancellationToken: TestContext.Current.CancellationToken
-                );
-                tasks.Add(task);
-            }
-
-            // すべてのタスクが完了するまで待機
-            await Task.WhenAll(tasks);
-
-            // 両方のバッチが正しく処理されたことを確認
-            var batch0Dirs = Directory.GetDirectories(Path.Combine(outputDir, "batch0"));
-            var batch1Dirs = Directory.GetDirectories(Path.Combine(outputDir, "batch1"));
-
-            Assert.Equal(5, batch0Dirs.Length);
-            Assert.Equal(5, batch1Dirs.Length);
-        }
-        finally
-        {
-            if (Directory.Exists(testDir))
-            {
-                Directory.Delete(testDir, true);
-            }
-        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ArchiveProcessor.CompressItemsAsync(
+                [folder], outputDir, outputToSameDirectory: false, format: "zip", progressWindow: null!,
+                cancellationToken: cts.Token));
     }
 }

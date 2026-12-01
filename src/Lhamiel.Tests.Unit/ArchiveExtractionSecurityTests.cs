@@ -1,12 +1,20 @@
-using System.IO.Compression;
+using System.Security;
 using Lhamiel.Util;
 using Xunit;
 
 namespace Lhamiel.Tests.Unit;
 
+/// <summary>
+/// 展開先の境界・Windows 予約名・リンクに関する安全性のテスト
+/// （展開公開・リンク拒否の不変条件。docs/design/critical-invariants.md）。
+/// </summary>
 [Collection("Sequential")]
-public sealed class ArchiveExtractionSecurityTests
+public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNativeWarmup>
 {
+    // ==============================
+    // TryResolveSafeEntryPath
+    // ==============================
+
     [Theory]
     [InlineData("CON")]
     [InlineData("NUL.txt")]
@@ -19,9 +27,15 @@ public sealed class ArchiveExtractionSecurityTests
     [InlineData("folder./file.txt")]
     [InlineData("folder /file.txt")]
     [InlineData("folder/../safe.txt")]
-    public void TryResolveSafeEntryPath_RejectsWindowsAliasedSegments(string entryName)
+    [InlineData("../escape.txt")]
+    [InlineData("/absolute.txt")]
+    [InlineData(@"\\server\share\x.txt")]
+    [InlineData(@"C:\Windows\x.txt")]
+    [InlineData("file.txt:stream")]
+    [InlineData("")]
+    public void TryResolveSafeEntryPath_RejectsEscapingAndAliasedEntries(string entryName)
     {
-        using var temp = new TempDirectory();
+        using var temp = TestDirectory.Create("ExtractionSecurity");
 
         Assert.False(ArchiveExtractor.TryResolveSafeEntryPath(temp.Path, entryName, out _));
     }
@@ -36,30 +50,91 @@ public sealed class ArchiveExtractionSecurityTests
     [InlineData("nested/")]
     public void TryResolveSafeEntryPath_AllowsUnambiguousSegments(string entryName)
     {
-        using var temp = new TempDirectory();
+        using var temp = TestDirectory.Create("ExtractionSecurity");
 
         Assert.True(ArchiveExtractor.TryResolveSafeEntryPath(temp.Path, entryName, out var resolved));
         Assert.StartsWith(temp.Path, resolved, StringComparison.OrdinalIgnoreCase);
     }
 
+    // ==============================
+    // ValidateExtractionDestinationPath
+    // ==============================
+
+    [Fact]
+    public void ValidateExtractionDestinationPath_PlainPathInsideRoot_Passes()
+    {
+        using var temp = TestDirectory.Create("ExtractionSecurity");
+        Directory.CreateDirectory(Path.Combine(temp.Path, "a"));
+
+        var exception = Record.Exception(() => ArchiveExtractor.ValidateExtractionDestinationPath(
+            temp.Path, Path.Combine(temp.Path, "a", "b.txt"), includeLeaf: true));
+
+        Assert.Null(exception);
+    }
+
+    [Fact]
+    public void ValidateExtractionDestinationPath_RootItself_Passes()
+    {
+        using var temp = TestDirectory.Create("ExtractionSecurity");
+
+        var exception = Record.Exception(() => ArchiveExtractor.ValidateExtractionDestinationPath(temp.Path, temp.Path));
+
+        Assert.Null(exception);
+    }
+
+    [Fact]
+    public void ValidateExtractionDestinationPath_OutsideRoot_Throws()
+    {
+        using var temp = TestDirectory.Create("ExtractionSecurity");
+        var root = Path.Combine(temp.Path, "root");
+        Directory.CreateDirectory(root);
+
+        Assert.Throws<SecurityException>(() => ArchiveExtractor.ValidateExtractionDestinationPath(
+            root, Path.Combine(temp.Path, "root-sibling", "x.txt")));
+    }
+
+    [Fact]
+    public void ValidateExtractionDestinationPath_LinkAmongParents_Throws()
+    {
+        using var temp = TestDirectory.Create("ExtractionSecurity");
+        var root = Path.Combine(temp.Path, "root");
+        Directory.CreateDirectory(Path.Combine(temp.Path, "target"));
+        Directory.CreateDirectory(root);
+        DirectoryJunction.Create(Path.Combine(root, "link"), Path.Combine(temp.Path, "target"));
+
+        Assert.Throws<SecurityException>(() => ArchiveExtractor.ValidateExtractionDestinationPath(
+            root, Path.Combine(root, "link", "x.txt")));
+    }
+
+    [Fact]
+    public void ValidateExtractionDestinationPath_LinkAsLeaf_ThrowsOnlyWhenLeafIsIncluded()
+    {
+        using var temp = TestDirectory.Create("ExtractionSecurity");
+        var root = Path.Combine(temp.Path, "root");
+        var link = Path.Combine(root, "link");
+        Directory.CreateDirectory(Path.Combine(temp.Path, "target"));
+        Directory.CreateDirectory(root);
+        DirectoryJunction.Create(link, Path.Combine(temp.Path, "target"));
+
+        var withoutLeaf = Record.Exception(() => ArchiveExtractor.ValidateExtractionDestinationPath(root, link));
+
+        Assert.Null(withoutLeaf);
+        Assert.Throws<SecurityException>(() => ArchiveExtractor.ValidateExtractionDestinationPath(root, link, includeLeaf: true));
+    }
+
+    // ==============================
+    // ExtractArchive
+    // ==============================
+
     [Fact]
     public async Task ExtractArchive_UnescapedReservedDeviceEntry_IsRejectedBeforeNativeSave()
     {
-        using var temp = new TempDirectory();
-        var archive = Path.Combine(temp.Path, "reserved.zip");
+        using var temp = TestDirectory.Create("ExtractionSecurity");
+        var archive = ExtractorTestFiles.Zip(Path.Combine(temp.Path, "reserved.zip"), ("COM¹", "must-not-reach-device"));
         var output = Path.Combine(temp.Path, "output");
-        using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
-        {
-            var entry = zip.CreateEntry("COM¹");
-            await using var writer = new StreamWriter(entry.Open());
-            await writer.WriteAsync("must-not-reach-device");
-        }
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ArchiveExtractor.ExtractArchive(
-                archive,
-                output,
-                cancellationToken: TestContext.Current.CancellationToken));
+            ArchiveExtractor.ExtractArchive(archive, output, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.False(Directory.Exists(output));
     }
@@ -67,113 +142,86 @@ public sealed class ArchiveExtractionSecurityTests
     [Fact]
     public async Task ExtractArchive_LibrarySanitizedReservedEntry_UsesEscapedFileName()
     {
-        using var temp = new TempDirectory();
-        var archive = Path.Combine(temp.Path, "sanitized.zip");
+        using var temp = TestDirectory.Create("ExtractionSecurity");
+        var archive = ExtractorTestFiles.Zip(Path.Combine(temp.Path, "sanitized.zip"), ("NUL", "sanitized"));
         var output = Path.Combine(temp.Path, "output");
-        using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
-        {
-            var entry = zip.CreateEntry("NUL");
-            await using var writer = new StreamWriter(entry.Open());
-            await writer.WriteAsync("sanitized");
-        }
 
-        await ArchiveExtractor.ExtractArchive(
-            archive,
-            output,
-            cancellationToken: TestContext.Current.CancellationToken);
+        await ArchiveExtractor.ExtractArchive(archive, output, cancellationToken: TestContext.Current.CancellationToken);
 
         var extracted = Assert.Single(Directory.GetFiles(output, "*", SearchOption.AllDirectories));
         Assert.NotEqual("NUL", Path.GetFileName(extracted), StringComparer.OrdinalIgnoreCase);
-        Assert.Equal("sanitized", await File.ReadAllTextAsync(extracted));
+        Assert.Equal("sanitized", await File.ReadAllTextAsync(extracted, TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public async Task ExtractArchive_BackupCleanupDoesNotFollowDirectoryJunction()
     {
-        using var temp = new TempDirectory();
-        var target = Path.Combine(temp.Path, "target");
-        var targetFile = Path.Combine(target, "preserve.txt");
+        using var temp = TestDirectory.Create("ExtractionSecurity");
+        var targetFile = Path.Combine(temp.Path, "target", "preserve.txt");
         var output = Path.Combine(temp.Path, "output");
-        var junction = Path.Combine(output, "link");
-        var archive = Path.Combine(temp.Path, "payload.zip");
-        Directory.CreateDirectory(target);
+        var archive = ExtractorTestFiles.Zip(Path.Combine(temp.Path, "payload.zip"), ("new.txt", "new"));
+        ExtractorTestFiles.Write(targetFile, "preserve");
         Directory.CreateDirectory(output);
-        File.WriteAllText(targetFile, "preserve");
         File.SetAttributes(targetFile, File.GetAttributes(targetFile) | FileAttributes.ReadOnly);
-        DirectoryJunction.Create(junction, target);
+        DirectoryJunction.Create(Path.Combine(output, "link"), Path.Combine(temp.Path, "target"));
 
         try
         {
-            using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
-            {
-                var entry = zip.CreateEntry("new.txt");
-                using var writer = new StreamWriter(entry.Open());
-                writer.Write("new");
-            }
-
             await ArchiveExtractor.ExtractArchive(
-                archive,
-                output,
-                overwriteConfirmed: true,
-                cancellationToken: TestContext.Current.CancellationToken);
+                archive, output, overwriteConfirmed: true, cancellationToken: TestContext.Current.CancellationToken);
 
-            Assert.True(File.Exists(targetFile));
-            Assert.NotEqual(
-                0,
-                (int)(File.GetAttributes(targetFile) & FileAttributes.ReadOnly));
+            Assert.Equal(
+                (true, FileAttributes.ReadOnly),
+                (File.Exists(targetFile), File.GetAttributes(targetFile) & FileAttributes.ReadOnly));
         }
         finally
         {
-            if (File.Exists(targetFile))
-                File.SetAttributes(targetFile, File.GetAttributes(targetFile) & ~FileAttributes.ReadOnly);
+            ClearReadOnly(targetFile);
         }
     }
+
+    // ==============================
+    // RemoveReadOnlyAttributes
+    // ==============================
 
     [Fact]
     public void RemoveReadOnlyAttributes_DoesNotFollowRootDirectoryJunction()
     {
-        using var temp = new TempDirectory();
-        var target = Path.Combine(temp.Path, "target");
-        var targetFile = Path.Combine(target, "preserve.txt");
-        var junction = Path.Combine(temp.Path, "link");
-        Directory.CreateDirectory(target);
-        File.WriteAllText(targetFile, "preserve");
+        using var temp = TestDirectory.Create("ExtractionSecurity");
+        var targetFile = Path.Combine(temp.Path, "target", "preserve.txt");
+        ExtractorTestFiles.Write(targetFile, "preserve");
         File.SetAttributes(targetFile, File.GetAttributes(targetFile) | FileAttributes.ReadOnly);
-        DirectoryJunction.Create(junction, target);
+        var junction = Path.Combine(temp.Path, "link");
+        DirectoryJunction.Create(junction, Path.Combine(temp.Path, "target"));
 
         try
         {
             ArchiveExtractor.RemoveReadOnlyAttributes(junction);
 
-            Assert.NotEqual(
-                0,
-                (int)(File.GetAttributes(targetFile) & FileAttributes.ReadOnly));
+            Assert.Equal(FileAttributes.ReadOnly, File.GetAttributes(targetFile) & FileAttributes.ReadOnly);
         }
         finally
         {
-            if (File.Exists(targetFile))
-                File.SetAttributes(targetFile, File.GetAttributes(targetFile) & ~FileAttributes.ReadOnly);
+            ClearReadOnly(targetFile);
         }
     }
 
-    private sealed class TempDirectory : IDisposable
+    [Fact]
+    public void RemoveReadOnlyAttributes_ClearsReadOnlyInsideARegularTree()
     {
-        public string Path { get; } = System.IO.Path.Combine(
-            System.IO.Path.GetTempPath(), $"Lhamiel_ExtractionSecurity_{Guid.NewGuid():N}");
+        using var temp = TestDirectory.Create("ExtractionSecurity");
+        var file = Path.Combine(temp.Path, "tree", "sub", "ro.txt");
+        ExtractorTestFiles.Write(file, "ro");
+        File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
 
-        public TempDirectory() => Directory.CreateDirectory(Path);
+        ArchiveExtractor.RemoveReadOnlyAttributes(Path.Combine(temp.Path, "tree"));
 
-        public void Dispose()
-        {
-            try
-            {
-                if (Directory.Exists(Path))
-                    Directory.Delete(Path, recursive: true);
-            }
-            catch
-            {
-                // テスト後のベストエフォート掃除。
-            }
-        }
+        Assert.Equal((FileAttributes)0, File.GetAttributes(file) & FileAttributes.ReadOnly);
+    }
+
+    private static void ClearReadOnly(string file)
+    {
+        if (File.Exists(file))
+            File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
     }
 }

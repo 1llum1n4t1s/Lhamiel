@@ -37,6 +37,10 @@ internal static class TestEnvironmentIsolation
         AppDataDirectoryField(null) = root;
         SettingsFilePathField(null) = Path.Combine(root, "settings.json");
 
+        // 隔離先の設定後に初回初期化（約74ms）を済ませ、各クラスの最初のテストに乗らないようにする。
+        // 読み込み先は上で差し替えた使い捨てフォルダーのため、実ユーザーの %LocalAppData% には触れない。
+        _ = SettingsManager.Instance;
+
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
             // ログのファイルハンドルを先に閉じてから削除する（開いたままだと削除に失敗して残る）。

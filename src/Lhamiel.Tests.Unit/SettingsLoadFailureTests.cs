@@ -7,12 +7,16 @@ using Xunit;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// settings.json の読込み結果の区別（不存在 / 正常 / 破損 / 読取り不能）と、破損退避の段階、
-/// 読めない間に既存設定を既定値で潰さない SettingsManager の保存を検証する。
-/// 実ユーザーの設定へ触れないよう、パス指定の入口と注入した読み書きだけを使う。
+/// settings.json の読込み結果の区別（不存在 / 正常 / 破損 / 読取り不能）、旧位置からの引き継ぎ、破損退避の段階、
+/// 読めないときに .lhaignore を作らないことを、実ファイルで検証する。
+/// 実ユーザーの設定へ触れないよう、パス指定の入口とテスト用の差し替え口（<see cref="Settings.LoadFileHooks"/>）だけを使う。
+/// SettingsManager の保存の安全性は SettingsManagerSaveTests が持つ。
 /// </summary>
 public sealed class SettingsLoadFailureTests : IDisposable
 {
+    /// <summary>永続的なロックで読めない経路の再試行待ち（本番は 40ms + 80ms）を 1ms に縮める。再試行の回数と結果は本番と同じ。</summary>
+    private static readonly Settings.LoadFileHooks FastRetry = new(RetryInitialDelayMs: 1);
+
     private readonly string _directory = Path.Combine(
         TestEnvironmentIsolation.IsolatedDirectory, "settings-load-" + Guid.NewGuid().ToString("N"));
 
@@ -28,7 +32,19 @@ public sealed class SettingsLoadFailureTests : IDisposable
 
     private string LegacyPath => Path.Combine(_directory, "legacy", "settings.json");
 
+    private string LhaignorePath => Path.Combine(_directory, "data", ".lhaignore");
+
     private SettingsLoadResult Load() => Settings.LoadFromPath(SettingsPath, LegacyPath);
+
+    private SettingsLoadResult LoadWithLhaignore()
+        => Settings.LoadWithStatusFrom(SettingsPath, LegacyPath, LhaignorePath);
+
+    private static T WithHooks<T>(Settings.LoadFileHooks hooks, Func<T> load)
+    {
+        Settings.LoadFileHooksForTests.Value = hooks;
+        try { return load(); }
+        finally { Settings.LoadFileHooksForTests.Value = null; }
+    }
 
     private void WriteSavedSettings(string theme)
     {
@@ -36,13 +52,36 @@ public sealed class SettingsLoadFailureTests : IDisposable
         settings.SaveTo(SettingsPath);
     }
 
-    [Fact]
-    public void LoadFromPath_MissingFile_CreatesDefaultsAsCreated()
+    private void WriteLegacySettings(string theme)
     {
-        var result = Load();
+        Directory.CreateDirectory(Path.GetDirectoryName(LegacyPath)!);
+        new Settings { Theme = theme, IgnoreUpdateTag = "legacy-tag" }.SaveTo(LegacyPath);
+    }
 
-        Assert.Equal(SettingsLoadStatus.Created, result.Status);
+    // === 新位置の読込み（不存在 / 正常 / 読めない） ===
+
+    [Fact]
+    public void LoadFromPath_MissingFile_ReportsCreated()
+    {
+        Assert.Equal(SettingsLoadStatus.Created, Load().Status);
+    }
+
+    [Fact]
+    public void LoadFromPath_MissingFile_WritesTheDefaultsFile()
+    {
+        Load();
+
         Assert.True(File.Exists(SettingsPath));
+    }
+
+    [Fact]
+    public void LoadFromPath_MissingDirectory_CreatesItAndTheFile()
+    {
+        var nested = Path.Combine(_directory, "not", "yet", "settings.json");
+
+        var result = Settings.LoadFromPath(nested, LegacyPath);
+
+        Assert.Equal((SettingsLoadStatus.Created, true), (result.Status, File.Exists(nested)));
     }
 
     [Fact]
@@ -52,15 +91,27 @@ public sealed class SettingsLoadFailureTests : IDisposable
 
         var result = Load();
 
-        Assert.Equal(SettingsLoadStatus.Loaded, result.Status);
-        Assert.Equal("Dark", result.Settings.Theme);
+        Assert.Equal((SettingsLoadStatus.Loaded, "Dark"), (result.Status, result.Settings.Theme));
     }
 
     [Fact]
-    public void LoadFromPath_ExclusivelyLockedFile_IsUnreadableAndKeepsFile()
+    public void LoadFromPath_JsonNull_ReportsLoadedWithDefaults()
+    {
+        File.WriteAllText(SettingsPath, "null");
+
+        var result = Load();
+
+        Assert.Equal((SettingsLoadStatus.Loaded, "System"), (result.Status, result.Settings.Theme));
+    }
+
+    /// <summary>
+    /// 恒久的に読めない（他プロセスが排他で開いている）ときは Unreadable でファイルに触れない。実際の待機（再試行 3 回）が長すぎないことも、
+    /// 差し替えなしの本番の待機で確かめる唯一のテスト。
+    /// </summary>
+    [Fact]
+    public void LoadFromPath_ExclusivelyLockedFile_IsUnreadableWithinTheRetryBudget()
     {
         WriteSavedSettings("Dark");
-        var before = File.ReadAllText(SettingsPath);
 
         SettingsLoadResult result;
         var stopwatch = Stopwatch.StartNew();
@@ -70,11 +121,22 @@ public sealed class SettingsLoadFailureTests : IDisposable
         }
         stopwatch.Stop();
 
-        Assert.Equal(SettingsLoadStatus.Unreadable, result.Status);
-        Assert.IsAssignableFrom<IOException>(result.Error);
-        Assert.Equal(before, File.ReadAllText(SettingsPath));
-        // 恒久的に読めなくても、毎回長く待たせない。
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(2), $"待機が長すぎます: {stopwatch.Elapsed}");
+        Assert.Equal((SettingsLoadStatus.Unreadable, true), (result.Status, stopwatch.Elapsed < TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
+    public void LoadFromPath_ExclusivelyLockedFile_KeepsTheFileAndReportsAnIoError()
+    {
+        WriteSavedSettings("Dark");
+        var before = File.ReadAllText(SettingsPath);
+
+        SettingsLoadResult result;
+        using (new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            result = WithHooks(FastRetry, Load);
+        }
+
+        Assert.Equal((before, true), (File.ReadAllText(SettingsPath), result.Error is IOException));
     }
 
     [Fact]
@@ -97,8 +159,7 @@ public sealed class SettingsLoadFailureTests : IDisposable
         var result = Load();
         releaser.Join();
 
-        Assert.Equal(SettingsLoadStatus.Loaded, result.Status);
-        Assert.Equal("Dark", result.Settings.Theme);
+        Assert.Equal((SettingsLoadStatus.Loaded, "Dark"), (result.Status, result.Settings.Theme));
     }
 
     [Fact]
@@ -113,12 +174,10 @@ public sealed class SettingsLoadFailureTests : IDisposable
         var security = file.GetAccessControl();
         security.AddAccessRule(rule);
         file.SetAccessControl(security);
+        SettingsLoadResult result;
         try
         {
-            var result = Load();
-
-            Assert.Equal(SettingsLoadStatus.Unreadable, result.Status);
-            Assert.IsType<UnauthorizedAccessException>(result.Error);
+            result = WithHooks(FastRetry, Load);
         }
         finally
         {
@@ -126,7 +185,10 @@ public sealed class SettingsLoadFailureTests : IDisposable
             security.RemoveAccessRule(rule);
             file.SetAccessControl(security);
         }
-        Assert.Equal(before, File.ReadAllText(SettingsPath));
+
+        Assert.Equal(
+            (SettingsLoadStatus.Unreadable, typeof(UnauthorizedAccessException), before),
+            (result.Status, result.Error?.GetType(), File.ReadAllText(SettingsPath)));
     }
 
     [Fact]
@@ -136,52 +198,65 @@ public sealed class SettingsLoadFailureTests : IDisposable
 
         var result = Load();
 
-        Assert.Equal(SettingsLoadStatus.Unreadable, result.Status);
-        Assert.True(Directory.Exists(SettingsPath));
+        Assert.Equal((SettingsLoadStatus.Unreadable, true), (result.Status, Directory.Exists(SettingsPath)));
     }
 
-    private void WriteLegacySettings(string theme)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(LegacyPath)!);
-        new Settings { Theme = theme, IgnoreUpdateTag = "legacy-tag" }.SaveTo(LegacyPath);
-    }
+    // === 旧位置（実行ディレクトリ）からの引き継ぎ ===
 
     [Fact]
-    public void LoadFromPath_LegacyOnly_MovesToNewLocation()
+    public void LoadFromPath_LegacyOnly_LoadsTheLegacyValues()
     {
         WriteLegacySettings("Dark");
 
         var result = Load();
 
-        Assert.Equal(SettingsLoadStatus.Loaded, result.Status);
-        Assert.Equal("Dark", result.Settings.Theme);
-        Assert.True(File.Exists(SettingsPath));
-        Assert.False(File.Exists(LegacyPath));
+        Assert.Equal((SettingsLoadStatus.Loaded, "Dark"), (result.Status, result.Settings.Theme));
     }
 
     [Fact]
-    public void LoadFromPath_LegacyReadableButNotMovable_CopiesAtomicallyAndNeverRereadsLegacy()
+    public void LoadFromPath_LegacyOnly_MovesTheFileToTheNewLocation()
     {
         WriteLegacySettings("Dark");
 
-        SettingsLoadResult first;
+        Load();
+
+        Assert.Equal((true, false), (File.Exists(SettingsPath), File.Exists(LegacyPath)));
+    }
+
+    [Fact]
+    public void LoadFromPath_LegacyReadableButNotMovable_CopiesAtomically()
+    {
+        WriteLegacySettings("Dark");
+
+        SettingsLoadResult result;
         // 読めるが移動・削除できない形（FileShare.Delete なし）で旧ファイルを開く。
         using (new FileStream(LegacyPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            first = Load();
+            result = Load();
         }
 
-        Assert.Equal(SettingsLoadStatus.Loaded, first.Status);
-        Assert.Equal("Dark", first.Settings.Theme);
-        Assert.Equal("legacy-tag", first.Settings.IgnoreUpdateTag);
-        Assert.True(File.Exists(LegacyPath));
-        Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
+        Assert.Equal(
+            (SettingsLoadStatus.Loaded, "Dark", "legacy-tag", true, 0),
+            (result.Status, result.Settings.Theme, result.Settings.IgnoreUpdateTag, File.Exists(LegacyPath),
+                Directory.GetFiles(_directory, "*.tmp").Length));
+    }
 
-        // 新位置がある間は旧位置を読まない（旧ファイルが新設定を上書き・再移行しない）。
-        new Settings { Theme = "Light" }.SaveTo(LegacyPath);
-        var second = Load();
+    /// <summary>新位置がある間は旧位置を読まない（旧ファイルが新設定を上書き・再移行しない）。</summary>
+    [Fact]
+    public void LoadFromPath_NewLocationExistsAndLegacyRemains_NeverRereadsLegacy()
+    {
+        WriteSavedSettings("Dark");
+        WriteLegacySettings("Light");
 
-        Assert.Equal("Dark", second.Settings.Theme);
+        Assert.Equal("Dark", Load().Settings.Theme);
+    }
+
+    [Fact]
+    public void LoadFromPath_LegacyPathIsDirectory_IsUnreadable()
+    {
+        Directory.CreateDirectory(LegacyPath);
+
+        Assert.Equal(SettingsLoadStatus.Unreadable, Load().Status);
     }
 
     [Fact]
@@ -192,13 +267,12 @@ public sealed class SettingsLoadFailureTests : IDisposable
         SettingsLoadResult result;
         using (new FileStream(LegacyPath, FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            result = LoadWithLhaignore();
+            result = WithHooks(FastRetry, LoadWithLhaignore);
         }
 
-        Assert.Equal(SettingsLoadStatus.Unreadable, result.Status);
-        Assert.False(File.Exists(SettingsPath));
-        Assert.False(File.Exists(LhaignorePath));
-        Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
+        Assert.Equal(
+            (SettingsLoadStatus.Unreadable, false, false, 0),
+            (result.Status, File.Exists(SettingsPath), File.Exists(LhaignorePath), Directory.GetFiles(_directory, "*.tmp").Length));
     }
 
     [Fact]
@@ -210,16 +284,7 @@ public sealed class SettingsLoadFailureTests : IDisposable
 
         var result = Settings.LoadFromPath(Path.Combine(blocker, "settings.json"), LegacyPath);
 
-        Assert.Equal(SettingsLoadStatus.Unreadable, result.Status);
-        Assert.True(File.Exists(LegacyPath));
-    }
-
-    private static SettingsLoadResult LoadWithHooks(
-        Settings.LoadFileHooks hooks, string settingsPath, string legacyPath)
-    {
-        Settings.LoadFileHooksForTests.Value = hooks;
-        try { return Settings.LoadFromPath(settingsPath, legacyPath); }
-        finally { Settings.LoadFileHooksForTests.Value = null; }
+        Assert.Equal((SettingsLoadStatus.Unreadable, true), (result.Status, File.Exists(LegacyPath)));
     }
 
     [Fact]
@@ -232,10 +297,10 @@ public sealed class SettingsLoadFailureTests : IDisposable
 
         var error = Settings.AdoptLegacySettingsFile(LegacyPath, unreachable);
 
-        Assert.NotNull(error);
-        Assert.False(File.Exists(unreachable));
-        Assert.Equal(before, File.ReadAllText(LegacyPath));
-        Assert.Empty(Directory.GetFiles(_directory, "*.tmp", SearchOption.AllDirectories));
+        Assert.Equal(
+            (true, false, before, 0),
+            (error is not null, File.Exists(unreachable), File.ReadAllText(LegacyPath),
+                Directory.GetFiles(_directory, "*.tmp", SearchOption.AllDirectories).Length));
     }
 
     [Fact]
@@ -243,13 +308,13 @@ public sealed class SettingsLoadFailureTests : IDisposable
     {
         WriteLegacySettings("Dark");
 
-        var result = LoadWithHooks(
+        var result = WithHooks(
             new Settings.LoadFileHooks(AdoptLegacy: (_, _) => new IOException("作成失敗")),
-            SettingsPath, LegacyPath);
+            Load);
 
-        Assert.Equal(SettingsLoadStatus.Unreadable, result.Status);
-        Assert.False(File.Exists(SettingsPath));
-        Assert.True(File.Exists(LegacyPath));
+        Assert.Equal(
+            (SettingsLoadStatus.Unreadable, false, true),
+            (result.Status, File.Exists(SettingsPath), File.Exists(LegacyPath)));
     }
 
     [Fact]
@@ -257,17 +322,16 @@ public sealed class SettingsLoadFailureTests : IDisposable
     {
         WriteLegacySettings("Dark");
 
-        var result = LoadWithHooks(
+        var result = WithHooks(
             new Settings.LoadFileHooks(AdoptLegacy: (_, settingsPath) =>
             {
                 // 失敗した直後に、別プロセスが新位置を作った。
                 new Settings { Theme = "Light" }.SaveTo(settingsPath);
                 return new IOException("競合");
             }),
-            SettingsPath, LegacyPath);
+            Load);
 
-        Assert.Equal(SettingsLoadStatus.Loaded, result.Status);
-        Assert.Equal("Light", result.Settings.Theme);
+        Assert.Equal((SettingsLoadStatus.Loaded, "Light"), (result.Status, result.Settings.Theme));
     }
 
     [Fact]
@@ -275,56 +339,96 @@ public sealed class SettingsLoadFailureTests : IDisposable
     {
         WriteLegacySettings("Dark");
 
-        var result = LoadWithHooks(
+        var result = WithHooks(
             new Settings.LoadFileHooks(AdoptLegacy: (legacyPath, _) =>
             {
                 // 失敗した直後に、旧ファイルも別プロセスに消された。引き継ぐ物は無い。
                 File.Delete(legacyPath);
                 return new IOException("競合");
             }),
-            SettingsPath, LegacyPath);
+            Load);
 
-        Assert.Equal(SettingsLoadStatus.Created, result.Status);
-        Assert.True(File.Exists(SettingsPath));
+        Assert.Equal((SettingsLoadStatus.Created, true), (result.Status, File.Exists(SettingsPath)));
     }
+
+    // === 既定値ファイルの新規作成（競合・失敗） ===
 
     [Fact]
     public void LoadFromPath_DefaultCreationLosesRace_AdoptsWinnersFileWithSingleCreateAttempt()
     {
         var createAttempts = 0;
-        var result = LoadWithHooks(
+
+        var result = WithHooks(
             new Settings.LoadFileHooks(CreateNew: (path, _) =>
             {
                 createAttempts++;
                 new Settings { Theme = "Dark" }.SaveTo(path);
                 return false;
             }),
-            SettingsPath, LegacyPath);
+            Load);
 
-        Assert.Equal(1, createAttempts);
-        Assert.Equal(SettingsLoadStatus.Loaded, result.Status);
-        Assert.Equal("Dark", result.Settings.Theme);
+        Assert.Equal((1, SettingsLoadStatus.Loaded, "Dark"), (createAttempts, result.Status, result.Settings.Theme));
     }
 
-    private string LhaignorePath => Path.Combine(_directory, "data", ".lhaignore");
+    [Fact]
+    public void LoadFromPath_DefaultCreationLosesRaceAndWinnersFileIsUnreadable_IsUnreadable()
+    {
+        // 勝った側の「ファイル」が読めない（ここではフォルダー）。
+        var result = WithHooks(
+            new Settings.LoadFileHooks(
+                CreateNew: (path, _) =>
+                {
+                    Directory.CreateDirectory(path);
+                    return false;
+                },
+                RetryInitialDelayMs: 1),
+            Load);
 
-    private SettingsLoadResult LoadWithLhaignore()
-        => Settings.LoadWithStatusFrom(SettingsPath, LegacyPath, LhaignorePath);
+        Assert.Equal(SettingsLoadStatus.Unreadable, result.Status);
+    }
 
     [Fact]
-    public void LoadWithStatusFrom_LegacyPatternsWithContextMenuMigration_MigratesAndKeepsJsonUntilNextSave()
+    public void LoadFromPath_DefaultCreationLosesRaceAndWinnersFileVanished_CreatesDefaults()
+    {
+        var result = WithHooks(new Settings.LoadFileHooks(CreateNew: (_, _) => false), Load);
+
+        Assert.Equal(SettingsLoadStatus.Created, result.Status);
+    }
+
+    /// <summary>存在しないファイルへの書込み失敗なので既存設定は失われない。起動は既定値で継続する。</summary>
+    [Fact]
+    public void LoadFromPath_DefaultCreationThrows_StillReportsCreated()
+    {
+        var result = WithHooks(
+            new Settings.LoadFileHooks(CreateNew: (_, _) => throw new IOException("disk full")),
+            Load);
+
+        Assert.Equal((SettingsLoadStatus.Created, false), (result.Status, File.Exists(SettingsPath)));
+    }
+
+    // === .lhaignore の初期化・移行との順序 ===
+
+    [Fact]
+    public void LoadWithStatusFrom_LegacyPatternsWithContextMenuMigration_MigratesPatternsToLhaignore()
     {
         // 旧 AddToContextMenu の移行保存が .lhaignore の初期化より先に走っても、旧パターンを失わない。
         File.WriteAllText(SettingsPath, """{ "AddToContextMenu": true, "ExcludedFilePatterns": ["old.tmp", "foo[1].log"] }""");
 
         var result = LoadWithLhaignore();
 
-        Assert.Equal(SettingsLoadStatus.Loaded, result.Status);
-        var lines = File.ReadAllLines(LhaignorePath);
-        Assert.Contains("old.tmp", lines);
-        Assert.Contains(@"foo\[1\].log", lines);
-        Assert.Null(result.Settings.ExcludedFilePatternsLegacy);
-        Assert.Contains("old.tmp", File.ReadAllText(SettingsPath));
+        Assert.Equal(
+            (SettingsLoadStatus.Loaded, @"old.tmp|foo\[1\].log"),
+            (result.Status, string.Join("|", File.ReadAllLines(LhaignorePath).Where(l => l is "old.tmp" or @"foo\[1\].log"))));
+    }
+
+    [Fact]
+    public void LoadWithStatusFrom_LegacyPatternsWithContextMenuMigration_ClearsLegacyInMemoryButKeepsJsonUntilNextSave()
+    {
+        File.WriteAllText(SettingsPath, """{ "AddToContextMenu": true, "ExcludedFilePatterns": ["old.tmp"] }""");
+
+        var result = LoadWithLhaignore();
+
+        Assert.Equal((true, true), (result.Settings.ExcludedFilePatternsLegacy is null, File.ReadAllText(SettingsPath).Contains("old.tmp")));
     }
 
     [Fact]
@@ -334,8 +438,9 @@ public sealed class SettingsLoadFailureTests : IDisposable
 
         var result = LoadWithLhaignore();
 
-        Assert.Equal(SettingsLoadStatus.Loaded, result.Status);
-        Assert.Contains("old.tmp", File.ReadAllLines(LhaignorePath));
+        Assert.Equal(
+            (SettingsLoadStatus.Loaded, true),
+            (result.Status, File.ReadAllLines(LhaignorePath).Contains("old.tmp")));
     }
 
     [Fact]
@@ -347,9 +452,9 @@ public sealed class SettingsLoadFailureTests : IDisposable
 
         var result = LoadWithLhaignore();
 
-        Assert.Equal(["old.tmp"], result.Settings.ExcludedFilePatternsLegacy);
-        Assert.Contains("old.tmp", File.ReadAllText(SettingsPath));
-        Assert.False(File.Exists(LhaignorePath));
+        Assert.Equal(
+            ("old.tmp", true, false),
+            (string.Join("|", result.Settings.ExcludedFilePatternsLegacy ?? []), File.ReadAllText(SettingsPath).Contains("old.tmp"), File.Exists(LhaignorePath)));
     }
 
     [Fact]
@@ -360,24 +465,67 @@ public sealed class SettingsLoadFailureTests : IDisposable
         SettingsLoadResult result;
         using (new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            result = LoadWithLhaignore();
+            result = WithHooks(FastRetry, LoadWithLhaignore);
         }
 
-        Assert.Equal(SettingsLoadStatus.Unreadable, result.Status);
-        Assert.False(File.Exists(LhaignorePath));
-        Assert.False(Directory.Exists(Path.GetDirectoryName(LhaignorePath)));
+        Assert.Equal(
+            (SettingsLoadStatus.Unreadable, false, false),
+            (result.Status, File.Exists(LhaignorePath), Directory.Exists(Path.GetDirectoryName(LhaignorePath))));
     }
 
+    // === 部分的な破損の回収・旧キーの移行・破損の退避 ===
+
     [Fact]
-    public void LoadFromPath_CorruptJson_QuarantinesAndReportsCorruptReset()
+    public void LoadFromPath_PartiallyBrokenFile_LoadsTheRecoveredValues()
     {
-        File.WriteAllText(SettingsPath, "{ not json");
+        File.WriteAllText(SettingsPath, """{ "Theme": 5, "Locale": "ja_JP" }""");
 
         var result = Load();
 
-        Assert.Equal(SettingsLoadStatus.CorruptReset, result.Status);
-        Assert.False(File.Exists(SettingsPath));
-        Assert.Single(Directory.GetFiles(_directory, "settings.json.corrupt_*.bak"));
+        Assert.Equal((SettingsLoadStatus.Loaded, "ja_JP"), (result.Status, result.Settings.Locale));
+    }
+
+    [Fact]
+    public void LoadFromPath_PartiallyBrokenFile_IsNotQuarantined()
+    {
+        File.WriteAllText(SettingsPath, """{ "Theme": 5, "Locale": "ja_JP" }""");
+
+        Load();
+
+        Assert.Equal((true, 0), (File.Exists(SettingsPath), Directory.GetFiles(_directory, "*.bak").Length));
+    }
+
+    [Fact]
+    public void LoadFromPath_LegacyContextMenuKey_IsMigratedAndRewrittenWithoutTheOldKey()
+    {
+        File.WriteAllText(SettingsPath, """{ "AddToContextMenu": true }""");
+
+        var result = Load();
+
+        Assert.Equal(
+            (true, true, false),
+            (result.Settings.AddExtractToContextMenu, result.Settings.AddCompressToContextMenu,
+                File.ReadAllText(SettingsPath).Contains("\"AddToContextMenu\"", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void LoadFromPath_CorruptJson_ReportsCorruptReset()
+    {
+        File.WriteAllText(SettingsPath, "{ not json");
+
+        Assert.Equal(SettingsLoadStatus.CorruptReset, Load().Status);
+    }
+
+    [Fact]
+    public void LoadFromPath_CorruptJson_MovesTheFileToATimestampedBackup()
+    {
+        File.WriteAllText(SettingsPath, "{ not json");
+
+        Load();
+
+        Assert.Equal(
+            (false, 1),
+            (File.Exists(SettingsPath), Directory.GetFiles(_directory, "settings.json.corrupt_*.bak").Length));
     }
 
     [Fact]
@@ -389,9 +537,9 @@ public sealed class SettingsLoadFailureTests : IDisposable
 
         var message = Settings.QuarantineCorruptSettingsFile(SettingsPath, timestamp, "元のエラー");
 
-        Assert.False(File.Exists(SettingsPath));
-        Assert.Equal("{ broken", File.ReadAllText(backupPath));
-        Assert.Equal($"破損ファイルは {backupPath} に退避済みです", message);
+        Assert.Equal(
+            (false, "{ broken", $"破損ファイルは {backupPath} に退避済みです"),
+            (File.Exists(SettingsPath), File.ReadAllText(backupPath), message));
     }
 
     [Fact]
@@ -404,134 +552,8 @@ public sealed class SettingsLoadFailureTests : IDisposable
 
         var message = Settings.QuarantineCorruptSettingsFile(SettingsPath, timestamp, "元のエラー");
 
-        Assert.False(File.Exists(SettingsPath));
-        Assert.Equal("破損ファイルを退避できなかったため削除しました（内容は保存されていません）", message);
-    }
-
-    private static SettingsLoadResult Result(Settings settings, SettingsLoadStatus status, Exception? error = null)
-        => new(settings, status, error);
-
-    private static SettingsLoadResult UnreadableResult()
-        => Result(new Settings(), SettingsLoadStatus.Unreadable, new IOException("locked"));
-
-    private sealed class Recorder
-    {
-        public List<Settings> Saved { get; } = [];
-
-        public void Save(Settings settings) => Saved.Add(settings);
-    }
-
-    [Fact]
-    public void SettingsManager_StartedUnreadable_RefusesToSaveAndKeepsMemoryUntouched()
-    {
-        var recorder = new Recorder();
-        var manager = new SettingsManager(
-            UnreadableResult(),
-            () => Result(new Settings { Theme = "Dark" }, SettingsLoadStatus.Loaded),
-            recorder.Save);
-
-        Assert.Throws<InvalidOperationException>(() => manager.Save());
-        Assert.Throws<InvalidOperationException>(() => manager.MutateAndSave(s => s.IgnoreUpdateTag = "x"));
-
-        Assert.Empty(recorder.Saved);
-        Assert.Equal("", manager.Current.IgnoreUpdateTag);
-    }
-
-    [Fact]
-    public void SettingsManager_LatestBecomesUnreadable_AbortsWithoutApplyingMutation()
-    {
-        var recorder = new Recorder();
-        var manager = new SettingsManager(
-            Result(new Settings { Theme = "Dark" }, SettingsLoadStatus.Loaded),
-            UnreadableResult,
-            recorder.Save);
-
-        Assert.Throws<InvalidOperationException>(() => manager.MutateAndSave(s => s.IgnoreUpdateTag = "x"));
-        Assert.Throws<InvalidOperationException>(() => manager.Save());
-
-        Assert.Empty(recorder.Saved);
-        Assert.Equal("", manager.Current.IgnoreUpdateTag);
-        Assert.Equal("Dark", manager.Current.Theme);
-    }
-
-    [Fact]
-    public void SettingsManager_LatestReadable_SavesMemoryWithMutationAndKeepsWorkerPassword()
-    {
-        var recorder = new Recorder();
-        byte[] workerPassword = [1, 2, 3];
-        var manager = new SettingsManager(
-            Result(new Settings(), SettingsLoadStatus.Loaded),
-            () => Result(new Settings { EncryptedCompressionPassword = workerPassword }, SettingsLoadStatus.Loaded),
-            recorder.Save);
-
-        manager.MutateAndSave(s => s.IgnoreUpdateTag = "x");
-
-        var saved = Assert.Single(recorder.Saved);
-        Assert.Same(manager.Current, saved);
-        Assert.Equal("x", saved.IgnoreUpdateTag);
-        Assert.Equal(workerPassword, saved.EncryptedCompressionPassword);
-    }
-
-    [Fact]
-    public void SettingsManager_Worker_UnreadableLatest_AbortsWithoutSaving()
-    {
-        var recorder = new Recorder();
-        var manager = new SettingsManager(
-            Result(new Settings(), SettingsLoadStatus.Loaded),
-            UnreadableResult,
-            recorder.Save,
-            isArchiveWorker: true);
-        var mutated = false;
-
-        Assert.Throws<InvalidOperationException>(() => manager.MutateAndSave(_ => mutated = true));
-
-        Assert.False(mutated);
-        Assert.Empty(recorder.Saved);
-    }
-
-    [Fact]
-    public void SettingsManager_Worker_ReadableLatest_SavesOnlyLatestWithMutation()
-    {
-        var recorder = new Recorder();
-        var latest = new Settings { Theme = "Dark" };
-        var manager = new SettingsManager(
-            Result(new Settings { Theme = "Light" }, SettingsLoadStatus.Loaded),
-            () => Result(latest, SettingsLoadStatus.Loaded),
-            recorder.Save,
-            isArchiveWorker: true);
-
-        manager.MutateAndSave(s => s.EncryptedCompressionPassword = [9]);
-
-        var saved = Assert.Single(recorder.Saved);
-        Assert.Same(latest, saved);
-        Assert.Equal("Dark", saved.Theme);
-        Assert.Equal([9], manager.Current.EncryptedCompressionPassword);
-    }
-
-    [Fact]
-    public void SettingsManager_Refresh_Unreadable_KeepsOldPassword()
-    {
-        byte[] password = [4, 5, 6];
-        var manager = new SettingsManager(
-            Result(new Settings { EncryptedCompressionPassword = password }, SettingsLoadStatus.Loaded),
-            UnreadableResult,
-            new Recorder().Save);
-
-        manager.RefreshSavedCompressionPassword();
-
-        Assert.Same(password, manager.Current.EncryptedCompressionPassword);
-    }
-
-    [Fact]
-    public void SettingsManager_Refresh_Readable_TakesLatestPassword()
-    {
-        var manager = new SettingsManager(
-            Result(new Settings { EncryptedCompressionPassword = [4] }, SettingsLoadStatus.Loaded),
-            () => Result(new Settings { EncryptedCompressionPassword = [7] }, SettingsLoadStatus.Loaded),
-            new Recorder().Save);
-
-        manager.RefreshSavedCompressionPassword();
-
-        Assert.Equal([7], manager.Current.EncryptedCompressionPassword);
+        Assert.Equal(
+            (false, "破損ファイルを退避できなかったため削除しました（内容は保存されていません）"),
+            (File.Exists(SettingsPath), message));
     }
 }

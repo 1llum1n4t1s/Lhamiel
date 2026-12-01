@@ -132,32 +132,45 @@ public static class Logger
 
     private static System.Text.RegularExpressions.Regex[] BuildUserNameMaskPatterns()
     {
-        var candidates = new List<string>(2);
+        var candidates = new List<string?>(2);
         try
         {
-            // ユーザー名候補は最小長ガード (MinRedactionTokenLength=4) を満たすものだけ採用する。
-            // 置換は裸のユーザー名を IgnoreCase で全行から探す部分一致なので、短い語
-            // ("PC" / "Dev" / "D" 等の短いユーザー名) を候補にすると、無関係な単語の一部
-            // (例: "development" → "<USER>elopment") まで <USER> に潰れ、ログ・サポート ZIP の
-            // 診断性が壊滅する。redaction token 側の CanRedactToken と同じ 4 文字フロアで
-            // 対称化し、過剰マスクを防ぐ (4 文字未満のユーザー名はマスクせず字面のまま残すが、
-            // 短語の過剰マスクの害の方が大きいため許容)。
             var envUser = Environment.GetEnvironmentVariable("USERNAME");
-            if (!string.IsNullOrEmpty(envUser) && envUser.Length >= MinRedactionTokenLength)
-                candidates.Add(envUser);
+            candidates.Add(envUser);
 
             var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var profileLeaf = Path.GetFileName(
                 profile.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            if (!string.IsNullOrEmpty(profileLeaf) && profileLeaf.Length >= MinRedactionTokenLength &&
-                !candidates.Contains(profileLeaf, StringComparer.OrdinalIgnoreCase))
-            {
-                candidates.Add(profileLeaf);
-            }
+            candidates.Add(profileLeaf);
         }
         catch
         {
             // 候補が取得できなくてもログ機能自体は止めない (マスクなしで続行)
+        }
+
+        return BuildUserNameMaskPatterns(candidates);
+    }
+
+    /// <summary>
+    /// ユーザー名の候補からマスク用パターンを組み立てる (テスト用の入口)。
+    /// </summary>
+    internal static System.Text.RegularExpressions.Regex[] BuildUserNameMaskPatterns(IEnumerable<string?> candidateNames)
+    {
+        // ユーザー名候補は最小長ガード (MinRedactionTokenLength=4) を満たすものだけ採用する。
+        // 置換は裸のユーザー名を IgnoreCase で全行から探す部分一致なので、短い語
+        // ("PC" / "Dev" / "D" 等の短いユーザー名) を候補にすると、無関係な単語の一部
+        // (例: "development" → "<USER>elopment") まで <USER> に潰れ、ログ・サポート ZIP の
+        // 診断性が壊滅する。redaction token 側の CanRedactToken と同じ 4 文字フロアで
+        // 対称化し、過剰マスクを防ぐ (4 文字未満のユーザー名はマスクせず字面のまま残すが、
+        // 短語の過剰マスクの害の方が大きいため許容)。
+        var candidates = new List<string>(2);
+        foreach (var name in candidateNames)
+        {
+            if (!string.IsNullOrEmpty(name) && name.Length >= MinRedactionTokenLength &&
+                !candidates.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                candidates.Add(name);
+            }
         }
 
         var patterns = new System.Text.RegularExpressions.Regex[candidates.Count];
@@ -177,10 +190,12 @@ public static class Logger
     /// <c>C:\Users\田中太郎\...</c> のような PII 露出を Logger 経由のサポート ZIP で防ぐ。
     /// RTK レビュー #F-014 対応。多言語ユーザー名にも対応するためユーザー名ベースの単純置換。
     /// </summary>
-    private static string MaskUserPath(string input)
+    private static string MaskUserPath(string input) => MaskUserPath(input, _userNameMaskPatterns);
+
+    internal static string MaskUserPath(string input, System.Text.RegularExpressions.Regex[] patterns)
     {
         if (string.IsNullOrEmpty(input)) return input;
-        foreach (var pattern in _userNameMaskPatterns)
+        foreach (var pattern in patterns)
         {
             input = pattern.Replace(input, "<USER>");
         }
@@ -259,7 +274,7 @@ public static class Logger
     /// 過去のバグで作成された不要ファイルを削除する
     /// </summary>
     /// <param name="filePath">削除対象のファイルパス</param>
-    private static void CleanupStaleFile(string filePath)
+    internal static void CleanupStaleFile(string filePath)
     {
         try
         {
@@ -278,7 +293,7 @@ public static class Logger
     /// <param name="logDirectory">ログディレクトリ</param>
     /// <param name="filePrefix">ログファイル名のプレフィックス</param>
     /// <param name="retentionDays">保持日数（0以下の場合は削除しない）</param>
-    private static void CleanupOldLogFiles(string logDirectory, string filePrefix, int retentionDays)
+    internal static void CleanupOldLogFiles(string logDirectory, string filePrefix, int retentionDays)
     {
         if (retentionDays <= 0) return;
 
@@ -573,7 +588,6 @@ public static class Logger
         // 平文 redaction → ユーザーパス mask → 相関 ID suffix の順で常に適用する。
         // CodeRabbit #3381597792: 通常経路でも redaction 経路でも MaskUserPath / GetCorrelationSuffix を
         // 統一的に通す。WriteToLogger は exception 引数を取らないので LogException 専用に同じ前処理を直接呼ぶ。
-        var maskedMessage = MaskUserPath(ApplyRedaction(message)) + GetCorrelationSuffix();
         // Dispose と並走しても null 判定後に別の値を読まないよう、1 回だけ読む。
         var logger = _logger;
         if (logger != null)
@@ -589,15 +603,10 @@ public static class Logger
             // 将来のリファクタで通る可能性があるため fail-safe する。NullReferenceException で
             // ロガー自体が落ちるとログ機能全体が機能停止するため、message だけは必ず吐く
             // (gemini レビュー指摘)。
-            var maskedException = exception is not null
-                ? MaskUserPath(ApplyRedaction(exception.ToString()))
-                : string.Empty;
+            var text = BuildExceptionLogText(message, exception, _userNameMaskPatterns);
             try
             {
-                if (string.IsNullOrEmpty(maskedException))
-                    logger.Error(maskedMessage);
-                else
-                    logger.Error($"{maskedMessage}{Environment.NewLine}{maskedException}");
+                logger.Error(text);
             }
             catch (ObjectDisposedException)
             {
@@ -616,6 +625,30 @@ public static class Logger
         // 緊急ログ側でも MaskUserPath / Redaction を再度適用するので二重マスクになるが
         // 冪等 (regex の no-op マッチ) なので問題ない。
         WriteEmergencyLog(message, exception);
+    }
+
+    /// <summary>
+    /// 例外付きログの 1 エントリ分の本文を組み立てる。平文 redaction → ユーザーパス mask → 相関 ID suffix の順で、
+    /// メッセージと <c>exception.ToString()</c> の両方へ適用する。<paramref name="exception"/> が null ならメッセージだけを返す。
+    /// </summary>
+    internal static string BuildExceptionLogText(
+        string message, Exception? exception, System.Text.RegularExpressions.Regex[] userNamePatterns)
+    {
+        var maskedMessage = MaskUserPath(ApplyRedaction(message), userNamePatterns) + GetCorrelationSuffix();
+        var maskedException = exception is not null
+            ? MaskUserPath(ApplyRedaction(exception.ToString()), userNamePatterns)
+            : string.Empty;
+        return string.IsNullOrEmpty(maskedException)
+            ? maskedMessage
+            : $"{maskedMessage}{Environment.NewLine}{maskedException}";
+    }
+
+    /// <summary>緊急ログ 1 行分（末尾の改行を含む）を組み立てる。<paramref name="exception"/> は null 不可。</summary>
+    internal static string FormatEmergencyLogLine(
+        string message, Exception exception, DateTime now, System.Text.RegularExpressions.Regex[] userNamePatterns)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        return $"{now:yyyy-MM-dd HH:mm:ss.fff} [ERROR] {BuildExceptionLogText(message, exception, userNamePatterns)}{Environment.NewLine}";
     }
 
     /// <summary>
@@ -639,11 +672,7 @@ public static class Logger
             // ApplyRedaction を MaskUserPath より先に通す: Logger 経路と同じく
             // 圧縮パスワード等の token を "***" に置換してから PII マスクをかける
             // (codex P2 #3381085189 の緊急ログ経路も同様に保護)。
-            var maskedMessage = MaskUserPath(ApplyRedaction(message)) + GetCorrelationSuffix();
-            var maskedException = MaskUserPath(ApplyRedaction(exception.ToString()));
-            var line =
-                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [ERROR] {maskedMessage}{Environment.NewLine}{maskedException}{Environment.NewLine}";
-            File.AppendAllText(path, line);
+            File.AppendAllText(path, FormatEmergencyLogLine(message, exception, DateTime.Now, _userNameMaskPatterns));
         }
         catch
         {

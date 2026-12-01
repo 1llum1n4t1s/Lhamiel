@@ -4,131 +4,174 @@ using Xunit;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// ProgressThrottler のテスト — スロットリング間隔の基本動作に加え、
-/// 境界値・状態遷移の嫌がらせケースを 1 ファイルに集約している。
-/// <para>
-/// 旧 ProgressThrottlerTests の「同じ値の 2 回目は報告しない」は
-/// <see cref="ShouldReport_DecreasedPercentage_NotReported"/>、「0〜100% の連続報告」は
-/// <see cref="ShouldReport_ZeroIntervalMs_AllIntermediateValuesReported"/> が同じ入力を検証する。
-/// </para>
+/// ProgressThrottler.ShouldReport のテスト。時刻は注入した偽の時計で進め、間隔の境界を決定的に確かめる。
+/// 0% と 100% は常に報告し、中間値は単調増加かつ間隔以上空いたときだけ報告する。
 /// </summary>
 public class ProgressThrottlerAdversarialTests
 {
-    /// <summary>
-    /// 報告間隔内の連続更新は、初回だけ報告して以降を抑止する
-    /// </summary>
-    [Fact]
-    public void ShouldReport_RapidUpdates_ThrottlesCorrectly()
-    {
-        var throttler = new ProgressThrottler(500); // 500ms間隔
-        Assert.True(throttler.ShouldReport(10)); // 最初は常にtrue
+    private const long StartTick = 10_000;
 
-        // すぐに次の値を送る → スロットリングされるべき
+    private sealed class FakeClock
+    {
+        public long Now { get; set; } = StartTick;
+    }
+
+    private static (ProgressThrottler Throttler, FakeClock Clock) Setup(int reportIntervalMs)
+    {
+        var clock = new FakeClock();
+        return (new ProgressThrottler(reportIntervalMs, () => clock.Now), clock);
+    }
+
+    // === 間隔 ===
+
+    [Fact]
+    public void AFirstIntermediateValue()
+    {
+        var (throttler, _) = Setup(100);
+
+        Assert.True(throttler.ShouldReport(10));
+    }
+
+    [Fact]
+    public void AnUpdateOneMillisecondBeforeTheInterval()
+    {
+        var (throttler, clock) = Setup(100);
+        throttler.ShouldReport(10);
+
+        clock.Now = StartTick + 99;
+
         Assert.False(throttler.ShouldReport(11));
     }
 
-    /// <summary>
-    /// @adversarial @category boundary @severity high
-    /// 0% は何度呼んでも常に報告される（境界値扱い）
-    /// </summary>
     [Fact]
-    public void ShouldReport_ZeroPercent_AlwaysReportedRepeatedly()
+    public void AnUpdateExactlyAtTheInterval()
     {
-        var throttler = new ProgressThrottler();
-        for (var i = 0; i < 10; i++)
-        {
-            Assert.True(throttler.ShouldReport(0), $"0% の {i + 1} 回目の呼び出しで false を返した");
-        }
+        var (throttler, clock) = Setup(100);
+        throttler.ShouldReport(10);
+
+        clock.Now = StartTick + 100;
+
+        Assert.True(throttler.ShouldReport(11));
     }
 
-    /// <summary>
-    /// @adversarial @category boundary @severity high
-    /// 100% は何度呼んでも常に報告される（境界値扱い）
-    /// </summary>
     [Fact]
-    public void ShouldReport_HundredPercent_AlwaysReportedRepeatedly()
+    public void AnUpdateAfterASuppressedOne_CountsTheIntervalFromTheLastReport()
     {
-        var throttler = new ProgressThrottler();
-        throttler.ShouldReport(0); // 初期化
-        for (var i = 0; i < 10; i++)
-        {
-            Assert.True(throttler.ShouldReport(100), $"100% の {i + 1} 回目の呼び出しで false を返した");
-        }
+        var (throttler, clock) = Setup(100);
+        throttler.ShouldReport(10);
+        clock.Now = StartTick + 60;
+        throttler.ShouldReport(11);
+
+        clock.Now = StartTick + 100;
+
+        Assert.True(throttler.ShouldReport(12));
     }
 
-    /// <summary>
-    /// @adversarial @category boundary @severity medium
-    /// コンストラクタに 0ms を渡す → 0% から 100% までの全値が報告される（スロットリングなし）
-    /// </summary>
     [Fact]
-    public void ShouldReport_ZeroIntervalMs_AllIntermediateValuesReported()
+    public void AnIntermediateValueInsideTheIntervalOfABoundaryReport()
     {
-        var throttler = new ProgressThrottler(reportIntervalMs: 0);
+        var (throttler, clock) = Setup(100);
         throttler.ShouldReport(0);
 
-        // 1-99 の連続値がすべて報告される（単調増加なので）
-        for (var i = 1; i <= 99; i++)
+        clock.Now = StartTick + 99;
+
+        Assert.False(throttler.ShouldReport(1));
+    }
+
+    [Fact]
+    public void ZeroIntervalReportsEveryIncreasingValue()
+    {
+        var (throttler, _) = Setup(0);
+
+        var reported = new[] { throttler.ShouldReport(1), throttler.ShouldReport(2), throttler.ShouldReport(3) };
+
+        Assert.Equal([true, true, true], reported);
+    }
+
+    [Fact]
+    public void TheDefaultClockSuppressesAnUpdateRightAfterTheFirst()
+    {
+        var throttler = new ProgressThrottler(60_000);
+
+        var reported = new[] { throttler.ShouldReport(10), throttler.ShouldReport(11) };
+
+        Assert.Equal([true, false], reported);
+    }
+
+    // === 境界値 ===
+
+    [Fact]
+    public void ZeroPercentRepeatedly()
+    {
+        var (throttler, _) = Setup(100);
+
+        var reported = new[] { throttler.ShouldReport(0), throttler.ShouldReport(0), throttler.ShouldReport(0) };
+
+        Assert.Equal([true, true, true], reported);
+    }
+
+    [Fact]
+    public void HundredPercentRepeatedly()
+    {
+        var (throttler, _) = Setup(100);
+
+        var reported = new[] { throttler.ShouldReport(100), throttler.ShouldReport(100), throttler.ShouldReport(100) };
+
+        Assert.Equal([true, true, true], reported);
+    }
+
+    [Fact]
+    public void ANegativePercentIsABoundary()
+    {
+        var (throttler, _) = Setup(100);
+
+        Assert.True(throttler.ShouldReport(-5));
+    }
+
+    [Fact]
+    public void APercentAboveHundredIsABoundary()
+    {
+        var (throttler, _) = Setup(100);
+
+        Assert.True(throttler.ShouldReport(150));
+    }
+
+    // === 単調増加 ===
+
+    [Fact]
+    public void ADecreasedPercentage()
+    {
+        var (throttler, _) = Setup(0);
+
+        var reported = new[]
         {
-            Assert.True(throttler.ShouldReport(i), $"{i}% が報告されなかった");
-        }
+            throttler.ShouldReport(50), throttler.ShouldReport(30), throttler.ShouldReport(40),
+            throttler.ShouldReport(49), throttler.ShouldReport(50), throttler.ShouldReport(51),
+        };
 
-        // 連続報告の終端として 100% も報告される
-        // （旧 ProgressThrottlerTests.ShouldReport_FullProgressSequence_MonotonicIncrease の検証範囲）
-        Assert.True(throttler.ShouldReport(100));
-
-        // 初回に 0% を経由しない場合も、最初の中間値から連続で報告される
-        // （旧 ProgressThrottlerTests.ShouldReport_ZeroInterval_NoThrottling の入力）
-        var withoutZero = new ProgressThrottler(reportIntervalMs: 0);
-        Assert.True(withoutZero.ShouldReport(1));
-        Assert.True(withoutZero.ShouldReport(2));
-        Assert.True(withoutZero.ShouldReport(3));
+        Assert.Equal([true, false, false, false, false, true], reported);
     }
 
-    /// <summary>
-    /// @adversarial @category state @severity high
-    /// 後退する進捗率（50 → 30）→ 中間値は単調増加を保証するため報告されない
-    /// </summary>
     [Fact]
-    public void ShouldReport_DecreasedPercentage_NotReported()
+    public void AnIntermediateValueAfterHundred()
     {
-        var throttler = new ProgressThrottler(reportIntervalMs: 0);
-        Assert.True(throttler.ShouldReport(50));
-        Assert.False(throttler.ShouldReport(30));
-        Assert.False(throttler.ShouldReport(40));
-        Assert.False(throttler.ShouldReport(49));
-        // 元の値と同じも拒否
-        Assert.False(throttler.ShouldReport(50));
-        // 超えれば報告
-        Assert.True(throttler.ShouldReport(51));
-    }
+        var (throttler, _) = Setup(0);
+        throttler.ShouldReport(100);
 
-    /// <summary>
-    /// @adversarial @category state @severity medium
-    /// 100% の後に中間値 → _lastPercentage が 100 なので中間値は拒否
-    /// </summary>
-    [Fact]
-    public void ShouldReport_AfterHundred_IntermediateIsRejected()
-    {
-        var throttler = new ProgressThrottler(reportIntervalMs: 0);
-        Assert.True(throttler.ShouldReport(100));
-        // 100 の後の 50 は後退なので拒否
         Assert.False(throttler.ShouldReport(50));
     }
 
-    /// <summary>
-    /// @adversarial @category state @severity medium
-    /// 0% → 100% → 0% → 50% → 100% のサイクル → 各境界値は常に報告
-    /// （100% の後の 0% が報告される＝リセット的動作もここで確認する）
-    /// </summary>
     [Fact]
-    public void ShouldReport_CyclicBoundaryValues_AllReported()
+    public void ZeroAfterHundredStartsANewCycle()
     {
-        var throttler = new ProgressThrottler(reportIntervalMs: 0);
-        Assert.True(throttler.ShouldReport(0));
-        Assert.True(throttler.ShouldReport(100));
-        Assert.True(throttler.ShouldReport(0));
-        // 50 は _lastPercentage=0 より大きいので報告される
-        Assert.True(throttler.ShouldReport(50));
-        Assert.True(throttler.ShouldReport(100));
+        var (throttler, _) = Setup(0);
+
+        var reported = new[]
+        {
+            throttler.ShouldReport(0), throttler.ShouldReport(100), throttler.ShouldReport(0),
+            throttler.ShouldReport(50), throttler.ShouldReport(100),
+        };
+
+        Assert.Equal([true, true, true, true, true], reported);
     }
 }

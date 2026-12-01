@@ -1,26 +1,30 @@
-using Avalonia.Controls;
-using Lhamiel.Util;
 using System.IO.Compression;
 using System.Text;
+using Avalonia.Controls;
+using Lhamiel.Util;
 using Xunit;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// ArchiveProcessor のテスト可能化検証（Phase 1: ハッピーパスのみ）。
-/// internal static プロパティでスタブに差し替え、ArchiveProcessor が
-/// 正しいタイミングでインターフェース経由で呼び出すことを確認する。
+/// <see cref="ArchiveProcessor"/> の展開・圧縮の入口（サービス）のテスト。
+/// internal static のスタブ差し替え口（MessageServiceImpl / UiDispatcherImpl / ConflictDialogImpl /
+/// EnsureDiskSpaceAsyncImpl）を差し替え、結果と通知（エラー・情報）を確かめる。
+/// パスワード解決は <see cref="ArchiveProcessorPasswordTests"/>、he=on アーカイブの流れは
+/// <see cref="HeaderEncryptedArchiveTests"/>、複数項目の並列処理は <see cref="ParallelProcessingTests"/> が持つ。
 /// </summary>
 [Collection("ArchiveProcessor")]
 public class ArchiveProcessorTests : IDisposable
 {
     private readonly IMessageService _originalMessage;
     private readonly IUiDispatcher _originalDispatcher;
+    private readonly IConflictDialogService _originalConflict;
     private readonly Func<string, long, Window?, CancellationToken, Task<bool>> _originalEnsureDiskSpaceAsync;
 
     public ArchiveProcessorTests()
     {
         _originalMessage = ArchiveProcessor.MessageServiceImpl;
         _originalDispatcher = ArchiveProcessor.UiDispatcherImpl;
+        _originalConflict = ArchiveProcessor.ConflictDialogImpl;
         _originalEnsureDiskSpaceAsync = ArchiveProcessor.EnsureDiskSpaceAsyncImpl;
     }
 
@@ -28,379 +32,341 @@ public class ArchiveProcessorTests : IDisposable
     {
         ArchiveProcessor.MessageServiceImpl = _originalMessage;
         ArchiveProcessor.UiDispatcherImpl = _originalDispatcher;
+        ArchiveProcessor.ConflictDialogImpl = _originalConflict;
         ArchiveProcessor.EnsureDiskSpaceAsyncImpl = _originalEnsureDiskSpaceAsync;
     }
 
     // メッセージサービス・UI ディスパッチャのスタブは TestDoubles.cs の共有実装を使う。
 
-    // --- テスト ---
-
-    // 存在しない入力は項目ごとにエラー通知される（ArchiveProcessorAdversarialTests から移設）。
-
-    [Fact]
-    public async Task ExtractArchivesAsync_AllNonExistent_ShowsErrorForEachFile()
+    /// <summary>通知を記録するスタブと同期ディスパッチャを差し込む。</summary>
+    private static RecordingMessageService UseRecordingMessages()
     {
         var stub = new RecordingMessageService();
         ArchiveProcessor.MessageServiceImpl = stub;
         ArchiveProcessor.UiDispatcherImpl = new SyncUiDispatcher();
-        var files = new[] { @"C:\fake1.zip", @"C:\fake2.7z", @"C:\fake3.tar" };
+        return stub;
+    }
 
-        await ArchiveProcessor.ExtractArchivesAsync(
-            files, @"C:\temp", false, null,
+    private static void CreateZip(string archivePath, string entryName, string content)
+    {
+        using var zip = ZipFile.Open(archivePath, ZipArchiveMode.Create);
+        var entry = zip.CreateEntry(entryName);
+        using var writer = new StreamWriter(entry.Open());
+        writer.Write(content);
+    }
+
+    // --- ExtractArchiveAsync ---
+
+    [Fact]
+    public async Task ExtractArchiveAsync_NonExistentFile_ShowsFileNotFound()
+    {
+        var stub = UseRecordingMessages();
+
+        var result = await ArchiveProcessor.ExtractArchiveAsync(
+            @"C:\fake1.zip", @"C:\temp", outputToSameDirectory: false, progressWindow: null,
             cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal(files.Length, stub.Errors.Count);
+        Assert.Equal<(string?, bool)>((null, true), (result.outputPath, result.structureInfo is null));
+        Assert.Equal([App.Text("Error.FileNotFound", @"C:\fake1.zip")], stub.Errors);
     }
 
     [Fact]
-    public async Task CompressMergedAsync_EmptyPaths_ReturnsFalse()
+    public async Task ExtractArchiveAsync_UnsupportedExtension_ShowsUnsupportedFormat()
     {
-        ArchiveProcessor.MessageServiceImpl = new RecordingMessageService();
-        ArchiveProcessor.UiDispatcherImpl = new SyncUiDispatcher();
+        using var temp = TestDirectory.Create("ArchiveProcessorTests");
+        var path = Path.Combine(temp.Path, "notes.txt");
+        await File.WriteAllTextAsync(path, "plain text", TestContext.Current.CancellationToken);
+        var stub = UseRecordingMessages();
 
-        var result = await ArchiveProcessor.CompressMergedAsync(
-            [], @"C:\temp", false, "zip", null,
+        var result = await ArchiveProcessor.ExtractArchiveAsync(
+            path, Path.Combine(temp.Path, "output"), outputToSameDirectory: false, progressWindow: null,
             cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.False(result);
-    }
-
-    [Fact]
-    public async Task CompressItemsAsync_AllNonExistent_ShowsErrorForEachPath()
-    {
-        var stub = new RecordingMessageService();
-        ArchiveProcessor.MessageServiceImpl = stub;
-        ArchiveProcessor.UiDispatcherImpl = new SyncUiDispatcher();
-        var paths = new[] { @"C:\nonexist_a", @"C:\nonexist_b" };
-
-        await ArchiveProcessor.CompressItemsAsync(
-            paths, @"C:\temp", false, "zip", null,
-            cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Equal(paths.Length, stub.Errors.Count);
+        Assert.Equal<(string?, bool)>((null, true), (result.outputPath, result.structureInfo is null));
+        Assert.Equal([App.Text("Error.UnsupportedFormat", ".txt")], stub.Errors);
     }
 
     [Fact]
     public async Task ExtractArchiveAsync_NfdRootName_PropagatesMarkOfTheWebToRawExtractedPath()
     {
-        var testDir = Path.Combine(Path.GetTempPath(), "ArchiveProcessorMotwTests_" + Guid.NewGuid());
-        Directory.CreateDirectory(testDir);
-        try
+        using var temp = TestDirectory.Create("ArchiveProcessorMotwTests");
+        UseRecordingMessages();
+        var archivePath = Path.Combine(temp.Path, "nfd.zip");
+        var nfdRootName = "é".Normalize(NormalizationForm.FormD);
+        CreateZip(archivePath, $"{nfdRootName}/app.exe", "test executable");
+        const string zoneContent = "[ZoneTransfer]\r\nZoneId=3\r\n";
+        await File.WriteAllTextAsync(archivePath + ":Zone.Identifier", zoneContent, TestContext.Current.CancellationToken);
+        var outputDirectory = Path.Combine(temp.Path, "output");
+        var settings = new Settings
         {
-            ArchiveProcessor.UiDispatcherImpl = new SyncUiDispatcher();
-            ArchiveProcessor.MessageServiceImpl = new RecordingMessageService();
+            CreateArchiveNameFolder = false,
+            NormalizeUnicodeFileNames = true,
+            PropagateMarkOfTheWeb = true,
+        };
 
-            var archivePath = Path.Combine(testDir, "nfd.zip");
-            var nfdRootName = "é".Normalize(NormalizationForm.FormD);
-            using (var zip = ZipFile.Open(archivePath, ZipArchiveMode.Create))
-            {
-                var entry = zip.CreateEntry($"{nfdRootName}/app.exe");
-                using var writer = new StreamWriter(entry.Open());
-                writer.Write("test executable");
-            }
+        var (outputPath, _) = await ArchiveProcessor.ExtractArchiveAsync(
+            archivePath, outputDirectory, outputToSameDirectory: false, progressWindow: null,
+            cancellationToken: TestContext.Current.CancellationToken, settingsSnapshot: settings);
 
-            const string zoneContent = "[ZoneTransfer]\r\nZoneId=3\r\n";
-            File.WriteAllText(archivePath + ":Zone.Identifier", zoneContent);
-
-            var outputDirectory = Path.Combine(testDir, "output");
-            var settings = new Settings
-            {
-                CreateArchiveNameFolder = false,
-                NormalizeUnicodeFileNames = true,
-                PropagateMarkOfTheWeb = true,
-            };
-
-            var (outputPath, _) = await ArchiveProcessor.ExtractArchiveAsync(
-                archivePath,
-                outputDirectory,
-                outputToSameDirectory: false,
-                progressWindow: null,
-                cancellationToken: TestContext.Current.CancellationToken,
-                settingsSnapshot: settings);
-
-            Assert.Equal(outputDirectory, outputPath);
-            var extractedFile = Path.Combine(outputDirectory, nfdRootName, "app.exe");
-            Assert.True(File.Exists(extractedFile));
-            Assert.Equal(zoneContent, File.ReadAllText(extractedFile + ":Zone.Identifier"));
-        }
-        finally
-        {
-            if (Directory.Exists(testDir))
-                Directory.Delete(testDir, true);
-        }
+        Assert.Equal(outputDirectory, outputPath);
+        var extractedFile = Path.Combine(outputDirectory, nfdRootName, "app.exe");
+        Assert.Equal(
+            zoneContent,
+            await File.ReadAllTextAsync(extractedFile + ":Zone.Identifier", TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public async Task ExtractArchiveAsync_StructureOpenStillFailsAfterRetries_DoesNotExtractWithEmptyStructure()
     {
-        var testDir = Path.Combine(Path.GetTempPath(), "ArchiveProcessorStructureTests_" + Guid.NewGuid());
-        Directory.CreateDirectory(testDir);
-        try
+        using var temp = TestDirectory.Create("ArchiveProcessorStructureTests");
+        var stub = UseRecordingMessages();
+        var archivePath = Path.Combine(temp.Path, "locked.zip");
+        CreateZip(archivePath, "locked/hello.txt", "hello");
+        var outputDirectory = Path.Combine(temp.Path, "output");
+
+        var holder = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.None);
+        var unlocker = Task.Run(async () =>
         {
-            var stub = new RecordingMessageService();
-            ArchiveProcessor.MessageServiceImpl = stub;
-            ArchiveProcessor.UiDispatcherImpl = new SyncUiDispatcher();
-
-            var archivePath = Path.Combine(testDir, "locked.zip");
-            using (var zip = ZipFile.Open(archivePath, ZipArchiveMode.Create))
-            {
-                var entry = zip.CreateEntry("locked/hello.txt");
-                using var writer = new StreamWriter(entry.Open());
-                writer.Write("hello");
-            }
-
-            var holder = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.None);
-            var unlocker = Task.Run(async () =>
-            {
-                try
-                {
-                    // 構造解析の 3 試行は ±25% ジッタ込みでも最大 750ms
-                    //（初回直後 + 150～250ms + 300～500ms）で開始されるため、全試行が
-                    // 確実に失敗した後で解除する。従来実装なら、その直後の展開側リトライ中に
-                    // ロックが解除され、空の構造情報のまま展開だけ成功する回帰を検出できる。
-                    await Task.Delay(1000, CancellationToken.None);
-                }
-                finally
-                {
-                    holder.Dispose();
-                }
-            });
-
             try
             {
-                var outputDirectory = Path.Combine(testDir, "output");
-                var (outputPath, structureInfo) = await ArchiveProcessor.ExtractArchiveAsync(
-                    archivePath,
-                    outputDirectory,
-                    outputToSameDirectory: false,
-                    progressWindow: null,
-                    cancellationToken: TestContext.Current.CancellationToken,
-                    settingsSnapshot: new Settings { CreateArchiveNameFolder = false });
-
-                Assert.Null(outputPath);
-                Assert.Null(structureInfo);
-                Assert.Single(stub.Errors);
-                Assert.False(Directory.Exists(outputDirectory));
+                // 構造解析の 3 試行は ±25% ジッタ込みでも最大 750ms
+                //（初回直後 + 150～250ms + 300～500ms）で開始されるため、全試行が
+                // 確実に失敗した後で解除する。従来実装なら、その直後の展開側リトライ中に
+                // ロックが解除され、空の構造情報のまま展開だけ成功する回帰を検出できる。
+                await Task.Delay(1000, CancellationToken.None);
             }
             finally
             {
                 holder.Dispose();
-                await unlocker;
             }
+        });
+
+        try
+        {
+            var result = await ArchiveProcessor.ExtractArchiveAsync(
+                archivePath, outputDirectory, outputToSameDirectory: false, progressWindow: null,
+                cancellationToken: TestContext.Current.CancellationToken,
+                settingsSnapshot: new Settings { CreateArchiveNameFolder = false });
+
+            Assert.Equal<(string?, bool)>((null, true), (result.outputPath, result.structureInfo is null));
+            Assert.Single(stub.Errors);
+            Assert.False(Directory.Exists(outputDirectory));
         }
         finally
         {
-            if (Directory.Exists(testDir))
-                Directory.Delete(testDir, true);
+            holder.Dispose();
+            await unlocker;
         }
     }
 
+    // --- ExtractArchivesAsync ---
+
     [Fact]
-    public async Task CompressItemAsync_NonExistentSource_ShowsError()
+    public async Task ExtractArchivesAsync_AllNonExistent_ShowsFileNotFoundForEachFile()
     {
-        var stub = new RecordingMessageService();
-        ArchiveProcessor.MessageServiceImpl = stub;
+        var stub = UseRecordingMessages();
+        string[] files = [@"C:\fake1.zip", @"C:\fake2.7z", @"C:\fake3.tar"];
+
+        var results = await ArchiveProcessor.ExtractArchivesAsync(
+            files, @"C:\temp", false, null,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(results);
+        Assert.Equal(
+            files.Select(file => App.Text("Error.FileNotFound", file)).Order(StringComparer.Ordinal),
+            stub.Errors.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task ExtractArchivesAsync_OneMissingOneValid_ReportsOnlyTheExtractedOne()
+    {
+        using var temp = TestDirectory.Create("ArchiveProcessorBatchTests");
+        var stub = UseRecordingMessages();
+        var valid = Path.Combine(temp.Path, "valid.zip");
+        CreateZip(valid, "valid/hello.txt", "hello");
+        var missing = Path.Combine(temp.Path, "missing.zip");
+        var outputDir = Path.Combine(temp.Path, "output");
+
+        var results = await ArchiveProcessor.ExtractArchivesAsync(
+            [valid, missing], outputDir, false, null,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal([valid], results.Select(r => r.SourcePath));
+        Assert.Equal([App.Text("Error.FileNotFound", missing)], stub.Errors);
+    }
+
+    // --- CompressItemAsync ---
+
+    [Fact]
+    public async Task CompressItemAsync_NonExistentSource_ShowsFolderNotFound()
+    {
+        var stub = UseRecordingMessages();
 
         var result = await ArchiveProcessor.CompressItemAsync(
             @"C:\non_existent_folder_12345", @"C:\temp", false, "zip", null,
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result);
-        Assert.Single(stub.Errors);
+        Assert.Equal([App.Text("Error.FolderNotFound", @"C:\non_existent_folder_12345")], stub.Errors);
     }
 
     [Fact]
-    public async Task CompressItemAsync_UnsupportedFormat_ShowsError()
+    public async Task CompressItemAsync_UnsupportedFormat_ShowsUnsupportedCompression()
     {
-        var testDir = Path.Combine(Path.GetTempPath(), $"lhamiel_proc_test_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(testDir);
+        using var temp = TestDirectory.Create("ArchiveProcessorFormatTests");
+        var stub = UseRecordingMessages();
 
-        try
-        {
-            var stub = new RecordingMessageService();
-            ArchiveProcessor.MessageServiceImpl = stub;
+        var result = await ArchiveProcessor.CompressItemAsync(
+            temp.Path, @"C:\temp", false, "rar", null,
+            cancellationToken: TestContext.Current.CancellationToken);
 
-            var result = await ArchiveProcessor.CompressItemAsync(
-                testDir, @"C:\temp", false, "rar", null,
-                cancellationToken: TestContext.Current.CancellationToken);
-
-            Assert.False(result);
-            Assert.Single(stub.Errors);
-        }
-        finally
-        {
-            if (Directory.Exists(testDir))
-                Directory.Delete(testDir, true);
-        }
-    }
-
-    [Fact]
-    public async Task CompressMergedAsync_UnsupportedFormat_ShowsError()
-    {
-        var stub = new RecordingMessageService();
-        ArchiveProcessor.MessageServiceImpl = stub;
-
-        var testFile = Path.GetTempFileName();
-        try
-        {
-            var result = await ArchiveProcessor.CompressMergedAsync(
-                [testFile], @"C:\temp", false, "rar", null,
-                cancellationToken: TestContext.Current.CancellationToken);
-
-            Assert.False(result);
-            Assert.Single(stub.Errors);
-        }
-        finally
-        {
-            File.Delete(testFile);
-        }
+        Assert.False(result);
+        Assert.Equal([App.Text("Error.UnsupportedCompression", "rar")], stub.Errors);
     }
 
     [Fact]
     public async Task CompressItemAsync_DiskEstimateUsesOnlyFilesSelectedByIgnoreRules()
     {
-        var testDir = Path.Combine(Path.GetTempPath(), $"lhamiel_proc_capacity_{Guid.NewGuid():N}");
-        var sourceDir = Path.Combine(testDir, "source");
-        var outputDir = Path.Combine(testDir, "output");
+        using var temp = TestDirectory.Create("ArchiveProcessorCapacityTests");
+        var sourceDir = Path.Combine(temp.Path, "source");
+        var outputDir = Path.Combine(temp.Path, "output");
         Directory.CreateDirectory(sourceDir);
         Directory.CreateDirectory(outputDir);
+        await File.WriteAllBytesAsync(
+            Path.Combine(sourceDir, "included.bin"), new byte[37], TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(
+            Path.Combine(sourceDir, "excluded.bin"), new byte[4096], TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(
+            Path.Combine(sourceDir, ".gitignore"), "*\n!included.bin\n", TestContext.Current.CancellationToken);
 
-        try
+        long? requiredBytes = null;
+        ArchiveProcessor.EnsureDiskSpaceAsyncImpl = (_, bytes, _, _) =>
         {
-            var includedPath = Path.Combine(sourceDir, "included.bin");
-            await File.WriteAllBytesAsync(
-                includedPath,
-                new byte[37],
-                TestContext.Current.CancellationToken);
-            await File.WriteAllBytesAsync(
-                Path.Combine(sourceDir, "excluded.bin"),
-                new byte[4096],
-                TestContext.Current.CancellationToken);
-            await File.WriteAllTextAsync(
-                Path.Combine(sourceDir, ".gitignore"),
-                "*\n!included.bin\n",
-                TestContext.Current.CancellationToken);
-
-            long? requiredBytes = null;
-            ArchiveProcessor.EnsureDiskSpaceAsyncImpl = (_, bytes, _, _) =>
-            {
-                requiredBytes = bytes;
-                // 容量確認の直後に中止し、ネイティブ圧縮はこのテストでは実行しない。
-                return Task.FromResult(false);
-            };
-
-            var settings = new Settings
-            {
-                DirectoryStructureMode = DirectoryStructureMode.IncludeRoot,
-                RespectNestedGitignore = true,
-                SourceIgnoreFileNames = [".gitignore"],
-                IncludeHiddenAndSystemEntries = true,
-                IsPasswordProtectionEnabled = false,
-            };
-
-            await Assert.ThrowsAsync<OperationCanceledException>(() =>
-                ArchiveProcessor.CompressItemAsync(
-                    sourceDir,
-                    outputDir,
-                    outputToSameDirectory: false,
-                    format: "zip",
-                    progressWindow: null,
-                    cancellationToken: TestContext.Current.CancellationToken,
-                    settingsSnapshot: settings));
-
-            Assert.Equal(new FileInfo(includedPath).Length, requiredBytes);
-        }
-        finally
+            requiredBytes = bytes;
+            // 容量確認の直後に中止し、ネイティブ圧縮はこのテストでは実行しない。
+            return Task.FromResult(false);
+        };
+        var settings = new Settings
         {
-            if (Directory.Exists(testDir))
-                Directory.Delete(testDir, true);
-        }
+            DirectoryStructureMode = DirectoryStructureMode.IncludeRoot,
+            RespectNestedGitignore = true,
+            SourceIgnoreFileNames = [".gitignore"],
+            IncludeHiddenAndSystemEntries = true,
+            IsPasswordProtectionEnabled = false,
+        };
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            ArchiveProcessor.CompressItemAsync(
+                sourceDir, outputDir, outputToSameDirectory: false, format: "zip", progressWindow: null,
+                cancellationToken: TestContext.Current.CancellationToken, settingsSnapshot: settings));
+
+        Assert.Equal(37L, requiredBytes);
     }
 
     // 競合解決後に圧縮対象が 0 件になったときは、黙って終わらず通知する（キャンセルは通知しない）。
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, TestDisplayName = "nothing selected: notifies")]
+    [InlineData(true, TestDisplayName = "cancelled: stays silent")]
     public async Task CompressItemAsync_NoFilesAfterConflictResolution_NotifiesOrStaysSilentOnCancel(bool cancel)
     {
-        var testDir = Path.Combine(Path.GetTempPath(), $"lhamiel_proc_nofiles_{Guid.NewGuid():N}");
-        var sourceDir = Path.Combine(testDir, "source");
-        var outputDir = Path.Combine(testDir, "output");
+        using var temp = TestDirectory.Create("ArchiveProcessorNoFilesTests");
+        var sourceDir = Path.Combine(temp.Path, "source");
+        var outputDir = Path.Combine(temp.Path, "output");
         Directory.CreateDirectory(Path.Combine(sourceDir, "a"));
         Directory.CreateDirectory(Path.Combine(sourceDir, "b"));
         Directory.CreateDirectory(outputDir);
-        var originalConflict = ArchiveProcessor.ConflictDialogImpl;
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "a", "same.txt"), "a", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "b", "same.txt"), "b", TestContext.Current.CancellationToken);
+        var stub = UseRecordingMessages();
+        ArchiveProcessor.ConflictDialogImpl = new NoSelectionConflictDialog(cancel);
 
-        try
-        {
-            await File.WriteAllTextAsync(Path.Combine(sourceDir, "a", "same.txt"), "a", TestContext.Current.CancellationToken);
-            await File.WriteAllTextAsync(Path.Combine(sourceDir, "b", "same.txt"), "b", TestContext.Current.CancellationToken);
-            var stub = new RecordingMessageService();
-            ArchiveProcessor.MessageServiceImpl = stub;
-            ArchiveProcessor.UiDispatcherImpl = new SyncUiDispatcher();
-            ArchiveProcessor.ConflictDialogImpl = new NoSelectionConflictDialog(cancel);
+        var result = await ArchiveProcessor.CompressItemAsync(
+            sourceDir, outputDir, outputToSameDirectory: false, format: "zip", progressWindow: null,
+            cancellationToken: TestContext.Current.CancellationToken,
+            settingsSnapshot: new Settings
+            {
+                DirectoryStructureMode = DirectoryStructureMode.Flat,
+                IsPasswordProtectionEnabled = false,
+            });
 
-            var result = await ArchiveProcessor.CompressItemAsync(
-                sourceDir, outputDir, outputToSameDirectory: false, format: "zip", progressWindow: null,
-                cancellationToken: TestContext.Current.CancellationToken,
-                settingsSnapshot: new Settings
-                {
-                    DirectoryStructureMode = DirectoryStructureMode.Flat,
-                    IsPasswordProtectionEnabled = false,
-                });
+        Assert.False(result);
+        Assert.Equal(cancel ? Array.Empty<string>() : [App.Text("Notify.NothingToCompress")], stub.Infos);
+        Assert.Empty(stub.Errors);
+        Assert.Empty(Directory.GetFiles(outputDir));
+    }
 
-            Assert.False(result);
-            Assert.Equal(cancel ? 0 : 1, stub.Infos.Count);
-            Assert.Empty(stub.Errors);
-            Assert.Empty(Directory.GetFiles(outputDir));
-        }
-        finally
-        {
-            ArchiveProcessor.ConflictDialogImpl = originalConflict;
-            if (Directory.Exists(testDir))
-                Directory.Delete(testDir, true);
-        }
+    // --- CompressItemsAsync ---
+
+    [Fact]
+    public async Task CompressItemsAsync_AllNonExistent_ShowsFolderNotFoundForEachPath()
+    {
+        var stub = UseRecordingMessages();
+        string[] paths = [@"C:\nonexist_a", @"C:\nonexist_b"];
+
+        var result = await ArchiveProcessor.CompressItemsAsync(
+            paths, @"C:\temp", false, "zip", null,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result);
+        Assert.Equal(
+            paths.Select(path => App.Text("Error.FolderNotFound", path)).Order(StringComparer.Ordinal),
+            stub.Errors.Order(StringComparer.Ordinal));
+    }
+
+    // --- CompressMergedAsync ---
+
+    [Fact]
+    public async Task CompressMergedAsync_EmptyPaths_ReturnsFalseWithoutNotification()
+    {
+        var stub = UseRecordingMessages();
+
+        var result = await ArchiveProcessor.CompressMergedAsync(
+            [], @"C:\temp", false, "zip", null,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result);
+        Assert.Empty(stub.Errors);
+    }
+
+    [Fact]
+    public async Task CompressMergedAsync_UnsupportedFormat_ShowsUnsupportedCompression()
+    {
+        var stub = UseRecordingMessages();
+
+        var result = await ArchiveProcessor.CompressMergedAsync(
+            [@"C:\anything.txt"], @"C:\temp", false, "rar", null,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result);
+        Assert.Equal([App.Text("Error.UnsupportedCompression", "rar")], stub.Errors);
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, TestDisplayName = "nothing selected: notifies")]
+    [InlineData(true, TestDisplayName = "cancelled: stays silent")]
     public async Task CompressMergedAsync_NoFilesAfterConflictResolution_NotifiesOrStaysSilentOnCancel(bool cancel)
     {
-        var testDir = Path.Combine(Path.GetTempPath(), $"lhamiel_proc_nofiles_m_{Guid.NewGuid():N}");
-        var outputDir = Path.Combine(testDir, "output");
-        Directory.CreateDirectory(Path.Combine(testDir, "a"));
-        Directory.CreateDirectory(Path.Combine(testDir, "b"));
+        using var temp = TestDirectory.Create("ArchiveProcessorNoFilesMergedTests");
+        var outputDir = Path.Combine(temp.Path, "output");
+        Directory.CreateDirectory(Path.Combine(temp.Path, "a"));
+        Directory.CreateDirectory(Path.Combine(temp.Path, "b"));
         Directory.CreateDirectory(outputDir);
-        var originalConflict = ArchiveProcessor.ConflictDialogImpl;
+        var first = Path.Combine(temp.Path, "a", "same.txt");
+        var second = Path.Combine(temp.Path, "b", "same.txt");
+        await File.WriteAllTextAsync(first, "a", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(second, "b", TestContext.Current.CancellationToken);
+        var stub = UseRecordingMessages();
+        ArchiveProcessor.ConflictDialogImpl = new NoSelectionConflictDialog(cancel);
 
-        try
-        {
-            var first = Path.Combine(testDir, "a", "same.txt");
-            var second = Path.Combine(testDir, "b", "same.txt");
-            await File.WriteAllTextAsync(first, "a", TestContext.Current.CancellationToken);
-            await File.WriteAllTextAsync(second, "b", TestContext.Current.CancellationToken);
-            var stub = new RecordingMessageService();
-            ArchiveProcessor.MessageServiceImpl = stub;
-            ArchiveProcessor.UiDispatcherImpl = new SyncUiDispatcher();
-            ArchiveProcessor.ConflictDialogImpl = new NoSelectionConflictDialog(cancel);
+        var result = await ArchiveProcessor.CompressMergedAsync(
+            [first, second], outputDir, outputToSameDirectory: false, format: "zip", progressWindow: null,
+            cancellationToken: TestContext.Current.CancellationToken);
 
-            var result = await ArchiveProcessor.CompressMergedAsync(
-                [first, second], outputDir, outputToSameDirectory: false, format: "zip", progressWindow: null,
-                cancellationToken: TestContext.Current.CancellationToken);
-
-            Assert.False(result);
-            Assert.Equal(cancel ? 0 : 1, stub.Infos.Count);
-            Assert.Empty(stub.Errors);
-            Assert.Empty(Directory.GetFiles(outputDir));
-        }
-        finally
-        {
-            ArchiveProcessor.ConflictDialogImpl = originalConflict;
-            if (Directory.Exists(testDir))
-                Directory.Delete(testDir, true);
-        }
+        Assert.False(result);
+        Assert.Equal(cancel ? Array.Empty<string>() : [App.Text("Notify.NothingToCompress")], stub.Infos);
+        Assert.Empty(stub.Errors);
+        Assert.Empty(Directory.GetFiles(outputDir));
     }
 
     /// <summary>競合ダイアログで 1 件も選ばない（または Cancel を選ぶ）スタブ。</summary>

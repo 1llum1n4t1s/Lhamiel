@@ -5,363 +5,341 @@ namespace Lhamiel.Tests.Unit;
 
 /// <summary>
 /// Velopack のインストール／アンインストールライフサイクル連携テスト。
+/// マーカーのパス・設定の読み取り・適用・Mutex 名はすべて引数で注入し、実ユーザーの設定・登録には書き込まない。
 /// </summary>
-public class ProgramLifecycleTests
+public sealed class ProgramLifecycleTests : IDisposable
 {
-    [Fact]
-    public void ShortcutIconRestorePending_RestoresOnceAndClearsMarker()
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), $"Lhamiel-ProgramLifecycle-{Guid.NewGuid():N}");
+
+    private readonly bool _previousAppliedInProcess = ShellContextMenu.AppliedInProcess;
+
+    public ProgramLifecycleTests()
     {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), $"Lhamiel-IconRestore-{Guid.NewGuid():N}");
-        var markerPath = Path.Combine(tempDirectory, "pending");
-        string? appliedVariant = null;
-        try
-        {
-            Assert.True(Program.MarkShortcutIconRestorePending(markerPath));
-            Assert.True(File.Exists(markerPath));
+        Directory.CreateDirectory(_directory);
+        // 適用済みフラグは static。各テストを「このプロセスではまだ適用していない」状態から始める。
+        ShellContextMenu.AppliedInProcess = false;
+    }
 
-            Assert.True(Program.RestoreSelectedApplicationShortcutIconsIfPending(
-                markerPath,
-                variant => appliedVariant = variant,
-                "crystal")); // 小文字の入力が正規化されて適用される
+    public void Dispose()
+    {
+        ShellContextMenu.AppliedInProcess = _previousAppliedInProcess;
+        if (Directory.Exists(_directory))
+            Directory.Delete(_directory, recursive: true);
+    }
 
-            Assert.Equal(Settings.AppIconVariantCrystal, appliedVariant);
-            Assert.False(File.Exists(markerPath));
-            Assert.False(Program.RestoreSelectedApplicationShortcutIconsIfPending(
-                markerPath,
-                _ => throw new InvalidOperationException("二重復元されました"),
-                Settings.AppIconVariantClassic));
-        }
-        finally
-        {
-            if (Directory.Exists(tempDirectory))
-                Directory.Delete(tempDirectory, recursive: true);
-        }
+    private string MarkerPath => Path.Combine(_directory, "pending");
+
+    private string ClaimedPath => MarkerPath + ".claimed";
+
+    private static void WritePending(string path) => File.WriteAllText(path, "pending");
+
+    private static InvalidOperationException NotExpected(string message) => new(message);
+
+    // ── MarkShortcutIconRestorePending / RestoreSelectedApplicationShortcutIconsIfPending ──
+
+    [Fact]
+    public void MarkShortcutIconRestorePending_CreatesMarker()
+    {
+        var marked = Program.MarkShortcutIconRestorePending(MarkerPath);
+
+        Assert.True(marked);
+        Assert.True(File.Exists(MarkerPath));
     }
 
     [Fact]
-    public void CleanupBeforeUninstall_RemovesStartupContextMenuAndFileAssociations()
+    public void RestoreIfPending_WithMarker_AppliesNormalizedVariantOnceAndClearsMarker()
     {
-        var startupUnregisterCount = 0;
-        var contextMenuRemoved = false;
-        var fileAssociationsRemoved = false;
-        var pendingRefreshCleared = false;
+        string? appliedVariant = null;
+        Assert.True(Program.MarkShortcutIconRestorePending(MarkerPath));
+
+        var restored = Program.RestoreSelectedApplicationShortcutIconsIfPending(
+            MarkerPath,
+            variant => appliedVariant = variant,
+            "crystal"); // 小文字の入力が正規化されて適用される
+
+        Assert.True(restored);
+        Assert.Equal(Settings.AppIconVariantCrystal, appliedVariant);
+        Assert.False(File.Exists(MarkerPath));
+    }
+
+    [Fact]
+    public void RestoreIfPending_AfterRestoreCleared_DoesNotRestoreAgain()
+    {
+        Assert.True(Program.MarkShortcutIconRestorePending(MarkerPath));
+        Assert.True(Program.RestoreSelectedApplicationShortcutIconsIfPending(
+            MarkerPath, _ => { }, Settings.AppIconVariantClassic));
+
+        var restoredAgain = Program.RestoreSelectedApplicationShortcutIconsIfPending(
+            MarkerPath,
+            _ => throw NotExpected("二重復元されました"),
+            Settings.AppIconVariantClassic);
+
+        Assert.False(restoredAgain);
+    }
+
+    // ── CleanupBeforeUninstall ──
+
+    [Fact]
+    public void CleanupBeforeUninstall_ClearsPendingRefreshFirstThenRemovesStartupContextMenuAndFileAssociations()
+    {
+        var calls = new List<string>();
 
         Program.CleanupBeforeUninstall(
-            () => startupUnregisterCount++,
+            () => calls.Add("startup"),
             () =>
             {
-                contextMenuRemoved = true;
+                calls.Add("contextMenu");
                 return true;
             },
             () =>
             {
-                fileAssociationsRemoved = true;
+                calls.Add("fileAssociations");
                 return true;
             },
-            () => pendingRefreshCleared = true);
+            () => calls.Add("pendingRefresh"));
 
-        Assert.Equal(1, startupUnregisterCount);
-        Assert.True(contextMenuRemoved);
-        Assert.True(fileAssociationsRemoved);
-        Assert.True(pendingRefreshCleared);
+        // 保留中の再登録がアンインストール後に登録を復活させないよう、マーカーの削除が先。
+        Assert.Equal(["pendingRefresh", "startup", "contextMenu", "fileAssociations"], calls);
     }
 
-    private static string CreateMarker(string directory)
+    // ── RefreshPendingShellContextMenuRegistration（更新フックが見送った再登録の回収） ──
+
+    private bool RefreshPending(
+        Func<bool, bool, bool> setEnabled,
+        bool settingsUnreadable = false,
+        (bool Extract, bool Compress)? settings = null)
     {
-        Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, "pending");
-        File.WriteAllText(path, "pending");
-        return path;
+        var current = settings ?? (true, true);
+        return Program.RefreshPendingShellContextMenuRegistration(
+            MarkerPath, settingsUnreadable, () => current, setEnabled);
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_AppliesCurrentSettingsAndClearsMarkerOnSuccess()
+    public void RefreshPending_WithoutAnyMarker_ReturnsFalseAndDoesNotApply()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-MenuRefresh-{Guid.NewGuid():N}");
-        try
-        {
-            var marker = CreateMarker(directory);
-            (bool Extract, bool Compress)? applied = null;
+        var calls = 0;
 
-            Assert.True(Program.RefreshPendingShellContextMenuRegistration(
-                marker, false, () => (true, false), (e, c) => { applied = (e, c); return true; }));
+        var collected = RefreshPending((_, _) => { calls++; return true; });
 
-            Assert.Equal((true, false), applied);
-            Assert.False(File.Exists(marker));
-            Assert.False(File.Exists(marker + ".claimed"));
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+        Assert.False(collected);
+        Assert.Equal(0, calls);
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_KeepsPendingWhenFailedOrUnreadableAndIgnoresMissingMarker()
+    public void RefreshPending_WithMarker_AppliesCurrentSettingsAndClearsMarkers()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-MenuRefresh-{Guid.NewGuid():N}");
-        try
-        {
-            var marker = CreateMarker(directory);
-            var claimed = marker + ".claimed";
-            var calls = 0;
+        WritePending(MarkerPath);
+        var applied = new List<(bool Extract, bool Compress)>();
 
-            // 読めない間はマーカーを確保もしない。
-            Assert.False(Program.RefreshPendingShellContextMenuRegistration(
-                marker, true, () => (true, true), (_, _) => { calls++; return true; }));
-            Assert.True(File.Exists(marker));
-            Assert.False(File.Exists(claimed));
-            Assert.Equal(0, calls);
+        var collected = RefreshPending(
+            (extract, compress) => { applied.Add((extract, compress)); return true; },
+            settings: (true, false));
 
-            // 失敗したときは確保したマーカーが残り、次回起動で再試行される。
-            Assert.False(Program.RefreshPendingShellContextMenuRegistration(
-                marker, false, () => (true, true), (_, _) => { calls++; return false; }));
-            Assert.False(File.Exists(marker));
-            Assert.True(File.Exists(claimed));
-            Assert.Equal(1, calls);
-
-            // 確保済みだけが残った状態から回収できる。
-            Assert.True(Program.RefreshPendingShellContextMenuRegistration(
-                marker, false, () => (true, true), (_, _) => { calls++; return true; }));
-            Assert.False(File.Exists(claimed));
-            Assert.Equal(2, calls);
-
-            Assert.False(Program.RefreshPendingShellContextMenuRegistration(
-                marker, false, () => (true, true), (_, _) => { calls++; return true; }));
-            Assert.Equal(2, calls);
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+        Assert.True(collected);
+        Assert.Equal([(true, false)], applied);
+        Assert.False(File.Exists(MarkerPath));
+        Assert.False(File.Exists(ClaimedPath));
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_ClaimedOnlyAndUnreadable_TouchesNothing()
+    public void RefreshPending_SettingsUnreadable_KeepsMarkerUnclaimedAndDoesNotApply()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-MenuRefresh-{Guid.NewGuid():N}");
-        try
-        {
-            var marker = Path.Combine(directory, "pending");
-            Directory.CreateDirectory(directory);
-            File.WriteAllText(marker + ".claimed", "pending");
+        WritePending(MarkerPath);
+        var calls = 0;
 
-            Assert.False(Program.RefreshPendingShellContextMenuRegistration(
-                marker, true, () => (true, true), (_, _) => throw new InvalidOperationException("適用されました")));
+        var collected = RefreshPending((_, _) => { calls++; return true; }, settingsUnreadable: true);
 
-            Assert.True(File.Exists(marker + ".claimed"));
-            Assert.False(File.Exists(marker));
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+        Assert.False(collected);
+        Assert.Equal(0, calls);
+        Assert.True(File.Exists(MarkerPath));
+        Assert.False(File.Exists(ClaimedPath));
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_MarkerWrittenDuringApply_SurvivesForNextStartup()
+    public void RefreshPending_ApplyFails_KeepsClaimedMarkerForNextStartup()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-MenuRefresh-{Guid.NewGuid():N}");
-        try
-        {
-            var marker = CreateMarker(directory);
+        WritePending(MarkerPath);
 
-            Assert.True(Program.RefreshPendingShellContextMenuRegistration(
-                marker, false, () => (true, true),
-                (_, _) =>
-                {
-                    // 適用中に更新フックが新しいマーカーを書く。
-                    File.WriteAllText(marker, "pending");
-                    return true;
-                }));
+        var collected = RefreshPending((_, _) => false);
 
-            Assert.True(File.Exists(marker));
-            Assert.False(File.Exists(marker + ".claimed"));
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+        Assert.False(collected);
+        Assert.False(File.Exists(MarkerPath));
+        Assert.True(File.Exists(ClaimedPath));
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_MarkerWrittenDuringFailedApply_KeepsBothAndNextRunCollectsThem()
+    public void RefreshPending_ClaimedMarkerOnly_AppliesAndClearsClaimedMarker()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-MenuRefresh-{Guid.NewGuid():N}");
-        try
-        {
-            var marker = CreateMarker(directory);
-            var claimed = marker + ".claimed";
+        WritePending(ClaimedPath);
+        var calls = 0;
 
-            Assert.False(Program.RefreshPendingShellContextMenuRegistration(
-                marker, false, () => (true, true),
-                (_, _) =>
-                {
-                    File.WriteAllText(marker, "pending");
-                    return false;
-                }));
-            Assert.True(File.Exists(marker));
-            Assert.True(File.Exists(claimed));
+        var collected = RefreshPending((_, _) => { calls++; return true; });
 
-            // 両方ある場合は、新しい方を確保（上書き）して1回で回収する。
-            var calls = 0;
-            Assert.True(Program.RefreshPendingShellContextMenuRegistration(
-                marker, false, () => (true, true), (_, _) => { calls++; return true; }));
-            Assert.Equal(1, calls);
-            Assert.False(File.Exists(marker));
-            Assert.False(File.Exists(claimed));
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+        Assert.True(collected);
+        Assert.Equal(1, calls);
+        Assert.False(File.Exists(ClaimedPath));
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_WhenApplyThrows_KeepsClaimedMarker()
+    public void RefreshPending_ClaimedMarkerOnlyAndSettingsUnreadable_TouchesNothing()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-MenuRefresh-{Guid.NewGuid():N}");
-        try
-        {
-            var marker = CreateMarker(directory);
+        WritePending(ClaimedPath);
 
-            Assert.Throws<InvalidOperationException>(() => Program.RefreshPendingShellContextMenuRegistration(
-                marker, false, () => (true, true), (_, _) => throw new InvalidOperationException("失敗")));
+        var collected = RefreshPending(
+            (_, _) => throw NotExpected("適用されました"), settingsUnreadable: true);
 
-            Assert.True(File.Exists(marker + ".claimed"));
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+        Assert.False(collected);
+        Assert.True(File.Exists(ClaimedPath));
+        Assert.False(File.Exists(MarkerPath));
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_WhenApplyIsBusy_KeepsClaimedMarker()
+    public void RefreshPending_MarkerWrittenDuringApply_SurvivesForNextStartup()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-MenuRefresh-{Guid.NewGuid():N}");
-        var previous = ShellContextMenu.AppliedInProcess;
-        try
-        {
-            ShellContextMenu.AppliedInProcess = false;
-            var marker = CreateMarker(directory);
-            var result = true;
-            // 別スレッドが適用ゲートを保持している間に回収すると、待たずに譲って保留を残す。
-            ShellContextMenu.RefreshPendingRegistration(
-                () => (true, true),
-                (_, _) =>
-                {
-                    var other = new Thread(() => result = Program.RefreshPendingShellContextMenuRegistration(
-                        marker, false, () => (true, true), (_, _) => true));
-                    other.Start();
-                    other.Join();
-                    return true;
-                });
+        WritePending(MarkerPath);
 
-            Assert.False(result);
-            Assert.True(File.Exists(marker + ".claimed"));
-            Assert.False(File.Exists(marker));
-        }
-        finally
+        var collected = RefreshPending((_, _) =>
         {
-            ShellContextMenu.AppliedInProcess = previous;
-            Directory.Delete(directory, recursive: true);
-        }
+            // 適用中に更新フックが新しいマーカーを書く。
+            WritePending(MarkerPath);
+            return true;
+        });
+
+        Assert.True(collected);
+        Assert.True(File.Exists(MarkerPath));
+        Assert.False(File.Exists(ClaimedPath));
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_WhenClaimFails_DoesNotApplyAndKeepsMarker()
+    public void RefreshPending_MarkerWrittenDuringFailedApply_KeepsBothMarkers()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-MenuRefresh-{Guid.NewGuid():N}");
-        try
-        {
-            var marker = CreateMarker(directory);
-            // 確保先にディレクトリがあると Move が失敗する。
-            Directory.CreateDirectory(marker + ".claimed");
+        WritePending(MarkerPath);
 
-            Assert.False(Program.RefreshPendingShellContextMenuRegistration(
-                marker, false, () => (true, true), (_, _) => throw new InvalidOperationException("適用されました")));
-
-            Assert.True(File.Exists(marker));
-        }
-        finally
+        var collected = RefreshPending((_, _) =>
         {
-            Directory.Delete(directory, recursive: true);
-        }
+            WritePending(MarkerPath);
+            return false;
+        });
+
+        Assert.False(collected);
+        Assert.True(File.Exists(MarkerPath));
+        Assert.True(File.Exists(ClaimedPath));
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_ClearsBothMarkersOnSuccessfulHookAndUninstall()
+    public void RefreshPending_BothMarkersExist_CollectsThemWithOneApply()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-MenuRefresh-{Guid.NewGuid():N}");
-        try
-        {
-            var marker = CreateMarker(directory);
-            File.WriteAllText(marker + ".claimed", "pending");
+        WritePending(MarkerPath);
+        WritePending(ClaimedPath);
+        var calls = 0;
 
-            Program.DeleteShellContextMenuRefreshMarkers(marker);
+        // 両方ある場合は、新しい方を確保（上書き）して1回で回収する。
+        var collected = RefreshPending((_, _) => { calls++; return true; });
 
-            Assert.False(File.Exists(marker));
-            Assert.False(File.Exists(marker + ".claimed"));
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+        Assert.True(collected);
+        Assert.Equal(1, calls);
+        Assert.False(File.Exists(MarkerPath));
+        Assert.False(File.Exists(ClaimedPath));
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_WhileAnotherApplyIsRunning_YieldsWithoutWaiting()
+    public void RefreshPending_ApplyThrows_PropagatesAndKeepsClaimedMarker()
     {
-        var previous = ShellContextMenu.AppliedInProcess;
-        try
-        {
-            ShellContextMenu.AppliedInProcess = false;
-            var inner = ShellContextMenu.PendingRefreshResult.Applied;
-            var outer = ShellContextMenu.RefreshPendingRegistration(
-                () => (true, true),
-                (_, _) =>
-                {
-                    // 適用中（ゲート保持中）に別スレッドから回収を試みると、待たずに譲る。
-                    // Task.Run の待機は同じスレッドで実行され得て、ロックの再入になるため専用スレッドを使う。
-                    var other = new Thread(() => inner = ShellContextMenu.RefreshPendingRegistration(
-                        () => (true, true), (_, _) => true));
-                    other.Start();
-                    other.Join();
-                    return true;
-                });
+        WritePending(MarkerPath);
 
-            Assert.Equal(ShellContextMenu.PendingRefreshResult.Applied, outer);
-            Assert.Equal(ShellContextMenu.PendingRefreshResult.Busy, inner);
-        }
-        finally
-        {
-            ShellContextMenu.AppliedInProcess = previous;
-        }
+        Assert.Throws<InvalidOperationException>(() => RefreshPending((_, _) => throw NotExpected("失敗")));
+
+        Assert.True(File.Exists(ClaimedPath));
+        Assert.False(File.Exists(MarkerPath));
     }
 
     [Fact]
-    public void ShellContextMenuRefreshPending_AfterUserApplied_DoesNotOverwriteWithOldSettings()
+    public void RefreshPending_ApplyGateHeldByAnotherThread_YieldsAndKeepsClaimedMarker()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-MenuRefresh-{Guid.NewGuid():N}");
-        var previous = ShellContextMenu.AppliedInProcess;
-        try
-        {
-            var marker = CreateMarker(directory);
-            ShellContextMenu.AppliedInProcess = true;
+        WritePending(MarkerPath);
+        var collected = true;
 
-            Assert.True(Program.RefreshPendingShellContextMenuRegistration(
-                marker, false, () => (false, false),
-                (_, _) => throw new InvalidOperationException("古い設定で上書きされました")));
+        // 別スレッドが適用ゲートを保持している間に回収すると、待たずに譲って保留を残す。
+        ShellContextMenu.RefreshPendingRegistration(
+            () => (true, true),
+            (_, _) =>
+            {
+                RunOnDedicatedThread(() => collected = RefreshPending((_, _) => true));
+                return true;
+            });
 
-            Assert.False(File.Exists(marker));
-        }
-        finally
-        {
-            ShellContextMenu.AppliedInProcess = previous;
-            Directory.Delete(directory, recursive: true);
-        }
+        Assert.False(collected);
+        Assert.True(File.Exists(ClaimedPath));
+        Assert.False(File.Exists(MarkerPath));
     }
+
+    [Fact]
+    public void RefreshPending_ClaimFails_DoesNotApplyAndKeepsMarker()
+    {
+        WritePending(MarkerPath);
+        // 確保先にディレクトリがあると Move が失敗する。
+        Directory.CreateDirectory(ClaimedPath);
+
+        var collected = RefreshPending((_, _) => throw NotExpected("適用されました"));
+
+        Assert.False(collected);
+        Assert.True(File.Exists(MarkerPath));
+    }
+
+    [Fact]
+    public void RefreshPending_AfterUserApplied_DoesNotOverwriteWithOldSettingsAndClearsMarker()
+    {
+        WritePending(MarkerPath);
+        ShellContextMenu.AppliedInProcess = true;
+
+        var collected = RefreshPending(
+            (_, _) => throw NotExpected("古い設定で上書きされました"), settings: (false, false));
+
+        Assert.True(collected);
+        Assert.False(File.Exists(MarkerPath));
+    }
+
+    [Fact]
+    public void RefreshPendingRegistration_WhileAnotherApplyIsRunning_YieldsWithoutWaiting()
+    {
+        var inner = ShellContextMenu.PendingRefreshResult.Applied;
+
+        var outer = ShellContextMenu.RefreshPendingRegistration(
+            () => (true, true),
+            (_, _) =>
+            {
+                // 適用中（ゲート保持中）に別スレッドから回収を試みると、待たずに譲る。
+                RunOnDedicatedThread(() => inner = ShellContextMenu.RefreshPendingRegistration(
+                    () => (true, true), (_, _) => true));
+                return true;
+            });
+
+        Assert.Equal(ShellContextMenu.PendingRefreshResult.Applied, outer);
+        Assert.Equal(ShellContextMenu.PendingRefreshResult.Busy, inner);
+    }
+
+    /// <summary>Task.Run の待機は同じスレッドで実行され得て、ロックの再入になるため専用スレッドを使う。</summary>
+    private static void RunOnDedicatedThread(Action action)
+    {
+        var thread = new Thread(() => action());
+        thread.Start();
+        thread.Join();
+    }
+
+    [Fact]
+    public void DeleteShellContextMenuRefreshMarkers_RemovesPendingAndClaimedMarkers()
+    {
+        WritePending(MarkerPath);
+        WritePending(ClaimedPath);
+
+        Program.DeleteShellContextMenuRefreshMarkers(MarkerPath);
+
+        Assert.False(File.Exists(MarkerPath));
+        Assert.False(File.Exists(ClaimedPath));
+    }
+
+    // ── RunSilentUpdate（単一インスタンス Mutex 名は注入し、実際の UI の Mutex を使わない） ──
 
     private static string NewMutexName() => $@"Local\Lhamiel_Test_{Guid.NewGuid():N}";
 

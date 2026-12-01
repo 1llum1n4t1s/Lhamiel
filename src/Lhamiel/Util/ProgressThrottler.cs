@@ -11,11 +11,14 @@ internal sealed class ProgressThrottler
     private long _lastReportTime;
     private readonly Lock _lock = new();
     private readonly int _reportIntervalMs;
+    private readonly Func<long> _tickCount64;
 
     /// <param name="reportIntervalMs">報告間隔（ミリ秒）</param>
-    public ProgressThrottler(int reportIntervalMs = 100)
+    /// <param name="tickCount64">単調増加の時刻（ミリ秒）。省略時は <see cref="Environment.TickCount64"/>。テストだけが差し替える。</param>
+    public ProgressThrottler(int reportIntervalMs = 100, Func<long>? tickCount64 = null)
     {
         _reportIntervalMs = reportIntervalMs;
+        _tickCount64 = tickCount64 ?? (() => Environment.TickCount64);
     }
 
     /// <summary>
@@ -33,13 +36,13 @@ internal sealed class ProgressThrottler
             if (!isBoundary)
             {
                 if (percentage <= _lastPercentage) return false;
-                var currentTime = Environment.TickCount64;
+                var currentTime = _tickCount64();
                 if (currentTime - _lastReportTime < _reportIntervalMs) return false;
                 _lastReportTime = currentTime;
             }
             else
             {
-                _lastReportTime = Environment.TickCount64;
+                _lastReportTime = _tickCount64();
             }
 
             _lastPercentage = percentage;

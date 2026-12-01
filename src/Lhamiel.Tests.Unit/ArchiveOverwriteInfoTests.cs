@@ -3,59 +3,70 @@ using Xunit;
 
 namespace Lhamiel.Tests.Unit;
 
-public class ArchiveOverwriteInfoTests : IDisposable
+public sealed class ArchiveOverwriteInfoTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "lhamiel-overwrite-" + Guid.NewGuid().ToString("N"));
+    private readonly TestDirectory _temp = TestDirectory.Create("lhamiel-overwrite");
 
-    public ArchiveOverwriteInfoTests() => Directory.CreateDirectory(_root);
+    public void Dispose() => _temp.Dispose();
 
-    public void Dispose()
+    private string Bytes(string relative, int length)
     {
-        try { Directory.Delete(_root, true); } catch (IOException) { }
+        var path = Path.Combine(_temp.Path, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, new byte[length]);
+        return path;
     }
 
     [Fact]
     public void ScanTotal_CountsNestedAndHiddenFilesAndSingleFiles()
     {
-        var dir = Directory.CreateDirectory(Path.Combine(_root, "d", "sub")).Parent!.FullName;
-        File.WriteAllBytes(Path.Combine(dir, "a.bin"), new byte[10]);
-        var hidden = Path.Combine(dir, "sub", "h.bin");
-        File.WriteAllBytes(hidden, new byte[5]);
-        File.SetAttributes(hidden, FileAttributes.Hidden);
-        var single = Path.Combine(_root, "s.bin");
-        File.WriteAllBytes(single, new byte[7]);
+        var dir = Path.Combine(_temp.Path, "d");
+        Bytes(Path.Combine("d", "a.bin"), 10);
+        File.SetAttributes(Bytes(Path.Combine("d", "sub", "h.bin"), 5), FileAttributes.Hidden);
+        var single = Bytes("s.bin", 7);
 
-        var (bytes, files) = ArchiveOverwriteInfo.ScanTotal([dir, single], CancellationToken.None);
+        var total = ArchiveOverwriteInfo.ScanTotal([dir, single], CancellationToken.None);
 
-        Assert.Equal(22, bytes);
-        Assert.Equal(3, files);
+        Assert.Equal((22L, 3), (total.Bytes, total.Files));
     }
 
     [Fact]
     public void ScanTotal_DoesNotFollowDirectoryJunctions()
     {
-        var target = Directory.CreateDirectory(Path.Combine(_root, "target")).FullName;
-        File.WriteAllBytes(Path.Combine(target, "t.bin"), new byte[100]);
-        var dir = Directory.CreateDirectory(Path.Combine(_root, "src")).FullName;
-        File.WriteAllBytes(Path.Combine(dir, "a.bin"), new byte[1]);
+        Bytes(Path.Combine("target", "t.bin"), 100);
+        var dir = Path.Combine(_temp.Path, "src");
+        Bytes(Path.Combine("src", "a.bin"), 1);
         // ジャンクションは権限不要で作れる。
-        var link = Path.Combine(dir, "link");
-        DirectoryJunction.Create(link, target);
+        DirectoryJunction.Create(Path.Combine(dir, "link"), Path.Combine(_temp.Path, "target"));
 
-        var (bytes, files) = ArchiveOverwriteInfo.ScanTotal([dir], CancellationToken.None);
+        var total = ArchiveOverwriteInfo.ScanTotal([dir], CancellationToken.None);
 
-        Assert.Equal(1, bytes);
-        Assert.Equal(1, files);
+        Assert.Equal((1L, 1), (total.Bytes, total.Files));
     }
 
     [Fact]
-    public void ScanTotal_MissingPathIsSkippedAndCancellationThrows()
+    public void ScanTotal_MissingPath_IsSkipped()
     {
-        var (bytes, files) = ArchiveOverwriteInfo.ScanTotal([Path.Combine(_root, "none")], CancellationToken.None);
-        Assert.Equal((0, 0), (bytes, files));
+        var total = ArchiveOverwriteInfo.ScanTotal([Path.Combine(_temp.Path, "none")], CancellationToken.None);
 
+        Assert.Equal((0L, 0), (total.Bytes, total.Files));
+    }
+
+    [Fact]
+    public void ScanTotal_EmptyPaths_ReturnsZero()
+    {
+        var total = ArchiveOverwriteInfo.ScanTotal([], CancellationToken.None);
+
+        Assert.Equal((0L, 0), (total.Bytes, total.Files));
+    }
+
+    [Fact]
+    public void ScanTotal_CancelledToken_Throws()
+    {
+        Bytes("a.bin", 1);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        Assert.Throws<OperationCanceledException>(() => ArchiveOverwriteInfo.ScanTotal([_root], cts.Token));
+
+        Assert.Throws<OperationCanceledException>(() => ArchiveOverwriteInfo.ScanTotal([_temp.Path], cts.Token));
     }
 }

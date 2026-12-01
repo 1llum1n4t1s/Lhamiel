@@ -35,7 +35,9 @@ internal static class AtomicFileWriter
     /// <c>File.WriteAllText(path, content)</c> 相当にしたい場合は BOM なし UTF-8、
     /// <c>File.WriteAllText(path, content, Encoding.UTF8)</c> 相当にしたい場合は <see cref="Encoding.UTF8"/>（BOM あり）を渡す。
     /// </param>
-    internal static void WriteAllText(string destinationPath, string content, Encoding encoding)
+    /// <param name="retryInitialDelayMs">上書き Move の再試行で最初に待つミリ秒（以後倍増）。本番は既定値のまま使い、テストだけが短くする。</param>
+    internal static void WriteAllText(string destinationPath, string content, Encoding encoding,
+        int retryInitialDelayMs = LockedFileRetryPolicy.DefaultInitialDelayMs)
     {
         ArgumentNullException.ThrowIfNull(destinationPath);
         ArgumentNullException.ThrowIfNull(content);
@@ -48,7 +50,7 @@ internal static class AtomicFileWriter
             WriteAndFlush(tmpPath, content, encoding);
             LockedFileRetryPolicy.Execute(
                 () => File.Move(tmpPath, destinationPath, overwrite: true),
-                destinationPath);
+                destinationPath, initialDelayMs: retryInitialDelayMs);
         }
         catch
         {

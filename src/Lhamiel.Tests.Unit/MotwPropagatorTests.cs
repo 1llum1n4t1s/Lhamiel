@@ -3,56 +3,142 @@ using Xunit;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// MotwPropagator のユニットテスト。
-/// Zone.Identifier ADS の読み書き・伝播ロジックを検証。
+/// MotwPropagator のテスト。Zone.Identifier ADS の読み書きと、展開ツリー外へ書かないことを実ファイルで検証する。
 /// </summary>
-public class MotwPropagatorTests : IDisposable
+public sealed class MotwPropagatorTests : IDisposable
 {
-    private readonly string _testDir;
+    private const string ZoneContent = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    private const string Ads = ":Zone.Identifier";
 
-    public MotwPropagatorTests()
+    private readonly TestDirectory _temp = TestDirectory.Create("lhamiel_motw");
+
+    public void Dispose() => _temp.Dispose();
+
+    private string Make(string relative, string content = "x")
     {
-        _testDir = Path.Combine(Path.GetTempPath(), $"lhamiel_motw_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(_testDir);
+        var path = Path.Combine(_temp.Path, relative);
+        ExtractorTestFiles.Write(path, content);
+        return path;
     }
 
-    public void Dispose()
-    {
-        if (Directory.Exists(_testDir))
-            Directory.Delete(_testDir, true);
-    }
+    private static string? ReadAds(string file) => File.Exists(file + Ads) ? File.ReadAllText(file + Ads) : null;
+
+    // ReadZoneIdentifier
 
     [Fact]
     public void ReadZoneIdentifier_FileWithAds_ReturnsContent()
     {
-        Assert.SkipWhen(!OperatingSystem.IsWindows(), "ADS は Windows のみ");
+        var file = Make("test_with_ads.zip");
+        File.WriteAllText(file + Ads, ZoneContent);
 
-        var file = Path.Combine(_testDir, "test_with_ads.zip");
-        File.WriteAllText(file, "dummy");
-
-        var zoneContent = "[ZoneTransfer]\r\nZoneId=3\r\n";
-        File.WriteAllText(file + ":Zone.Identifier", zoneContent);
-
-        var result = MotwPropagator.ReadZoneIdentifier(file);
-        Assert.Equal(zoneContent, result);
+        Assert.Equal(ZoneContent, MotwPropagator.ReadZoneIdentifier(file));
     }
 
     [Fact]
-    public void PropagateToDirectory_WritesToAllFiles()
+    public void ReadZoneIdentifier_FileWithoutAds_ReturnsNull()
     {
-        Assert.SkipWhen(!OperatingSystem.IsWindows(), "ADS は Windows のみ");
+        Assert.Null(MotwPropagator.ReadZoneIdentifier(Make("plain.zip")));
+    }
 
-        var subDir = Path.Combine(_testDir, "subdir");
-        Directory.CreateDirectory(subDir);
-        File.WriteAllText(Path.Combine(_testDir, "file1.txt"), "a");
-        File.WriteAllText(Path.Combine(_testDir, "file2.txt"), "b");
-        File.WriteAllText(Path.Combine(subDir, "file3.txt"), "c");
+    [Fact]
+    public void ReadZoneIdentifier_WhitespaceOnlyAds_ReturnsNull()
+    {
+        var file = Make("blank.zip");
+        File.WriteAllText(file + Ads, " \r\n");
 
-        var zoneContent = "[ZoneTransfer]\r\nZoneId=3\r\n";
-        MotwPropagator.PropagateToDirectory(_testDir, zoneContent);
+        Assert.Null(MotwPropagator.ReadZoneIdentifier(file));
+    }
 
-        Assert.Equal(zoneContent, File.ReadAllText(Path.Combine(_testDir, "file1.txt") + ":Zone.Identifier"));
-        Assert.Equal(zoneContent, File.ReadAllText(Path.Combine(_testDir, "file2.txt") + ":Zone.Identifier"));
-        Assert.Equal(zoneContent, File.ReadAllText(Path.Combine(subDir, "file3.txt") + ":Zone.Identifier"));
+    [Fact]
+    public void ReadZoneIdentifier_MissingFile_ReturnsNull()
+    {
+        Assert.Null(MotwPropagator.ReadZoneIdentifier(Path.Combine(_temp.Path, "missing.zip")));
+    }
+
+    // PropagateToDirectory
+
+    [Fact]
+    public void PropagateToDirectory_WritesToAllFilesAtEveryDepth()
+    {
+        var file1 = Make("file1.txt");
+        var file2 = Make("file2.txt");
+        var file3 = Make(Path.Combine("subdir", "file3.txt"));
+        var file4 = Make(Path.Combine("subdir", "deep", "file4.txt"));
+
+        MotwPropagator.PropagateToDirectory(_temp.Path, ZoneContent);
+
+        Assert.Equal([ZoneContent, ZoneContent, ZoneContent, ZoneContent], new[] { file1, file2, file3, file4 }.Select(ReadAds));
+    }
+
+    [Fact]
+    public void PropagateToDirectory_MissingDirectory_DoesNothing()
+    {
+        var exception = Record.Exception(() => MotwPropagator.PropagateToDirectory(Path.Combine(_temp.Path, "none"), ZoneContent));
+
+        Assert.Null(exception);
+    }
+
+    [Fact]
+    public void PropagateToDirectory_JunctionInTree_DoesNotWriteOutsideTheTree()
+    {
+        var outside = Make(Path.Combine("outside", "victim.txt"));
+        var inside = Make(Path.Combine("tree", "inside.txt"));
+        DirectoryJunction.Create(Path.Combine(_temp.Path, "tree", "link"), Path.Combine(_temp.Path, "outside"));
+
+        MotwPropagator.PropagateToDirectory(Path.Combine(_temp.Path, "tree"), ZoneContent);
+
+        Assert.Equal([ZoneContent, null], new[] { inside, outside }.Select(ReadAds));
+    }
+
+    [Fact]
+    public void PropagateToDirectory_RootIsJunction_WritesNothing()
+    {
+        var outside = Make(Path.Combine("outside", "victim.txt"));
+        var link = Path.Combine(_temp.Path, "rootlink");
+        DirectoryJunction.Create(link, Path.Combine(_temp.Path, "outside"));
+
+        MotwPropagator.PropagateToDirectory(link, ZoneContent);
+
+        Assert.Null(ReadAds(outside));
+    }
+
+    [Fact]
+    public void PropagateToDirectory_CancelledToken_Throws()
+    {
+        Make("a.txt");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() => MotwPropagator.PropagateToDirectory(_temp.Path, ZoneContent, cts.Token));
+    }
+
+    // TryWriteZoneIdentifier
+
+    [Fact]
+    public void TryWriteZoneIdentifier_RegularFile_WritesAndReturnsTrue()
+    {
+        var file = Make("a.txt");
+
+        var written = MotwPropagator.TryWriteZoneIdentifier(file, ZoneContent);
+
+        Assert.Equal((true, ZoneContent), (written, ReadAds(file)));
+    }
+
+    [Fact]
+    public void TryWriteZoneIdentifier_MissingFile_ReturnsFalse()
+    {
+        Assert.False(MotwPropagator.TryWriteZoneIdentifier(Path.Combine(_temp.Path, "none.txt"), ZoneContent));
+    }
+
+    [Fact]
+    public void TryWriteZoneIdentifier_DirectoryJunction_ReturnsFalseAndWritesNothing()
+    {
+        var outside = Make(Path.Combine("outside", "victim.txt"));
+        var link = Path.Combine(_temp.Path, "link");
+        DirectoryJunction.Create(link, Path.Combine(_temp.Path, "outside"));
+
+        var written = MotwPropagator.TryWriteZoneIdentifier(link, ZoneContent);
+
+        Assert.Equal((false, null), (written, ReadAds(outside)));
     }
 }

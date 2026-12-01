@@ -14,32 +14,34 @@ public class CompressionPasswordSessionTests
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI は Windows 限定");
         var overflow = new string('a', CompressionPasswordSession.MaxPlaintextLength + 1);
-        Assert.Throws<ArgumentException>(() => CompressionPasswordSession.Protect(overflow));
+
+        var ex = Assert.Throws<ArgumentException>(() => CompressionPasswordSession.Protect(overflow));
+
+        Assert.Equal(
+            $"Password too long (max {CompressionPasswordSession.MaxPlaintextLength} chars, got {CompressionPasswordSession.MaxPlaintextLength + 1}). (Parameter 'plaintext')",
+            ex.Message);
     }
 
     [Theory]
-    [InlineData("日本語パスワード")]
-    [InlineData("🔐🗝️絵文字パスワード")]
+    [InlineData("日本語パスワード", TestDisplayName = "Japanese")]
+    [InlineData("🔐🗝️絵文字パスワード", TestDisplayName = "emoji")]
     public void ProtectThenUnprotect_RoundTrip_ReturnsSamePlaintext(string plaintext)
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI は Windows 限定");
-        var ciphertext = CompressionPasswordSession.Protect(plaintext);
-        Assert.NotNull(ciphertext);
-        Assert.NotEmpty(ciphertext);
 
-        var recovered = CompressionPasswordSession.TryUnprotect(ciphertext);
+        var recovered = CompressionPasswordSession.TryUnprotect(CompressionPasswordSession.Protect(plaintext));
+
         Assert.Equal(plaintext, recovered);
     }
 
     [Fact]
-    public void Protect_AtMaxLength_DoesNotThrow()
+    public void ProtectThenUnprotect_AtMaxLength_ReturnsSamePlaintext()
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI は Windows 限定");
         var maxLen = new string('x', CompressionPasswordSession.MaxPlaintextLength);
-        var ciphertext = CompressionPasswordSession.Protect(maxLen);
-        Assert.NotNull(ciphertext);
 
-        var recovered = CompressionPasswordSession.TryUnprotect(ciphertext);
+        var recovered = CompressionPasswordSession.TryUnprotect(CompressionPasswordSession.Protect(maxLen));
+
         Assert.Equal(maxLen, recovered);
     }
 
@@ -47,6 +49,7 @@ public class CompressionPasswordSessionTests
     public void TryUnprotect_NullCiphertext_ReturnsNull()
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI は Windows 限定");
+
         Assert.Null(CompressionPasswordSession.TryUnprotect(null));
     }
 
@@ -54,6 +57,7 @@ public class CompressionPasswordSessionTests
     public void TryUnprotect_EmptyCiphertext_ReturnsNull()
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI は Windows 限定");
+
         Assert.Null(CompressionPasswordSession.TryUnprotect([]));
     }
 
@@ -65,7 +69,6 @@ public class CompressionPasswordSessionTests
         var garbage = new byte[64];
         for (var i = 0; i < garbage.Length; i++) garbage[i] = (byte)(i * 7 + 13);
 
-        var recovered = CompressionPasswordSession.TryUnprotect(garbage);
-        Assert.Null(recovered);
+        Assert.Null(CompressionPasswordSession.TryUnprotect(garbage));
     }
 }

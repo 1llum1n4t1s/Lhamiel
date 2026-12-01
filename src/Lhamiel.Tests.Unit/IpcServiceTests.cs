@@ -1,14 +1,18 @@
+using System.IO.Pipes;
+using System.Threading.Channels;
 using Lhamiel.Util;
 using Xunit;
+
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// IpcService の Named Pipe 通信テスト。
-/// 実際のパイプを使った統合テストで、送受信の正常系・異常系を検証。
+/// IpcService の Named Pipe 通信テスト。送受信とサーバーの異常系は、実際のパイプだけが証明できるため実パイプで確かめる。
 /// <para>
-/// すべて同一 PipeName (Lhamiel_IpcPipe_S{SessionId}) を共有するため、並列実行すると
-/// NamedPipeServerStream(maxNumberOfServerInstances=1) で `All pipe instances are busy` が発生する。
-/// `[Collection("Sequential")]` で xUnit の並列実行を抑止して flaky を防止する。
+/// パイプ名はテストごとの GUID 付き（<see cref="_pipeName"/>）で、実行中の製品インスタンスや他のテストへ流れない。
+/// </para>
+/// <para>
+/// 未テスト: 接続総タイムアウト（2 秒）・サーバーの読み取りタイムアウト（1.5 秒）・WaitForPipeDrain の上限は、
+/// 本番の定数が固定で差し替える口がなく、実時間の待機が要るため。
 /// </para>
 /// </summary>
 [Collection("Sequential")]
@@ -16,138 +20,245 @@ public class IpcServiceTests
 {
     private const int TestTimeoutMs = 10_000;
 
-    private readonly string _testPipeName = $"Lhamiel.Tests.Ipc.{Guid.NewGuid():N}";
+    /// <summary>サーバーが 1 リクエストで読む JSON の上限（バイト）。IpcService.MaxRequestJsonBytes と同じ 1 MiB。</summary>
+    private const int MaxRequestJsonBytes = 1024 * 1024;
 
-    private Task StartServerAsync(Action<string[]> onArgsReceived, CancellationToken cancellationToken) =>
-        IpcService.StartServerAsync(onArgsReceived, _testPipeName, cancellationToken);
+    private readonly string _pipeName = $"Lhamiel.Tests.Ipc.{Guid.NewGuid():N}";
 
-    private Task<bool> SendArgsToExistingInstanceAsync(string[] args, CancellationToken cancellationToken = default) =>
-        IpcService.SendArgsToExistingInstanceAsync(args, _testPipeName, cancellationToken);
+    /// <summary>テスト用のサーバー。受信した引数を順に取り出せる。引数が ["boom"] のときは受信ハンドラーが例外を投げる。</summary>
+    private sealed class TestServer : IAsyncDisposable
+    {
+        private readonly CancellationTokenSource _cts = new(TestTimeoutMs);
+        private readonly Channel<string[]> _received = Channel.CreateUnbounded<string[]>();
+
+        public TestServer(string pipeName)
+        {
+            Completion = Task.Run(() => IpcService.StartServerAsync(args =>
+            {
+                if (args is ["boom"])
+                    throw new InvalidOperationException("handler failure");
+                _received.Writer.TryWrite(args);
+            }, pipeName, _cts.Token));
+        }
+
+        public CancellationToken Token => _cts.Token;
+
+        public Task Completion { get; }
+
+        public async Task<string[]> NextAsync() => await _received.Reader.ReadAsync(_cts.Token);
+
+        public Task CancelAsync() => _cts.CancelAsync();
+
+        public async ValueTask DisposeAsync()
+        {
+            await _cts.CancelAsync();
+            try { await Completion; } catch (OperationCanceledException) { }
+            _cts.Dispose();
+        }
+    }
+
+    private Task<bool> SendAsync(string[] args, CancellationToken cancellationToken) =>
+        IpcService.SendArgsToExistingInstanceAsync(args, _pipeName, cancellationToken);
+
+    /// <summary>引数 1 つの JSON 配列 <c>["aaa…"]</c> を、ちょうど <paramref name="totalBytes"/> バイトで作る。</summary>
+    private static string RequestJson(int totalBytes) => $"[\"{new string('a', totalBytes - 4)}\"]";
+
+    /// <summary>JSON の組み立てを通さず、生のバイト列をそのまま送る。</summary>
+    private async Task SendRawAsync(byte[] payload, CancellationToken cancellationToken)
+    {
+        using var client = new NamedPipeClientStream(
+            ".", _pipeName, PipeDirection.Out, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await client.ConnectAsync(TestTimeoutMs, cancellationToken);
+        await client.WriteAsync(payload, cancellationToken);
+    }
+
+    // === SendArgsToExistingInstanceAsync / StartServerAsync の往復 ===
 
     [Fact]
-    public async Task SendAndReceive_SelectionToken_ConsumesWholeBatchInReceiver()
+    public async Task SendAndReceive_ASelectionTokenIsExpandedToTheWholeBatch()
     {
         var token = Guid.NewGuid().ToString("N");
         var path = ShellSelectionFile.GetPath(token);
         var paths = Enumerable.Range(0, 2000).Select(i => $@"C:\日本語の選択\file {i}.txt").ToArray();
-        using var cts = new CancellationTokenSource(TestTimeoutMs);
-        var received = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var server = Task.Run(() => StartServerAsync(args =>
-            received.TrySetResult(App.ParseCommandLineArgs(args).FilePaths), cts.Token));
+        await using var server = new TestServer(_pipeName);
         try
         {
             File.WriteAllBytes(path, System.Text.Encoding.Unicode.GetBytes(string.Join('\0', paths) + '\0'));
-            Assert.True(await SendArgsToExistingInstanceAsync(
-                ["--compress", ShellSelectionFile.Argument, token], cts.Token));
-            Assert.Equal(paths, await received.Task.WaitAsync(cts.Token));
+
+            var sent = await SendAsync(["--compress", ShellSelectionFile.Argument, token], server.Token);
+
+            Assert.True(sent);
+            Assert.Equal(paths, App.ParseCommandLineArgs(await server.NextAsync()).FilePaths);
             Assert.False(File.Exists(path));
         }
         finally
         {
-            await cts.CancelAsync();
-            try { await server; } catch (OperationCanceledException) { }
             File.Delete(path);
         }
     }
 
     [Fact]
-    public async Task SendArgs_NoServer_ReturnsFalseAfterTimeout()
+    public async Task SendAndReceive_NoArguments()
     {
-        // テスト用の短い待機で失敗を確認（実際の ConnectTotalTimeoutMs は長いため、即キャンセルで代替）
-        using var cts = new CancellationTokenSource(500);
+        await using var server = new TestServer(_pipeName);
 
-        var result = await SendArgsToExistingInstanceAsync(
-            ["test.zip"], cts.Token);
+        var sent = await SendAsync([], server.Token);
 
-        Assert.False(result);
+        Assert.True(sent);
+        Assert.Empty(await server.NextAsync());
     }
 
     [Fact]
-    public async Task SendAndReceive_EmptyArgs_DeliversEmptyArray()
+    public async Task SendAndReceive_NonAsciiArguments()
     {
-        using var cts = new CancellationTokenSource(TestTimeoutMs);
-        var received = new TaskCompletionSource<string[]>();
+        await using var server = new TestServer(_pipeName);
+        string[] args = [@"C:\test\file.zip", "--extract", @"C:\テスト\ファイル.zip", "日本語パス", "émojis🎉"];
 
-        var serverTask = Task.Run(async () =>
-        {
-            await StartServerAsync(args =>
-            {
-                received.TrySetResult(args);
-            }, cts.Token);
-        }, cts.Token);
+        await SendAsync(args, server.Token);
 
-        await Task.Delay(100, cts.Token);
-
-        var success = await SendArgsToExistingInstanceAsync([], cts.Token);
-        Assert.True(success);
-
-        var result = await received.Task.WaitAsync(cts.Token);
-        Assert.Empty(result);
-
-        await cts.CancelAsync();
-        try { await serverTask; } catch (OperationCanceledException) { }
+        Assert.Equal(args, await server.NextAsync());
     }
 
     [Fact]
-    public async Task SendAndReceive_UnicodeArgs_PreservesEncoding()
+    public async Task SendAndReceive_ThreeSendsInARow()
     {
-        using var cts = new CancellationTokenSource(TestTimeoutMs);
-        var received = new TaskCompletionSource<string[]>();
+        await using var server = new TestServer(_pipeName);
 
-        var serverTask = Task.Run(async () =>
+        var sent = new[]
         {
-            await StartServerAsync(args =>
-            {
-                received.TrySetResult(args);
-            }, cts.Token);
-        }, cts.Token);
+            await SendAsync(["file0.zip"], server.Token),
+            await SendAsync(["file1.zip"], server.Token),
+            await SendAsync(["file2.zip"], server.Token),
+        };
 
-        await Task.Delay(100, cts.Token);
+        Assert.Equal([true, true, true], sent);
+        Assert.Equal(
+            new[] { new[] { "file0.zip" }, new[] { "file1.zip" }, new[] { "file2.zip" } },
+            new[] { await server.NextAsync(), await server.NextAsync(), await server.NextAsync() });
+    }
 
-        var sent = new[] { @"C:\test\file.zip", "--extract", @"C:\テスト\ファイル.zip", "日本語パス", "émojis🎉" };
-        var success = await SendArgsToExistingInstanceAsync(sent, cts.Token);
-        Assert.True(success);
+    // === SendArgsToExistingInstanceAsync ===
 
-        var result = await received.Task.WaitAsync(cts.Token);
-        Assert.Equal(sent, result);
+    [Fact]
+    public async Task SendArgs_NoServerAndACancellationWhileConnecting()
+    {
+        // 本番の接続総タイムアウト（2 秒）は待たず、接続待ちの最中にキャンセルして false になることを確かめる。
+        using var cts = new CancellationTokenSource(50);
 
-        await cts.CancelAsync();
-        try { await serverTask; } catch (OperationCanceledException) { }
+        var sent = await SendAsync(["test.zip"], cts.Token);
+
+        Assert.False(sent);
     }
 
     [Fact]
-    public async Task SendAndReceive_MultipleSends_AllDelivered()
+    public async Task SendArgs_ACancelledTokenBeforeTheCall()
     {
-        using var cts = new CancellationTokenSource(TestTimeoutMs);
-        var allReceived = new List<string[]>();
-        var receiveCount = new TaskCompletionSource();
-        var expectedCount = 3;
-
-        var serverTask = Task.Run(async () =>
-        {
-            await StartServerAsync(args =>
-            {
-                lock (allReceived)
-                {
-                    allReceived.Add(args);
-                    if (allReceived.Count >= expectedCount)
-                        receiveCount.TrySetResult();
-                }
-            }, cts.Token);
-        }, cts.Token);
-
-        await Task.Delay(100, cts.Token);
-
-        for (var i = 0; i < expectedCount; i++)
-        {
-            var success = await SendArgsToExistingInstanceAsync([$"file{i}.zip"], cts.Token);
-            Assert.True(success);
-        }
-
-        await receiveCount.Task.WaitAsync(cts.Token);
-        Assert.Equal(expectedCount, allReceived.Count);
-
+        using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
-        try { await serverTask; } catch (OperationCanceledException) { }
+
+        var sent = await SendAsync(["test.zip"], cts.Token);
+
+        Assert.False(sent);
+    }
+
+    [Fact]
+    public async Task SendArgs_APayloadOverTheLimit_IsNotSentAndTheServerKeepsServing()
+    {
+        // クライアントは 1 MiB を超える JSON を送らず false を返す（サーバー側で破棄される送信を成功扱いにしない）。
+        await using var server = new TestServer(_pipeName);
+        var oversized = new string('a', 1024 * 1024);
+
+        var oversizedSent = await SendAsync([oversized], server.Token);
+        var afterSent = await SendAsync(["after"], server.Token);
+
+        Assert.Equal((false, true), (oversizedSent, afterSent));
+        Assert.Equal(["after"], await server.NextAsync());
+    }
+
+    [Fact]
+    public async Task SendArgs_ReportsTheServerProcessIdOnConnect()
+    {
+        await using var server = new TestServer(_pipeName);
+        uint? reportedPid = null;
+
+        await IpcService.SendArgsToExistingInstanceAsync(["a.zip"], _pipeName, server.Token, pid => reportedPid = pid);
+
+        Assert.Equal((uint)Environment.ProcessId, reportedPid);
+    }
+
+    // === StartServerAsync ===
+
+    [Fact]
+    public async Task StartServer_MalformedJson_IsDiscardedAndTheServerKeepsServing()
+    {
+        await using var server = new TestServer(_pipeName);
+        await SendRawAsync("{not json"u8.ToArray(), server.Token);
+
+        await SendAsync(["after"], server.Token);
+
+        Assert.Equal(["after"], await server.NextAsync());
+    }
+
+    [Fact]
+    public async Task StartServer_ARequestOneByteOverTheLimit_IsDiscardedAndTheServerKeepsServing()
+    {
+        // 先頭の 1 MiB は完全な JSON 配列。上限を 1 バイト超える末尾の空白があるときだけ、サーバーは破棄する。
+        // 破棄しなければ、先頭の 1 MiB が読み取り済みの引数として受信ハンドラーに届く。
+        await using var server = new TestServer(_pipeName);
+        var json = RequestJson(MaxRequestJsonBytes) + " ";
+        await SendRawAsync(System.Text.Encoding.UTF8.GetBytes(json), server.Token);
+
+        await SendAsync(["after"], server.Token);
+
+        Assert.Equal(["after"], await server.NextAsync());
+    }
+
+    [Fact]
+    public async Task SendAndReceive_ARequestExactlyAtTheLimit()
+    {
+        await using var server = new TestServer(_pipeName);
+        // 送信側は整形付き JSON にするため、空文字列 1 つの JSON の長さを引いて、ちょうど上限のバイト数にする。
+        var emptyArgumentBytes = System.Text.Encoding.UTF8.GetByteCount(
+            System.Text.Json.JsonSerializer.Serialize([""], AppJsonContext.Default.StringArray));
+        var argument = new string('a', MaxRequestJsonBytes - emptyArgumentBytes);
+
+        var sent = await SendAsync([argument], server.Token);
+
+        Assert.True(sent);
+        Assert.Equal([argument], await server.NextAsync());
+    }
+
+    [Fact]
+    public async Task StartServer_ANullElement_IsDiscardedAndTheServerKeepsServing()
+    {
+        // JSON の配列要素は null を許すが、CLI 引数の契約では受け付けない。
+        await using var server = new TestServer(_pipeName);
+        await SendRawAsync("[\"a.zip\",null]"u8.ToArray(), server.Token);
+
+        await SendAsync(["after"], server.Token);
+
+        Assert.Equal(["after"], await server.NextAsync());
+    }
+
+    [Fact]
+    public async Task StartServer_AThrowingHandler_DoesNotStopTheServer()
+    {
+        await using var server = new TestServer(_pipeName);
+        await SendAsync(["boom"], server.Token);
+
+        await SendAsync(["after"], server.Token);
+
+        Assert.Equal(["after"], await server.NextAsync());
+    }
+
+    [Fact]
+    public async Task StartServer_ACancellationWhileWaiting_CompletesTheTask()
+    {
+        await using var server = new TestServer(_pipeName);
+
+        await server.CancelAsync();
+        await server.Completion.WaitAsync(TimeSpan.FromMilliseconds(TestTimeoutMs));
+
+        Assert.True(server.Completion.IsCompletedSuccessfully);
     }
 }

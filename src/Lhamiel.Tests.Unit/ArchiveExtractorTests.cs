@@ -1,518 +1,359 @@
+using System.Text;
 using Lhamiel.Util;
-using System.IO.Compression;
 using Xunit;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// ArchiveExtractor class unit tests
+/// <c>ArchiveExtractor.ExtractArchive</c> / <c>ExtractArchiveAsync</c> / <c>ShouldShowOverwriteDialog</c> のテスト。
+/// 実 ZIP を一時フォルダーへ展開して、公開された木を全体で比べる（準備に実ファイルと 7z.dll を使うサービス階層）。
 /// </summary>
 [Collection("Sequential")]
-public class ArchiveExtractorTests
+public class ArchiveExtractorTests : IClassFixture<ExtractorNativeWarmup>
 {
-    /// <summary>
-    /// テスト用の一時ディレクトリを作成する
-    /// </summary>
-    /// <returns>一時ディレクトリのパス</returns>
-    private static string CreateTemporaryTestDirectory()
-    {
-        var tempDir = Path.Combine(Path.GetTempPath(), "ArchiveExtractorTests_" + Guid.NewGuid());
-        Directory.CreateDirectory(tempDir);
-        return tempDir;
-    }
+    private static string[] Snapshot(string root) => ExtractorTestFiles.Snapshot(root);
 
-    /// <summary>
-    /// テスト用のZIPファイルを作成する（二重フォルダあり）
-    /// </summary>
-    /// <param name="testDir">テスト用ディレクトリ</param>
-    /// <returns>作成されたZIPファイルのパス</returns>
-    private static string CreateTestZipWithDoubleFolder(string testDir)
-    {
-        // テスト用の構造：ProjectA.zip 内に ProjectA フォルダがあり、その中に files があるケース
-        var parentDir = Path.Combine(testDir, "temp_for_zip");
-        var projectDir = Path.Combine(parentDir, "ProjectA");
-        var innerDir = Path.Combine(projectDir, "files");
-        var dataDir = Path.Combine(innerDir, "data");
+    private static string Zip(string path, params (string Name, string Content)[] entries)
+        => ExtractorTestFiles.Zip(path, entries);
 
-        Directory.CreateDirectory(dataDir);
+    private static Task Extract(string archive, string output, HashSet<string>? skip = null, IReadOnlyList<string>? overwriteCheckPaths = null, bool overwriteConfirmed = false, bool normalizeUnicode = true)
+        => ArchiveExtractor.ExtractArchive(
+            archive,
+            output,
+            overwriteConfirmed: overwriteConfirmed,
+            cancellationToken: TestContext.Current.CancellationToken,
+            overwriteCheckPaths: overwriteCheckPaths,
+            skipRelativePaths: skip,
+            normalizeUnicode: normalizeUnicode);
 
-        // テストファイルを作成
-        File.WriteAllText(Path.Combine(projectDir, "readme.txt"), "Project A Readme");
-        File.WriteAllText(Path.Combine(innerDir, "config.txt"), "Configuration");
-        File.WriteAllText(Path.Combine(dataDir, "data.txt"), "Data content");
+    // ==============================
+    // ExtractArchive — 展開結果
+    // ==============================
 
-        var zipPath = Path.Combine(testDir, "ProjectA.zip");
-        // 親ディレクトリを圧縮することで、ProjectA/ フォルダを含める
-        ZipFile.CreateFromDirectory(parentDir, zipPath);
-
-        // テスト用ディレクトリを削除（ZIPに含めるためだけ）
-        Directory.Delete(parentDir, true);
-
-        return zipPath;
-    }
-
-    /// <summary>
-    /// テスト用のZIPファイルを作成する（複数のルートレベルフォルダあり）
-    /// </summary>
-    /// <param name="testDir">テスト用ディレクトリ</param>
-    /// <returns>作成されたZIPファイルのパス</returns>
-    private static string CreateTestZipWithMultipleFolders(string testDir)
-    {
-        // テスト用の構造：ProjectB.zip のルートに複数のフォルダがあるケース
-        // folder1/ と folder2/ が ZIP ルートの直下に存在する
-        var parentDir = Path.Combine(testDir, "temp_for_multi_zip");
-        var folder1 = Path.Combine(parentDir, "folder1");
-        var folder2 = Path.Combine(parentDir, "folder2");
-
-        Directory.CreateDirectory(folder1);
-        Directory.CreateDirectory(folder2);
-
-        File.WriteAllText(Path.Combine(folder1, "file1.txt"), "File 1");
-        File.WriteAllText(Path.Combine(folder2, "file2.txt"), "File 2");
-
-        var zipPath = Path.Combine(testDir, "ProjectB.zip");
-        // 親ディレクトリを圧縮することで、folder1 と folder2 がルートレベルに来る
-        ZipFile.CreateFromDirectory(parentDir, zipPath);
-
-        // テスト用ディレクトリを削除
-        Directory.Delete(parentDir, true);
-
-        return zipPath;
-    }
-
-    /// <summary>
-    /// テスト用のZIPファイルを作成する（__MACOSXとProjectDがルートに並ぶ）
-    /// </summary>
-    /// <param name="testDir">テスト用ディレクトリ</param>
-    /// <returns>作成されたZIPファイルのパス</returns>
-    private static string CreateTestZipWithMacOsxAndProject(string testDir)
-    {
-        var parentDir = Path.Combine(testDir, "temp_for_projectd_zip");
-        var macosxDir = Path.Combine(parentDir, "__MACOSX");
-        var projectDir = Path.Combine(parentDir, "ProjectD");
-        var srcDir = Path.Combine(projectDir, "src");
-
-        Directory.CreateDirectory(macosxDir);
-        Directory.CreateDirectory(srcDir);
-
-        File.WriteAllText(Path.Combine(macosxDir, ".DS_Store"), "macOS metadata");
-        File.WriteAllText(Path.Combine(projectDir, "README.md"), "Project D Readme");
-        File.WriteAllText(Path.Combine(srcDir, "main.txt"), "Source content");
-
-        var zipPath = Path.Combine(testDir, "ProjectD.zip");
-        ZipFile.CreateFromDirectory(parentDir, zipPath);
-
-        Directory.Delete(parentDir, true);
-
-        return zipPath;
-    }
-
-    /// <summary>
-    /// テスト用のZIPファイルを作成する（無視対象のシステムファイル desktop.ini / Thumbs.db / .DS_Store を含む）
-    /// </summary>
-    /// <param name="testDir">テスト用ディレクトリ</param>
-    /// <returns>作成されたZIPファイルのパス</returns>
-    private static string CreateTestZipWithIgnoredSystemFiles(string testDir)
-    {
-        var parentDir = Path.Combine(testDir, "temp_for_ignored_zip");
-        var projectDir = Path.Combine(parentDir, "ProjectE");
-        var subDir = Path.Combine(projectDir, "sub");
-
-        Directory.CreateDirectory(subDir);
-
-        File.WriteAllText(Path.Combine(projectDir, "README.md"), "Project E Readme");
-        File.WriteAllText(Path.Combine(projectDir, "desktop.ini"), "Windows folder metadata");
-        File.WriteAllText(Path.Combine(projectDir, "Thumbs.db"), "Windows thumbnail cache");
-        File.WriteAllText(Path.Combine(projectDir, ".DS_Store"), "macOS folder metadata");
-        File.WriteAllText(Path.Combine(subDir, "data.txt"), "Data content");
-        File.WriteAllText(Path.Combine(subDir, "DESKTOP.INI"), "Subfolder desktop.ini (大文字表記でも除外される)");
-
-        var zipPath = Path.Combine(testDir, "ProjectE.zip");
-        ZipFile.CreateFromDirectory(parentDir, zipPath);
-
-        Directory.Delete(parentDir, true);
-
-        return zipPath;
-    }
-
-    /// <summary>
-    /// デスクトップに上書き対象のフォルダがない場合、上書き確認ダイアログを表示しないこと（過去の不具合の回帰防止）
-    /// </summary>
     [Fact]
-    public void ShouldShowOverwriteDialog_WhenOutputPathExistsButOverwriteTargetDoesNotExist_ReturnsFalse()
+    public async Task ExtractArchive_SingleRootFolder_PublishesTreeUnderArchiveFolder()
     {
-        var tempDir = CreateTemporaryTestDirectory();
-        try
-        {
-            // Arrange: outputPath（親フォルダ＝デスクトップ相当）は存在するが、実際の上書き対象（ProjectD）は存在しない
-            var outputPath = tempDir;
-            var overwriteTargetPath = Path.Combine(outputPath, "ProjectD");
-            var overwriteCheckPaths = new[] { overwriteTargetPath };
+        using var temp = TestDirectory.Create("ExtractSingleRoot");
+        var zip = Zip(Path.Combine(temp.Path, "ProjectA.zip"),
+            ("ProjectA/readme.txt", "Project A Readme"),
+            ("ProjectA/files/config.txt", "Configuration"),
+            ("ProjectA/files/data/data.txt", "Data content"));
+        var baseOutput = Path.Combine(temp.Path, "extract_output");
 
-            Assert.True(Directory.Exists(outputPath), "outputPath should exist (like Desktop)");
-            Assert.False(Directory.Exists(overwriteTargetPath), "ProjectD should NOT exist on outputPath");
+        // 基準フォルダー + アーカイブ名フォルダを展開先にする
+        var output = ArchiveExtractor.ResolveArchiveOutputDirectory(
+            ArchiveExtractor.GetBaseOutputDirectory(zip, baseOutput), zip);
+        await Extract(zip, output);
 
-            // Act
-            var result = ArchiveExtractor.ShouldShowOverwriteDialog(outputPath, overwriteCheckPaths);
-
-            // Assert: 上書き対象が存在しないためダイアログを表示すべきでない
-            Assert.False(result);
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, true);
-        }
-    }
-
-    /// <summary>
-    /// overwriteCheckPaths未指定でoutputPathが存在する場合、ダイアログを表示すること
-    /// </summary>
-    [Fact]
-    public void ShouldShowOverwriteDialog_WhenOutputPathExistsAndNoOverwriteCheckPaths_ReturnsTrue()
-    {
-        var tempDir = CreateTemporaryTestDirectory();
-        try
-        {
-            var outputPath = tempDir;
-            Assert.True(Directory.Exists(outputPath));
-
-            var result = ArchiveExtractor.ShouldShowOverwriteDialog(outputPath, overwriteCheckPaths: null);
-
-            Assert.True(result);
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, true);
-        }
-    }
-
-    // 上書き対象の判定（EdgeCase から移設）
-    [Fact]
-    public void ShouldShowOverwriteDialog_WithEmptyOverwriteCheckPaths_HasNoOverwriteTarget()
-    {
-        var tempDir = CreateTemporaryTestDirectory();
-        try
-        {
-            // 空配列は「親フォルダー直下へ展開するが置換対象なし」を表す。
-            Assert.False(ArchiveExtractor.ShouldShowOverwriteDialog(tempDir, Array.Empty<string>()));
-        }
-        finally
-        {
-            Directory.Delete(tempDir, true);
-        }
-    }
-
-    /// <summary>
-    /// overwriteCheckPaths内のいずれかが存在する場合、ダイアログを表示すること
-    /// </summary>
-    [Fact]
-    public void ShouldShowOverwriteDialog_WithMultipleCheckPathsOneExists_ReturnsTrue()
-    {
-        var tempDir = CreateTemporaryTestDirectory();
-        try
-        {
-            var existingSub = Path.Combine(tempDir, "existing");
-            Directory.CreateDirectory(existingSub);
-            var paths = new[]
-            {
-                Path.Combine(tempDir, "nonexistent"),
-                existingSub,
-                Path.Combine(tempDir, "another_nonexistent")
-            };
-            Assert.True(ArchiveExtractor.ShouldShowOverwriteDialog(tempDir, paths));
-        }
-        finally
-        {
-            Directory.Delete(tempDir, true);
-        }
+        Assert.Equal(
+            [
+                "ProjectA/",
+                "ProjectA/files/",
+                "ProjectA/files/config.txt=Configuration",
+                "ProjectA/files/data/",
+                "ProjectA/files/data/data.txt=Data content",
+                "ProjectA/readme.txt=Project A Readme",
+            ],
+            Snapshot(output));
     }
 
     [Fact]
-    public async Task ExtractArchive_WithSingleRootFolder_CreatesArchiveFolder()
+    public async Task ExtractArchive_MultipleRootFolders_PublishesEachRoot()
     {
-        // Arrange
-        var tempDir = CreateTemporaryTestDirectory();
-        try
-        {
-            // ルートレベルに1つだけフォルダがあるZIPファイルを作成
-            var zipPath = CreateTestZipWithDoubleFolder(tempDir);
-            var baseOutputDir = Path.Combine(tempDir, "extract_output");
+        using var temp = TestDirectory.Create("ExtractMultiRoot");
+        var zip = Zip(Path.Combine(temp.Path, "ProjectB.zip"),
+            ("folder1/file1.txt", "File 1"),
+            ("folder2/file2.txt", "File 2"));
+        var output = ArchiveExtractor.ResolveArchiveOutputDirectory(
+            ArchiveExtractor.GetBaseOutputDirectory(zip, Path.Combine(temp.Path, "extract_output")), zip);
 
-            // Act: 基準フォルダー + アーカイブ名フォルダを展開先にする
-            var actualOutputDir = ArchiveExtractor.ResolveArchiveOutputDirectory(
-                ArchiveExtractor.GetBaseOutputDirectory(zipPath, baseOutputDir), zipPath);
-            await ArchiveExtractor.ExtractArchive(zipPath, actualOutputDir, null, null, false, TestContext.Current.CancellationToken);
+        await Extract(zip, output);
 
-            // Assert: 展開結果を確認
-
-            // ケース1: ルートアイテムが1つ＋フォルダ
-            // ProjectA フォルダが actualOutputDir (baseOutputDir/ProjectA) の下に作成されている
-            var projectAPath = Path.Combine(actualOutputDir, "ProjectA");
-            var readmePath = Path.Combine(projectAPath, "readme.txt");
-            var filesPath = Path.Combine(projectAPath, "files");
-
-            Assert.True(Directory.Exists(projectAPath), "ProjectA folder should exist in output directory");
-            Assert.True(File.Exists(readmePath), "readme.txt should exist in ProjectA folder");
-            Assert.True(Directory.Exists(filesPath), "files folder should exist in ProjectA folder");
-
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, true);
-        }
+        Assert.Equal(
+            ["folder1/", "folder1/file1.txt=File 1", "folder2/", "folder2/file2.txt=File 2"],
+            Snapshot(output));
     }
 
     [Fact]
-    public async Task ExtractArchive_WithMultipleRootItems_CreatesArchiveFolder()
+    public async Task ExtractArchive_MacOsxFolder_IsNotPublished()
     {
-        // Arrange
-        var tempDir = CreateTemporaryTestDirectory();
-        try
-        {
-            // ルートレベルに複数のアイテムがあるZIPファイルを作成
-            var zipPath = CreateTestZipWithMultipleFolders(tempDir);
-            var baseOutputDir = Path.Combine(tempDir, "extract_output");
+        using var temp = TestDirectory.Create("ExtractMacosx");
+        var zip = Zip(Path.Combine(temp.Path, "ProjectD.zip"),
+            ("__MACOSX/.DS_Store", "macOS metadata"),
+            ("ProjectD/README.md", "Project D Readme"),
+            ("ProjectD/src/main.txt", "Source content"));
+        var output = Path.Combine(temp.Path, "extract_output");
 
-            // Act: 基準フォルダー + アーカイブ名フォルダを展開先にする
-            var actualOutputDir = ArchiveExtractor.ResolveArchiveOutputDirectory(
-                ArchiveExtractor.GetBaseOutputDirectory(zipPath, baseOutputDir), zipPath);
-            await ArchiveExtractor.ExtractArchive(zipPath, actualOutputDir, null, null, false, TestContext.Current.CancellationToken);
+        await Extract(zip, output, overwriteCheckPaths: [Path.Combine(output, "ProjectD")]);
 
-            // ケース2: ルートアイテムが複数
-            // folder1 と folder2 が直接存在することを確認
-            var folder1Path = Path.Combine(actualOutputDir, "folder1");
-            var folder2Path = Path.Combine(actualOutputDir, "folder2");
-            Assert.True(Directory.Exists(folder1Path), "folder1 should exist in output directory");
-            Assert.True(Directory.Exists(folder2Path), "folder2 should exist in output directory");
-
-            // folder1 と folder2 の中身も確認
-            var file1Path = Path.Combine(folder1Path, "file1.txt");
-            var file2Path = Path.Combine(folder2Path, "file2.txt");
-            Assert.True(File.Exists(file1Path), "file1.txt should exist in folder1");
-            Assert.True(File.Exists(file2Path), "file2.txt should exist in folder2");
-
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, true);
-        }
+        Assert.Equal(
+            ["ProjectD/", "ProjectD/README.md=Project D Readme", "ProjectD/src/", "ProjectD/src/main.txt=Source content"],
+            Snapshot(output));
     }
 
     [Fact]
-    public async Task ExtractArchive_WithMacOsxFolder_ExcludesMacOsxFromOutput()
+    public async Task ExtractArchive_IgnoredSystemFiles_AreNotPublishedAtAnyDepthOrCase()
     {
-        var tempDir = CreateTemporaryTestDirectory();
-        try
-        {
-            var zipPath = CreateTestZipWithMacOsxAndProject(tempDir);
-            var baseOutputDir = Path.Combine(tempDir, "extract_output");
-            var outputPath = baseOutputDir;
-            IReadOnlyList<string> overwriteCheckPaths = [Path.Combine(outputPath, "ProjectD")];
+        using var temp = TestDirectory.Create("ExtractIgnoredFiles");
+        var zip = Zip(Path.Combine(temp.Path, "ProjectE.zip"),
+            ("ProjectE/README.md", "Project E Readme"),
+            ("ProjectE/desktop.ini", "Windows folder metadata"),
+            ("ProjectE/Thumbs.db", "Windows thumbnail cache"),
+            ("ProjectE/.DS_Store", "macOS folder metadata"),
+            ("ProjectE/sub/data.txt", "Data content"),
+            ("ProjectE/sub/DESKTOP.INI", "upper-case desktop.ini"));
+        var output = Path.Combine(temp.Path, "extract_output");
 
-            await ArchiveExtractor.ExtractArchive(zipPath, outputPath, null, null, false, TestContext.Current.CancellationToken, overwriteCheckPaths);
+        await Extract(zip, output);
 
-            var projectDPath = Path.Combine(outputPath, "ProjectD");
-            var macOsxPath = Path.Combine(outputPath, "__MACOSX");
-
-            Assert.True(Directory.Exists(projectDPath), "ProjectD folder should exist in output");
-            Assert.False(Directory.Exists(macOsxPath), "__MACOSX folder must not be extracted to output");
-            Assert.True(File.Exists(Path.Combine(projectDPath, "README.md")), "ProjectD/README.md should exist");
-            Assert.True(Directory.Exists(Path.Combine(projectDPath, "src")), "ProjectD/src should exist");
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, true);
-        }
+        Assert.Equal(
+            ["ProjectE/", "ProjectE/README.md=Project E Readme", "ProjectE/sub/", "ProjectE/sub/data.txt=Data content"],
+            Snapshot(output));
     }
 
-    /// <summary>
-    /// 無視対象のシステムファイル（desktop.ini / Thumbs.db / .DS_Store）が展開結果に含まれないこと
-    /// </summary>
     [Fact]
-    public async Task ExtractArchive_WithIgnoredSystemFiles_ExcludesDesktopIniThumbsDbAndDS_StoreFromOutput()
+    public async Task ExtractArchive_SkipRelativePaths_LeavesOnlyTheSkippedFileOut()
     {
-        var tempDir = CreateTemporaryTestDirectory();
-        try
-        {
-            var zipPath = CreateTestZipWithIgnoredSystemFiles(tempDir);
-            var baseOutputDir = Path.Combine(tempDir, "extract_output");
-            var outputPath = baseOutputDir;
+        using var temp = TestDirectory.Create("ExtractSkip");
+        var zip = Zip(Path.Combine(temp.Path, "skip.zip"),
+            ("a/keep.txt", "keep"),
+            ("a/skip.txt", "skip"));
+        var output = Path.Combine(temp.Path, "out");
 
-            await ArchiveExtractor.ExtractArchive(zipPath, outputPath, null, null, false, TestContext.Current.CancellationToken);
+        await Extract(zip, output, skip: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "a/skip.txt" });
 
-            var projectEPath = Path.Combine(outputPath, "ProjectE");
-            var subPath = Path.Combine(projectEPath, "sub");
-
-            Assert.True(Directory.Exists(projectEPath), "ProjectE folder should exist in output (single-root extract to baseOutputDir)");
-            Assert.True(File.Exists(Path.Combine(projectEPath, "README.md")), "ProjectE/README.md should exist");
-            Assert.True(Directory.Exists(subPath), "ProjectE/sub should exist");
-            Assert.True(File.Exists(Path.Combine(subPath, "data.txt")), "ProjectE/sub/data.txt should exist");
-
-            var allFiles = Directory.GetFiles(outputPath, "*", SearchOption.AllDirectories);
-            var fileNames = allFiles.Select(Path.GetFileName).ToList();
-            Assert.DoesNotContain(fileNames, n => string.Equals(n, "desktop.ini", StringComparison.OrdinalIgnoreCase));
-            Assert.DoesNotContain(fileNames, n => string.Equals(n, "Thumbs.db", StringComparison.OrdinalIgnoreCase));
-            Assert.DoesNotContain(fileNames, n => string.Equals(n, ".DS_Store", StringComparison.OrdinalIgnoreCase));
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, true);
-        }
-    }
-
-    /// <summary>
-    /// 圧縮終了直後の自プロセスロックや Defender 瞬間ロックを擬装。
-    /// `LockedFileRetryPolicy` 経由のリトライで救済され、最終的に正しく展開できることを検証する
-    /// （以前は <c>SHARING_VIOLATION (0x80070020)</c> で即 throw して展開できなかった）。
-    /// </summary>
-    [Fact]
-    public async Task ExtractArchive_WhenArchiveBrieflyLockedAtOpen_RetriesAndSucceeds()
-    {
-        var testDir = CreateTemporaryTestDirectory();
-        try
-        {
-            // 1. 単純な ZIP を作成
-            var zipPath = Path.Combine(testDir, "locked.zip");
-            using (var z = ZipFile.Open(zipPath, ZipArchiveMode.Create))
-            {
-                var entry = z.CreateEntry("hello.txt");
-                using var w = new StreamWriter(entry.Open());
-                w.Write("hello locked world");
-            }
-
-            // 2. ZIP を排他ロック (`FileShare.None`)
-            var holder = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.None);
-
-            // 3. 300ms 後にロック解除する別タスク（リトライ機構の最初の待機 200ms より後、合計待機 600ms 以内）。
-            //    CancellationToken.None を使う + finally で holder を確実に Dispose して、テストキャンセル時の
-            //    ファイルハンドルリークを防ぐ。
-            var unlocker = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(300, CancellationToken.None);
-                }
-                finally
-                {
-                    holder.Dispose();
-                }
-            });
-
-            try
-            {
-                // 4. ExtractArchive を呼ぶ。OpenArchiveReaderWithRetry の 200ms→400ms バックオフで
-                //    途中でロックが外れ、2 回目か 3 回目の試行で reader 生成に成功するはず。
-                var outputDir = Path.Combine(testDir, "extracted");
-                await ArchiveExtractor.ExtractArchive(zipPath, outputDir, cancellationToken: TestContext.Current.CancellationToken);
-
-                await unlocker;
-
-                // 5. 結果: hello.txt が中身込みで展開されていること
-                var outputFile = Path.Combine(outputDir, "hello.txt");
-                Assert.True(File.Exists(outputFile), $"展開ファイルが見つからない: {outputFile}");
-                Assert.Equal("hello locked world", File.ReadAllText(outputFile));
-            }
-            finally
-            {
-                // 上で例外が出て unlocker に到達しないケースでも holder を必ず解放する。
-                holder.Dispose();
-            }
-        }
-        finally
-        {
-            if (Directory.Exists(testDir))
-                Directory.Delete(testDir, true);
-        }
-    }
-
-    /// <summary>
-    /// 展開本体だけでなく事前の構造解析も瞬間的な共有違反をリトライし、
-    /// 二重ネスト防止や MotW 対象のルート情報を失わないことを検証する。
-    /// </summary>
-    [Fact]
-    public async Task GetArchiveStructureInfo_WhenArchiveBrieflyLockedAtOpen_RetriesAndSucceeds()
-    {
-        var testDir = CreateTemporaryTestDirectory();
-        try
-        {
-            var zipPath = Path.Combine(testDir, "locked-structure.zip");
-            using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
-            {
-                var entry = zip.CreateEntry("locked-structure/hello.txt");
-                using var writer = new StreamWriter(entry.Open());
-                writer.Write("hello");
-            }
-
-            var holder = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.None);
-            var unlocker = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(300, CancellationToken.None);
-                }
-                finally
-                {
-                    holder.Dispose();
-                }
-            });
-
-            try
-            {
-                var info = ArchiveExtractor.GetArchiveStructureInfo(zipPath);
-                await unlocker;
-
-                Assert.False(info.OpenFailed);
-                Assert.True(info.ShouldSkipFolderCreation);
-                Assert.Contains("locked-structure", info.RootItemNames, StringComparer.OrdinalIgnoreCase);
-            }
-            finally
-            {
-                holder.Dispose();
-            }
-        }
-        finally
-        {
-            if (Directory.Exists(testDir))
-                Directory.Delete(testDir, true);
-        }
+        Assert.Equal(["a/", "a/keep.txt=keep"], Snapshot(output));
     }
 
     [Fact]
     public async Task ExtractArchive_NfdSkipPath_RemovesRawExtractedFile()
     {
-        var testDir = CreateTemporaryTestDirectory();
-        try
-        {
-            var zipPath = Path.Combine(testDir, "nfd-skip.zip");
-            var nfdRootName = "é".Normalize(System.Text.NormalizationForm.FormD);
-            var relativePath = $"{nfdRootName}/skip.txt";
-            using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
-            {
-                var entry = zip.CreateEntry(relativePath);
-                using var writer = new StreamWriter(entry.Open());
-                writer.Write("skip me");
-            }
+        using var temp = TestDirectory.Create("ExtractNfdSkip");
+        var nfdRootName = "é".Normalize(NormalizationForm.FormD);
+        var relativePath = $"{nfdRootName}/skip.txt";
+        var zip = Zip(Path.Combine(temp.Path, "nfd-skip.zip"), (relativePath, "skip me"));
+        var output = Path.Combine(temp.Path, "output");
 
-            var outputDirectory = Path.Combine(testDir, "output");
-            await ArchiveExtractor.ExtractArchive(
-                zipPath,
-                outputDirectory,
-                overwriteConfirmed: true,
-                cancellationToken: TestContext.Current.CancellationToken,
-                skipRelativePaths: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { relativePath },
-                normalizeUnicode: true);
+        await Extract(
+            zip,
+            output,
+            skip: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { relativePath },
+            overwriteConfirmed: true);
 
-            Assert.False(File.Exists(Path.Combine(outputDirectory, nfdRootName, "skip.txt")));
-        }
-        finally
-        {
-            if (Directory.Exists(testDir))
-                Directory.Delete(testDir, true);
-        }
+        Assert.Equal([nfdRootName + "/"], Snapshot(output));
+    }
+
+    // ==============================
+    // ExtractArchive — 上書きと原子性
+    // ==============================
+
+    [Fact]
+    public async Task ExtractArchive_OverwriteConfirmed_ReplacesOnlyTheCheckedTarget()
+    {
+        using var temp = TestDirectory.Create("ExtractOverwrite");
+        var zip = Zip(Path.Combine(temp.Path, "ProjectD.zip"), ("ProjectD/README.md", "new"));
+        var output = Path.Combine(temp.Path, "out");
+        ExtractorTestFiles.Write(Path.Combine(output, "ProjectD", "README.md"), "old");
+        ExtractorTestFiles.Write(Path.Combine(output, "ProjectD", "old-only.txt"), "old-only");
+        ExtractorTestFiles.Write(Path.Combine(output, "sibling.txt"), "sibling");
+
+        await Extract(zip, output, overwriteCheckPaths: [Path.Combine(output, "ProjectD")], overwriteConfirmed: true);
+
+        Assert.Equal(["ProjectD/", "ProjectD/README.md=new", "sibling.txt=sibling"], Snapshot(output));
+    }
+
+    [Fact]
+    public async Task ExtractArchive_ExistingOutputWithoutCheckPaths_ReplacesTheWholeOutput()
+    {
+        using var temp = TestDirectory.Create("ExtractOverwriteAll");
+        var zip = Zip(Path.Combine(temp.Path, "a.zip"), ("new.txt", "new"));
+        var output = Path.Combine(temp.Path, "out");
+        ExtractorTestFiles.Write(Path.Combine(output, "old.txt"), "old");
+
+        await Extract(zip, output, overwriteConfirmed: true);
+
+        Assert.Equal(["new.txt=new"], Snapshot(output));
+    }
+
+    [Fact]
+    public async Task ExtractArchive_MoveFailure_RestoresTheBackedUpOriginal()
+    {
+        using var temp = TestDirectory.Create("ExtractMoveFail");
+        var zip = Zip(Path.Combine(temp.Path, "a.zip"), ("a.txt", "new-a"), ("sub/b.txt", "new-b"));
+        var output = Path.Combine(temp.Path, "out");
+        ExtractorTestFiles.Write(Path.Combine(output, "a.txt"), "orig-a");
+        // 退避対象に含めない既存フォルダーがあると、同名フォルダーの移動が失敗する（ファイルより先に処理される）。
+        ExtractorTestFiles.Write(Path.Combine(output, "sub", "existing.txt"), "existing");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Extract(
+            zip, output, overwriteCheckPaths: [Path.Combine(output, "a.txt")], overwriteConfirmed: true));
+
+        Assert.Equal(["a.txt=orig-a", "sub/", "sub/existing.txt=existing"], Snapshot(output));
+    }
+
+    [Fact]
+    public async Task ExtractArchive_ProtectedOverwriteTarget_IsRejectedBeforeAnythingIsPublished()
+    {
+        using var temp = TestDirectory.Create("ExtractProtected");
+        var zip = Zip(Path.Combine(temp.Path, "a.zip"), ("new.txt", "new"));
+        var output = Path.Combine(temp.Path, "out");
+        Directory.CreateDirectory(output);
+        // 上書き対象が保護フォルダー（Windows フォルダー）を指すリンクのとき、退避・削除させない。
+        var protectedLink = Path.Combine(output, "link");
+        DirectoryJunction.Create(protectedLink, Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Extract(zip, output, overwriteCheckPaths: [protectedLink], overwriteConfirmed: true));
+
+        Assert.Equal(
+            $"'{protectedLink}' はシステムによって保護されているため、上書き展開できません。別の場所を選択してください。",
+            exception.Message);
+    }
+
+    // ==============================
+    // ExtractArchive — 入力の拒否・キャンセル
+    // ==============================
+
+    [Fact]
+    public async Task ExtractArchive_MissingArchive_ThrowsFileNotFound()
+    {
+        using var temp = TestDirectory.Create("ExtractMissing");
+        var missing = Path.Combine(temp.Path, "missing.zip");
+
+        var exception = await Assert.ThrowsAsync<FileNotFoundException>(
+            () => Extract(missing, Path.Combine(temp.Path, "out")));
+
+        Assert.Equal(App.Text("Error.ArchiveNotFound", missing), exception.Message);
+    }
+
+    [Fact]
+    public async Task ExtractArchive_CancelledBeforeStart_ThrowsAndCreatesNoOutput()
+    {
+        using var temp = TestDirectory.Create("ExtractCancelled");
+        var zip = Zip(Path.Combine(temp.Path, "a.zip"), ("a.txt", "a"));
+        var output = Path.Combine(temp.Path, "out");
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => ArchiveExtractor.ExtractArchive(zip, output, cancellationToken: cts.Token));
+
+        Assert.False(Directory.Exists(output));
+    }
+
+    [Fact]
+    public async Task ExtractArchive_ParentTraversalEntry_IsConfinedInsideOutput()
+    {
+        using var temp = TestDirectory.Create("ExtractZipSlip");
+        var zip = Zip(Path.Combine(temp.Path, "evil.zip"), ("../escaped.txt", "escaped"));
+        var output = Path.Combine(temp.Path, "work", "out");
+        Directory.CreateDirectory(Path.Combine(temp.Path, "work"));
+
+        await Extract(zip, output);
+
+        Assert.Equal(["out/", "out/escaped.txt=escaped"], Snapshot(Path.Combine(temp.Path, "work")));
+    }
+
+    // ==============================
+    // ExtractArchive — 共有違反のリトライ
+    // ==============================
+
+    /// <summary>
+    /// 圧縮終了直後の自プロセスロックや Defender 瞬間ロックを擬装。
+    /// <c>LockedFileRetryPolicy</c> 経由のリトライで救済され、最終的に正しく展開できることを検証する
+    /// （以前は <c>SHARING_VIOLATION (0x80070020)</c> で即 throw して展開できなかった）。
+    /// ロックは初回の試行より後、最初のリトライ待機（200ms±25%）より前に手放す。
+    /// </summary>
+    [Fact]
+    public async Task ExtractArchive_ArchiveBrieflyLockedAtOpen_RetriesAndSucceeds()
+    {
+        using var temp = TestDirectory.Create("ExtractLocked");
+        var zip = Zip(Path.Combine(temp.Path, "locked.zip"), ("hello.txt", "hello locked world"));
+        var output = Path.Combine(temp.Path, "extracted");
+
+        using var gate = new ExtractorBriefLock(zip, holdMilliseconds: 100);
+        await Extract(zip, output);
+        await gate.Released;
+
+        Assert.Equal(["hello.txt=hello locked world"], Snapshot(output));
+    }
+
+    // ==============================
+    // ExtractArchiveAsync
+    // ==============================
+
+    [Fact]
+    public async Task ExtractArchiveAsync_WithoutParentWindow_ExtractsDirectly()
+    {
+        using var temp = TestDirectory.Create("ExtractAsync");
+        var zip = Zip(Path.Combine(temp.Path, "a.zip"), ("a/b.txt", "b"));
+        var output = Path.Combine(temp.Path, "out");
+
+        await ArchiveExtractor.ExtractArchiveAsync(zip, output, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["a/", "a/b.txt=b"], Snapshot(output));
+    }
+
+    [Fact]
+    public async Task ExtractArchiveAsync_CancelledBeforeStart_ThrowsAndCreatesNoOutput()
+    {
+        using var temp = TestDirectory.Create("ExtractAsyncCancelled");
+        var zip = Zip(Path.Combine(temp.Path, "a.zip"), ("a.txt", "a"));
+        var output = Path.Combine(temp.Path, "out");
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => ArchiveExtractor.ExtractArchiveAsync(zip, output, cancellationToken: cts.Token));
+
+        Assert.False(Directory.Exists(output));
+    }
+
+    // ==============================
+    // ShouldShowOverwriteDialog
+    // ==============================
+
+    /// <summary>
+    /// デスクトップに上書き対象のフォルダがない場合、上書き確認ダイアログを表示しないこと（過去の不具合の回帰防止）
+    /// </summary>
+    [Fact]
+    public void ShouldShowOverwriteDialog_OutputExistsButCheckedTargetDoesNot_ReturnsFalse()
+    {
+        using var temp = TestDirectory.Create("OverwriteDialogMissing");
+
+        // outputPath（親フォルダ＝デスクトップ相当）は存在するが、実際の上書き対象（ProjectD）は存在しない
+        var result = ArchiveExtractor.ShouldShowOverwriteDialog(temp.Path, [Path.Combine(temp.Path, "ProjectD")]);
+
+        Assert.False(result);
+    }
+
+    [Fact]
+    public void ShouldShowOverwriteDialog_OutputExistsAndNoCheckPaths_ReturnsTrue()
+    {
+        using var temp = TestDirectory.Create("OverwriteDialogNoPaths");
+
+        Assert.True(ArchiveExtractor.ShouldShowOverwriteDialog(temp.Path, overwriteCheckPaths: null));
+    }
+
+    [Fact]
+    public void ShouldShowOverwriteDialog_EmptyCheckPaths_ReturnsFalse()
+    {
+        using var temp = TestDirectory.Create("OverwriteDialogEmpty");
+
+        // 空配列は「親フォルダー直下へ展開するが置換対象なし」を表す。
+        Assert.False(ArchiveExtractor.ShouldShowOverwriteDialog(temp.Path, []));
+    }
+
+    [Fact]
+    public void ShouldShowOverwriteDialog_OneOfSeveralCheckPathsExists_ReturnsTrue()
+    {
+        using var temp = TestDirectory.Create("OverwriteDialogOne");
+        var existing = Path.Combine(temp.Path, "existing");
+        Directory.CreateDirectory(existing);
+
+        var result = ArchiveExtractor.ShouldShowOverwriteDialog(
+            temp.Path,
+            [Path.Combine(temp.Path, "nonexistent"), existing, Path.Combine(temp.Path, "another_nonexistent")]);
+
+        Assert.True(result);
     }
 }

@@ -169,7 +169,7 @@ public static class PathValidator
     /// <param name="candidates">ResolveNormalizedCandidates が返す候補集合</param>
     /// <param name="protectedSet">保護対象フォルダ集合（完全一致候補）</param>
     /// <param name="matchSubdirectories">true なら `&lt;protectedFolder&gt;\subdir` も保護対象として true を返す</param>
-    private static bool IsAnyCandidateProtected(
+    internal static bool IsAnyCandidateProtected(
         HashSet<string> candidates,
         HashSet<string> protectedSet,
         bool matchSubdirectories)

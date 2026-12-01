@@ -2,6 +2,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using Lhamiel.Util;
 using Xunit;
+using static Lhamiel.Tests.Unit.ArchiveCompressorTestSupport;
 
 namespace Lhamiel.Tests.Unit;
 
@@ -10,8 +11,9 @@ namespace Lhamiel.Tests.Unit;
 /// <para>
 /// 契約: 列挙に失敗したフォルダーは黙って 0 件扱いにせず、失敗件数を呼び出し元へ返して
 /// アクセス不能スキップ数（パスワード保護時に利用者へ通知する値）に合算する。
-/// また、ルート自体を列挙できなかった場合は IncludeRoot の「空フォルダーとしてルートを追加」を行わず、
-/// 全入力がアクセス不能なら空アーカイブを公開せずに失敗させる。
+/// また、ルート自体を列挙できなかった場合は IncludeRoot の「空フォルダーとしてルートを追加」を行わない。
+/// 「全入力がアクセス不能なら空アーカイブを公開せずに失敗させる」ことは、この空のスキャン結果と
+/// FileDeletionTimingTests.AllFilesDeleted_ThrowsInvalidOperation（空のリストなら中止）の組で覆う。
 /// </para>
 /// <para>
 /// アクセス拒否は、テスト用フォルダーに現在ユーザーの「フォルダーの一覧表示」拒否 ACE を付けて再現する。
@@ -48,187 +50,119 @@ public sealed class ArchiveCompressorScanFailureTests
         }
     }
 
-    /// <summary>テスト用の一時ルートを作り、終了時に削除する。</summary>
-    private static async Task WithTempRootAsync(Func<string, Task> body)
+    private static Task<List<(string fullPath, string relativePath)>> ScanAsync(
+        string source, ArchiveCompressor.ScanFailureCounter failures) =>
+        ArchiveCompressor.ScanSourceFiles(
+            [source], GitignoreMatcher.Empty, TestContext.Current.CancellationToken,
+            dirModeOverride: DirectoryStructureMode.IncludeRoot,
+            scanFailures: failures);
+
+    [Fact]
+    public async Task ADeniedRootIsNotAddedAsAnEmptyFolder()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"lhamiel_scanfail_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(root);
-        try
-        {
-            await body(root);
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-                Directory.Delete(root, true);
-        }
+        // 旧実装: IgnoreInaccessible=true で黙って 0 件になり、ルートが「空フォルダー」として
+        // 追加されるため addedCount==0 ガードを通過して空フォルダーだけのアーカイブが公開され得た。
+        using var temp = TestDirectory.Create("lhamiel_scanfail");
+        var source = Path.Combine(temp.Path, "Denied");
+        WriteFiles(source, "secret.txt");
+        var failures = new ArchiveCompressor.ScanFailureCounter();
+        List<(string fullPath, string relativePath)>? result = null;
+
+        await WithListDeniedAsync(source, async () => result = await ScanAsync(source, failures));
+
+        Assert.Empty(result!);
+        Assert.Equal(1, failures.Count);
     }
 
     [Fact]
-    public Task ScanSourceFiles_RootListDenied_IncludeRoot_DoesNotAddRootAsEmptyFolder()
+    public async Task ADeniedSubfolderIsCountedAndTheOtherFilesAreKept()
     {
-        Assert.SkipWhen(!OperatingSystem.IsWindows(), "ACL によるアクセス拒否は Windows 限定");
-        return WithTempRootAsync(async temp =>
-        {
-            var source = Path.Combine(temp, "Denied");
-            Directory.CreateDirectory(source);
-            File.WriteAllText(Path.Combine(source, "secret.txt"), "x");
+        using var temp = TestDirectory.Create("lhamiel_scanfail");
+        var source = Path.Combine(temp.Path, "Source");
+        WriteFiles(source, "keep.txt", "denied/hidden-from-scan.txt");
+        var failures = new ArchiveCompressor.ScanFailureCounter();
+        List<(string fullPath, string relativePath)>? result = null;
 
-            await WithListDeniedAsync(source, async () =>
-            {
-                var failures = new ArchiveCompressor.ScanFailureCounter();
-                var result = await ArchiveCompressor.ScanSourceFiles(
-                    [source], GitignoreMatcher.Empty, TestContext.Current.CancellationToken,
-                    dirModeOverride: DirectoryStructureMode.IncludeRoot,
-                    scanFailures: failures);
+        await WithListDeniedAsync(
+            Path.Combine(source, "denied"), async () => result = await ScanAsync(source, failures));
 
-                // 旧実装: IgnoreInaccessible=true で黙って 0 件になり、ルートが「空フォルダー」として
-                // 追加されるため addedCount==0 ガードを通過して空フォルダーだけのアーカイブが公開され得た。
-                Assert.Empty(result);
-                Assert.Equal(1, failures.Count);
-            });
-        });
+        // 中身が不明なフォルダーを「空フォルダー」エントリとして出力しない。
+        Assert.Equal(["Source/keep.txt"], RelativePaths(result!));
+        // 列挙できなかったフォルダーは黙って捨てず、失敗として数える。
+        Assert.Equal(1, failures.Count);
     }
 
+    /// <summary>ルートは読めるが中身が列挙不能なサブフォルダーだけの場合も、ルートやサブフォルダーを「空フォルダー」として出力しない。</summary>
     [Fact]
-    public Task ScanSourceFiles_SubfolderListDenied_CountsFailureAndKeepsOtherFiles()
+    public async Task OnlyADeniedSubfolderIsNotAddedAsAnEmptyFolder()
     {
-        Assert.SkipWhen(!OperatingSystem.IsWindows(), "ACL によるアクセス拒否は Windows 限定");
-        return WithTempRootAsync(async temp =>
-        {
-            var source = Path.Combine(temp, "Source");
-            var denied = Path.Combine(source, "denied");
-            Directory.CreateDirectory(denied);
-            File.WriteAllText(Path.Combine(source, "keep.txt"), "x");
-            File.WriteAllText(Path.Combine(denied, "hidden-from-scan.txt"), "x");
+        using var temp = TestDirectory.Create("lhamiel_scanfail");
+        var source = Path.Combine(temp.Path, "Source");
+        WriteFiles(source, "denied/secret.txt");
+        var failures = new ArchiveCompressor.ScanFailureCounter();
+        List<(string fullPath, string relativePath)>? result = null;
 
-            await WithListDeniedAsync(denied, async () =>
-            {
-                var failures = new ArchiveCompressor.ScanFailureCounter();
-                var result = await ArchiveCompressor.ScanSourceFiles(
-                    [source], GitignoreMatcher.Empty, TestContext.Current.CancellationToken,
-                    dirModeOverride: DirectoryStructureMode.IncludeRoot,
-                    scanFailures: failures);
+        await WithListDeniedAsync(
+            Path.Combine(source, "denied"), async () => result = await ScanAsync(source, failures));
 
-                Assert.Contains(result, r => r.relativePath.EndsWith("keep.txt", StringComparison.Ordinal));
-                Assert.DoesNotContain(result, r => r.relativePath.Contains("hidden-from-scan", StringComparison.Ordinal));
-                // 中身が不明なフォルダーを「空フォルダー」エントリとして出力しない。
-                Assert.DoesNotContain(result, r => r.relativePath.TrimEnd('/').EndsWith("denied", StringComparison.Ordinal));
-                // 列挙できなかったフォルダーは黙って捨てず、失敗として数える。
-                Assert.Equal(1, failures.Count);
-            });
-        });
+        Assert.Empty(result!);
+        Assert.Equal(1, failures.Count);
     }
 
+    /// <summary>回帰防止（codex P2 #3384620482）: 列挙に成功した本当に空のフォルダーは、ルートを空フォルダーエントリとして追加する。</summary>
     [Fact]
-    public Task ScanSourceFiles_EmptyRootFolder_IncludeRoot_StillAddsRootEntry()
+    public async Task AnEmptyRootIsStillAddedAsAnEmptyFolder()
     {
-        // 回帰防止（codex P2 #3384620482）: 列挙に成功した本当に空のフォルダーは従来どおり
-        // ルートを空フォルダーエントリとして追加する。
-        return WithTempRootAsync(async temp =>
-        {
-            var source = Path.Combine(temp, "Empty");
-            Directory.CreateDirectory(source);
+        using var temp = TestDirectory.Create("lhamiel_scanfail");
+        var source = Path.Combine(temp.Path, "Empty");
+        Directory.CreateDirectory(source);
+        var failures = new ArchiveCompressor.ScanFailureCounter();
 
-            var failures = new ArchiveCompressor.ScanFailureCounter();
-            var result = await ArchiveCompressor.ScanSourceFiles(
-                [source], GitignoreMatcher.Empty, TestContext.Current.CancellationToken,
-                dirModeOverride: DirectoryStructureMode.IncludeRoot,
-                scanFailures: failures);
+        var result = await ScanAsync(source, failures);
 
-            Assert.Single(result);
-            Assert.Equal("Empty/", result[0].relativePath);
-            Assert.Equal(0, failures.Count);
-        });
+        Assert.Equal(["Empty/"], RelativePaths(result));
+        Assert.Equal(0, failures.Count);
     }
 
+    /// <summary>一部成功の経路: 読めるファイルはアーカイブに入り、列挙できなかったフォルダーは戻り値のスキップ数（パスワード保護時に利用者へ通知する値）に合算される。</summary>
     [Fact]
-    public Task CompressFilesAsync_RootListDenied_FailsWithoutPublishingArchive()
+    public async Task APartiallyDeniedSourceIsPublishedAndTheFailureIsCountedAsSkipped()
     {
-        Assert.SkipWhen(!OperatingSystem.IsWindows(), "ACL によるアクセス拒否は Windows 限定");
-        return WithTempRootAsync(async temp =>
-        {
-            var source = Path.Combine(temp, "Denied");
-            Directory.CreateDirectory(source);
-            File.WriteAllText(Path.Combine(source, "secret.txt"), "x");
-            var output = Path.Combine(temp, "out.zip");
-            var settings = new Settings { DirectoryStructureMode = DirectoryStructureMode.IncludeRoot };
+        using var temp = TestDirectory.Create("lhamiel_scanfail");
+        var source = Path.Combine(temp.Path, "Source");
+        WriteFiles(source, "keep.txt", "denied/secret.txt");
+        var output = Path.Combine(temp.Path, "out.zip");
+        var skipped = -1;
 
-            await WithListDeniedAsync(source, async () =>
-            {
-                // 「全入力がアクセス不能なら失敗」の契約: 空フォルダーだけのアーカイブを公開しない。
-                await Assert.ThrowsAsync<InvalidOperationException>(() => ArchiveCompressor.CompressFilesAsync(
-                    [source], output, Cube.FileSystem.SevenZip.Format.Zip,
-                    cancellationToken: TestContext.Current.CancellationToken,
-                    settingsOverride: settings));
-            });
+        await WithListDeniedAsync(
+            Path.Combine(source, "denied"),
+            async () => skipped = await ArchiveCompressor.CompressFilesAsync(
+                [source], output, Cube.FileSystem.SevenZip.Format.Zip,
+                cancellationToken: TestContext.Current.CancellationToken,
+                settingsOverride: IncludeRootSettings()));
 
-            Assert.False(File.Exists(output), "アクセス不能な入力から出力が公開された");
-        });
+        Assert.Equal(1, skipped);
+        Assert.Equal(["Source/keep.txt"], ArchiveFileNames(output));
     }
 
+    /// <summary>全入力がアクセス不能でスキャン結果が 0 件になった場合の通し: 空アーカイブを公開せず、全入力アクセス不能として失敗する。</summary>
     [Fact]
-    public Task CompressFilesAsync_PartiallyDenied_PublishesReadableFilesAndReturnsScanFailureInSkipCount()
+    public async Task AnEmptyScanResultFailsAsAllSourcesInaccessibleWithoutPublishingAnArchive()
     {
-        // 一部成功の経路: 読めるファイルはアーカイブに入り、列挙できなかったフォルダーは
-        // 戻り値のスキップ数（パスワード保護時に利用者へ通知する値）に合算される。
-        Assert.SkipWhen(!OperatingSystem.IsWindows(), "ACL によるアクセス拒否は Windows 限定");
-        return WithTempRootAsync(async temp =>
-        {
-            var source = Path.Combine(temp, "Source");
-            var denied = Path.Combine(source, "denied");
-            Directory.CreateDirectory(denied);
-            File.WriteAllText(Path.Combine(source, "keep.txt"), "x");
-            File.WriteAllText(Path.Combine(denied, "secret.txt"), "x");
-            var output = Path.Combine(temp, "out.zip");
-            var settings = new Settings { DirectoryStructureMode = DirectoryStructureMode.IncludeRoot };
+        using var temp = TestDirectory.Create("lhamiel_scanfail");
+        var source = Path.Combine(temp.Path, "Source");
+        WriteFiles(source, "secret.txt");
+        var output = Path.Combine(temp.Path, "out.zip");
+        List<(string fullPath, string relativePath)> emptyScan = [];
 
-            var skipped = -1;
-            await WithListDeniedAsync(denied, async () =>
-            {
-                skipped = await ArchiveCompressor.CompressFilesAsync(
-                    [source], output, Cube.FileSystem.SevenZip.Format.Zip,
-                    cancellationToken: TestContext.Current.CancellationToken,
-                    settingsOverride: settings);
-            });
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => ArchiveCompressor.CompressFilesAsync(
+                [source], output, Cube.FileSystem.SevenZip.Format.Zip,
+                resolvedFiles: emptyScan,
+                cancellationToken: TestContext.Current.CancellationToken,
+                settingsOverride: IncludeRootSettings()));
 
-            Assert.True(File.Exists(output), "読めるファイルがあるのに出力が公開されなかった");
-            Assert.Equal(1, skipped);
-        });
-    }
-
-    [Fact]
-    public Task CompressFilesAsync_OnlyDeniedSubfolder_FailsWithoutPublishingArchive()
-    {
-        // ルートは読めるが中身が列挙不能なサブフォルダーだけの場合も、ルートやサブフォルダーを
-        // 「空フォルダー」として出力せず、全入力アクセス不能として失敗させる。
-        Assert.SkipWhen(!OperatingSystem.IsWindows(), "ACL によるアクセス拒否は Windows 限定");
-        return WithTempRootAsync(async temp =>
-        {
-            var source = Path.Combine(temp, "Source");
-            var denied = Path.Combine(source, "denied");
-            Directory.CreateDirectory(denied);
-            File.WriteAllText(Path.Combine(denied, "secret.txt"), "x");
-            var output = Path.Combine(temp, "out.zip");
-            var settings = new Settings { DirectoryStructureMode = DirectoryStructureMode.IncludeRoot };
-
-            await WithListDeniedAsync(denied, async () =>
-            {
-                var failures = new ArchiveCompressor.ScanFailureCounter();
-                var scanned = await ArchiveCompressor.ScanSourceFiles(
-                    [source], GitignoreMatcher.Empty, TestContext.Current.CancellationToken,
-                    dirModeOverride: DirectoryStructureMode.IncludeRoot,
-                    scanFailures: failures);
-                Assert.Empty(scanned);
-                Assert.Equal(1, failures.Count);
-
-                await Assert.ThrowsAsync<InvalidOperationException>(() => ArchiveCompressor.CompressFilesAsync(
-                    [source], output, Cube.FileSystem.SevenZip.Format.Zip,
-                    cancellationToken: TestContext.Current.CancellationToken,
-                    settingsOverride: settings));
-            });
-
-            Assert.False(File.Exists(output), "アクセス不能な入力から出力が公開された");
-        });
+        Assert.Equal(App.Text("Error.AllSourcesInaccessible"), exception.Message);
+        Assert.False(File.Exists(output));
     }
 }

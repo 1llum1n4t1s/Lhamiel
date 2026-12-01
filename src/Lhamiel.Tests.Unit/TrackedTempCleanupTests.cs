@@ -3,233 +3,331 @@ using Xunit;
 
 namespace Lhamiel.Tests.Unit;
 
-public sealed class TrackedTempCleanupTests
+/// <summary>
+/// <see cref="TempCleanup.RegisterTrackedDirectory"/> / <see cref="TempCleanup.UnregisterTrackedDirectory"/> /
+/// <see cref="TempCleanup.CleanupTrackedDirectories"/>（manifest で追跡した一時ディレクトリの掃除）のテスト。
+/// manifest のパスと「現在時刻」は引数で渡せるため、使い捨てフォルダーの中だけで完結し、%TEMP% 直下は走査しない。
+/// 稼働中の worker が持つ lease は <see cref="TempCleanup.OpenDirectoryLease"/> で再現する。
+/// </summary>
+public sealed class TrackedTempCleanupTests : IDisposable
 {
-    [Fact]
-    public void CleanupTrackedDirectories_DeletesOnlyOldRegisteredGeneratedDirectory()
+    private static readonly DateTime Now = new(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
+
+    private readonly TestDirectory _temp = TestDirectory.Create("TrackedTempCleanup");
+
+    public void Dispose() => _temp.Dispose();
+
+    private string Manifest => Path.Combine(_temp.Path, "tracked.txt");
+
+    private string[] ManifestLines() => File.ReadAllLines(Manifest);
+
+    private static string GeneratedName() => $"Lhamiel_Temp_{Guid.NewGuid():N}";
+
+    /// <summary>自動生成名のディレクトリを作り、最終更新を <paramref name="age"/> 前にする。</summary>
+    private string CreateGenerated(TimeSpan age)
     {
-        var root = Path.Combine(Path.GetTempPath(), $"Lhamiel-TrackedCleanupTest-{Guid.NewGuid():N}");
-        var manifest = Path.Combine(root, "tracked.txt");
-        var tracked = Path.Combine(root, $"Lhamiel_Extract_{Guid.NewGuid():N}");
-        var untracked = Path.Combine(root, $"Lhamiel_Extract_{Guid.NewGuid():N}");
-        var outside = Path.Combine(root, "outside");
-        var junction = Path.Combine(tracked, "link");
-        Directory.CreateDirectory(tracked);
-        Directory.CreateDirectory(untracked);
-        Directory.CreateDirectory(outside);
-        File.WriteAllText(Path.Combine(tracked, "secret.txt"), "temporary");
-        var outsideFile = Path.Combine(outside, "preserve.txt");
-        File.WriteAllText(outsideFile, "preserve");
+        var path = Path.Combine(_temp.Path, GeneratedName());
+        Directory.CreateDirectory(path);
+        File.WriteAllText(Path.Combine(path, "payload.txt"), "temporary");
+        Directory.SetLastWriteTimeUtc(path, Now - age);
+        return path;
+    }
+
+    private void WriteManifest(params string[] entries) => File.WriteAllLines(Manifest, entries);
+
+    // ==============================
+    // RegisterTrackedDirectory
+    // ==============================
+
+    [Fact]
+    public void Register_ANewDirectory_ReturnsTrue()
+    {
+        var directory = CreateGenerated(TimeSpan.Zero);
+
+        Assert.True(TempCleanup.RegisterTrackedDirectory(directory, Manifest));
+    }
+
+    [Fact]
+    public void Register_ANewDirectory_IsWrittenToTheManifest()
+    {
+        var directory = CreateGenerated(TimeSpan.Zero);
+
+        TempCleanup.RegisterTrackedDirectory(directory, Manifest);
+
+        Assert.Equal([directory], ManifestLines());
+    }
+
+    [Fact]
+    public void Register_TheSameDirectoryTwice_IsWrittenOnce()
+    {
+        var directory = CreateGenerated(TimeSpan.Zero);
+        TempCleanup.RegisterTrackedDirectory(directory, Manifest);
+
+        TempCleanup.RegisterTrackedDirectory(directory, Manifest);
+
+        Assert.Equal([directory], ManifestLines());
+    }
+
+    [Fact]
+    public void Register_ARelativePath_IsStoredFullyQualified()
+    {
+        var relative = Path.Combine($"relative-{Guid.NewGuid():N}", GeneratedName());
+
+        TempCleanup.RegisterTrackedDirectory(relative, Manifest);
+
+        Assert.Equal([Path.GetFullPath(relative)], ManifestLines());
+    }
+
+    [Fact]
+    public void Register_AnotherDirectory_KeepsTheExistingEntriesInOrder()
+    {
+        var first = Path.Combine(_temp.Path, "Lhamiel_Temp_b");
+        var second = Path.Combine(_temp.Path, "Lhamiel_Temp_A");
+        TempCleanup.RegisterTrackedDirectory(first, Manifest);
+
+        TempCleanup.RegisterTrackedDirectory(second, Manifest);
+
+        Assert.Equal([second, first], ManifestLines());
+    }
+
+    [Fact]
+    public void Register_AnInvalidPath_ReturnsFalse()
+    {
+        Assert.False(TempCleanup.RegisterTrackedDirectory("bad\0path", Manifest));
+    }
+
+    [Fact]
+    public void Register_AnInvalidPath_WritesNoManifest()
+    {
+        TempCleanup.RegisterTrackedDirectory("bad\0path", Manifest);
+
+        Assert.False(File.Exists(Manifest));
+    }
+
+    // ==============================
+    // UnregisterTrackedDirectory
+    // ==============================
+
+    [Fact]
+    public void Unregister_ARegisteredDirectory_IsRemovedAndTheOthersStay()
+    {
+        var kept = Path.Combine(_temp.Path, "Lhamiel_Temp_kept");
+        var removed = Path.Combine(_temp.Path, "Lhamiel_Temp_removed");
+        WriteManifest(kept, removed);
+
+        TempCleanup.UnregisterTrackedDirectory(removed, Manifest);
+
+        Assert.Equal([kept], ManifestLines());
+    }
+
+    [Fact]
+    public void Unregister_TheLastEntry_DeletesTheManifest()
+    {
+        var only = Path.Combine(_temp.Path, "Lhamiel_Temp_only");
+        WriteManifest(only);
+
+        TempCleanup.UnregisterTrackedDirectory(only, Manifest);
+
+        Assert.False(File.Exists(Manifest));
+    }
+
+    [Fact]
+    public void Unregister_AnUnknownDirectory_LeavesTheManifestAsItIs()
+    {
+        var known = Path.Combine(_temp.Path, "Lhamiel_Temp_known");
+        WriteManifest(known);
+
+        TempCleanup.UnregisterTrackedDirectory(Path.Combine(_temp.Path, "Lhamiel_Temp_other"), Manifest);
+
+        Assert.Equal([known], ManifestLines());
+    }
+
+    [Fact]
+    public void Unregister_WithoutAManifest_CreatesNone()
+    {
+        TempCleanup.UnregisterTrackedDirectory(Path.Combine(_temp.Path, "Lhamiel_Temp_x"), Manifest);
+
+        Assert.False(File.Exists(Manifest));
+    }
+
+    [Fact]
+    public void Unregister_AnInvalidPath_DoesNotThrow()
+    {
+        var exception = Record.Exception(() => TempCleanup.UnregisterTrackedDirectory("bad\0path", Manifest));
+
+        Assert.Null(exception);
+    }
+
+    // ==============================
+    // CleanupTrackedDirectories
+    // ==============================
+
+    [Fact]
+    public void Cleanup_AnOldRegisteredDirectory_IsDeletedAndCounted()
+    {
+        var tracked = CreateGenerated(TimeSpan.FromHours(1));
+        var untracked = CreateGenerated(TimeSpan.FromHours(1));
+        WriteManifest(tracked);
+
+        var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
+
+        Assert.Equal(1, deleted);
+        Assert.False(Directory.Exists(tracked));
+        Assert.True(Directory.Exists(untracked));
+    }
+
+    [Fact]
+    public void Cleanup_AnOldRegisteredDirectory_IsForgottenByTheManifest()
+    {
+        WriteManifest(CreateGenerated(TimeSpan.FromHours(1)));
+
+        TempCleanup.CleanupTrackedDirectories(Manifest, Now);
+
+        Assert.False(File.Exists(Manifest));
+    }
+
+    [Fact]
+    public void Cleanup_ADirectoryAtTheMinimumAge_IsDeleted()
+    {
+        var tracked = CreateGenerated(TimeSpan.FromMinutes(30));
+        WriteManifest(tracked);
+
+        TempCleanup.CleanupTrackedDirectories(Manifest, Now);
+
+        Assert.False(Directory.Exists(tracked));
+    }
+
+    [Fact]
+    public void Cleanup_ADirectoryJustUnderTheMinimumAge_IsKept()
+    {
+        var tracked = CreateGenerated(TimeSpan.FromMinutes(30) - TimeSpan.FromSeconds(1));
+        WriteManifest(tracked);
+
+        TempCleanup.CleanupTrackedDirectories(Manifest, Now);
+
+        Assert.True(Directory.Exists(tracked));
+    }
+
+    [Fact]
+    public void Cleanup_AFreshDirectory_IsKeptAndStaysInTheManifestForRetry()
+    {
+        var tracked = CreateGenerated(TimeSpan.Zero);
+        WriteManifest(tracked);
+
+        var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
+
+        Assert.Equal(0, deleted);
+        Assert.Equal([tracked], ManifestLines());
+    }
+
+    [Fact]
+    public void Cleanup_ANameThatIsNotGenerated_IsLeftAloneAndForgotten()
+    {
+        var userData = Path.Combine(_temp.Path, "UserData");
+        Directory.CreateDirectory(userData);
+        Directory.SetLastWriteTimeUtc(userData, Now - TimeSpan.FromDays(7));
+        WriteManifest(userData);
+
+        var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
+
+        Assert.Equal(0, deleted);
+        Assert.True(Directory.Exists(userData));
+        Assert.False(File.Exists(Manifest));
+    }
+
+    [Fact]
+    public void Cleanup_ARelativeEntry_IsNeverTouchedAndForgotten()
+    {
+        var relative = Path.Combine($"relative-{Guid.NewGuid():N}", GeneratedName());
+        Directory.CreateDirectory(relative);
         try
         {
-            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardError = true,
-                ArgumentList = { "/d", "/c", "mklink", "/J", junction, outside },
-            });
-            Assert.NotNull(process);
-            process.WaitForExit();
-            Assert.True(process.ExitCode == 0, process.StandardError.ReadToEnd());
+            Directory.SetLastWriteTimeUtc(relative, Now - TimeSpan.FromDays(7));
+            WriteManifest(relative);
 
-            Assert.True(TempCleanup.RegisterTrackedDirectory(tracked, manifest));
-            var now = DateTime.UtcNow;
-            Directory.SetLastWriteTimeUtc(tracked, now - TimeSpan.FromHours(1));
+            var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
 
-            Assert.Equal(1, TempCleanup.CleanupTrackedDirectories(manifest, now));
-            Assert.False(Directory.Exists(tracked));
-            Assert.True(Directory.Exists(untracked));
-            Assert.Equal("preserve", File.ReadAllText(outsideFile));
-            Assert.False(File.Exists(manifest));
+            Assert.Equal(0, deleted);
+            Assert.True(Directory.Exists(relative));
         }
         finally
         {
-            if (Directory.Exists(junction))
-                Directory.Delete(junction);
-            if (Directory.Exists(root))
-                Directory.Delete(root, recursive: true);
+            Directory.Delete(Path.GetDirectoryName(relative)!, recursive: true);
         }
     }
 
     [Fact]
-    public void DeleteDirectorySafely_RemovesReadOnlyEntriesAndKeepsJunctionTarget()
+    public void Cleanup_AMissingDirectory_IsForgotten()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"Lhamiel-ReadOnlyDelete-{Guid.NewGuid():N}");
-        var target = Path.Combine(root, $"Lhamiel_Temp_{Guid.NewGuid():N}");
-        var sub = Path.Combine(target, "sub");
-        var roDir = Path.Combine(target, "rodir");
-        var outside = Path.Combine(root, "outside");
-        var junction = Path.Combine(target, "link");
-        Directory.CreateDirectory(sub);
-        Directory.CreateDirectory(roDir);
-        Directory.CreateDirectory(outside);
-        var roFile = Path.Combine(target, "ro.txt");
-        var roSubFile = Path.Combine(sub, "ro2.txt");
-        var roDirFile = Path.Combine(roDir, "ro3.txt");
-        var outsideFile = Path.Combine(outside, "preserve.txt");
-        File.WriteAllText(roFile, "a");
-        File.WriteAllText(roSubFile, "b");
-        File.WriteAllText(roDirFile, "c");
-        File.WriteAllText(outsideFile, "preserve");
-        File.SetAttributes(outsideFile, FileAttributes.ReadOnly);
-        try
-        {
-            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardError = true,
-                ArgumentList = { "/d", "/c", "mklink", "/J", junction, outside },
-            });
-            Assert.NotNull(process);
-            process.WaitForExit();
-            Assert.True(process.ExitCode == 0, process.StandardError.ReadToEnd());
+        WriteManifest(Path.Combine(_temp.Path, GeneratedName()));
 
-            File.SetAttributes(roFile, FileAttributes.ReadOnly);
-            File.SetAttributes(roSubFile, FileAttributes.ReadOnly);
-            File.SetAttributes(roDirFile, FileAttributes.ReadOnly);
-            File.SetAttributes(sub, FileAttributes.Directory | FileAttributes.ReadOnly);
-            File.SetAttributes(roDir, FileAttributes.Directory | FileAttributes.ReadOnly);
+        var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
 
-            TempCleanup.DeleteDirectorySafely(target);
-
-            Assert.False(Directory.Exists(target));
-            Assert.True(File.Exists(outsideFile));
-            Assert.True((File.GetAttributes(outsideFile) & FileAttributes.ReadOnly) != 0);
-        }
-        finally
-        {
-            if (File.Exists(outsideFile))
-                File.SetAttributes(outsideFile, FileAttributes.Normal);
-            if (Directory.Exists(junction))
-                Directory.Delete(junction);
-            if (Directory.Exists(root))
-            {
-                // 後始末で本来の assertion 失敗を隠さないよう、ディレクトリの ReadOnly も外してから消す。
-                foreach (var f in Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories))
-                {
-                    var a = File.GetAttributes(f);
-                    File.SetAttributes(f, (a & FileAttributes.Directory) != 0 ? FileAttributes.Directory : FileAttributes.Normal);
-                }
-                Directory.Delete(root, recursive: true);
-            }
-        }
+        Assert.Equal(0, deleted);
+        Assert.False(File.Exists(Manifest));
     }
 
     [Fact]
-    public void CleanupTrackedDirectories_PreservesFreshDirectoryForRetry()
+    public void Cleanup_WithoutAManifest_DeletesNothingAndCreatesNone()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"Lhamiel-TrackedCleanupFresh-{Guid.NewGuid():N}");
-        var manifest = Path.Combine(root, "tracked.txt");
-        var tracked = Path.Combine(root, $"Lhamiel_Temp_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tracked);
-        try
-        {
-            Assert.True(TempCleanup.RegisterTrackedDirectory(tracked, manifest));
+        var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
 
-            Assert.Equal(0, TempCleanup.CleanupTrackedDirectories(manifest, DateTime.UtcNow));
-            Assert.True(Directory.Exists(tracked));
-            Assert.True(File.Exists(manifest));
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-                Directory.Delete(root, recursive: true);
-        }
+        Assert.Equal(0, deleted);
+        Assert.False(File.Exists(Manifest));
+    }
+
+    [Fact]
+    public void Cleanup_ADirectoryWhoseOwnerIsAlive_IsKeptAndStaysInTheManifest()
+    {
+        var tracked = CreateGenerated(TimeSpan.FromHours(1));
+        WriteManifest(tracked);
+        using var ownerLease = TempCleanup.OpenDirectoryLease(tracked);
+
+        var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
+
+        Assert.Equal(0, deleted);
+        Assert.True(Directory.Exists(tracked));
+        Assert.Equal([tracked], ManifestLines());
+    }
+
+    [Fact]
+    public void Cleanup_ADirectoryThatCannotBeDeleted_StaysInTheManifestForRetry()
+    {
+        var tracked = CreateGenerated(TimeSpan.FromHours(1));
+        WriteManifest(tracked);
+        using var openFile = new FileStream(
+            Path.Combine(tracked, "payload.txt"), FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
+
+        Assert.Equal(0, deleted);
+        Assert.Equal([tracked], ManifestLines());
     }
 }
 
 /// <summary>
-/// TempCleanup.CleanupOrphanedTempDirectories（追跡外の Lhamiel_Temp_&lt;Guid:N&gt; 掃除）のテスト。
-/// 共有の %TEMP% 直下を走査・削除するため、分割前と同じく [Collection("Sequential")] で排他実行する。
-/// 同じ一時フォルダー掃除の契約を扱う TrackedTempCleanupTests と同じファイルに置く。
-/// 旧 VelopackIntegrationHappyTests / VelopackIntegrationAdversarialTests から移動した。
+/// <see cref="TempCleanup.CleanupOrphanedTempDirectories"/> が %TEMP% 直下を根に掃除する配線のテスト。
+/// 判定そのもの（名前・経過時間・lease）は根を引数に取る <see cref="TempCleanup.CleanRoot"/> のテストが持つため、
+/// 共有の %TEMP% を走査するのはここ 1 件だけにして、[Collection("Sequential")] で排他実行する。
 /// </summary>
 [Collection("Sequential")]
-public class TempCleanupOrphanedDirectoryTests
+public sealed class TempCleanupOrphanedDirectoryTests
 {
-    /// <summary>
-    /// CleanupOrphanedTempDirectories が 30 分以上前に作成された Lhamiel_Temp_&lt;Guid:N&gt; を削除すること。
-    /// </summary>
     [Fact]
-    public void TempCleanup_CleanupOrphanedTempDirectories_DeletesOldAutoGeneratedDirectories()
+    public void AnOldGeneratedDirectoryInTheTempRoot_IsDeleted()
     {
-        // Arrange
-        var tempRoot = Path.GetTempPath();
-        var guid = Guid.NewGuid().ToString("N");
-        var oldDir = Path.Combine(tempRoot, $"Lhamiel_Temp_{guid}");
+        var oldDir = Path.Combine(Path.GetTempPath(), $"Lhamiel_Temp_{Guid.NewGuid():N}");
         Directory.CreateDirectory(oldDir);
-        // 1 時間前に偽装 (MinAge=30 分超え)
-        var oldTime = DateTime.UtcNow.AddHours(-1);
-        Directory.SetLastWriteTimeUtc(oldDir, oldTime);
-
+        Directory.SetLastWriteTimeUtc(oldDir, DateTime.UtcNow.AddHours(-1));
         try
         {
-            // Act
             TempCleanup.CleanupOrphanedTempDirectories();
 
-            // Assert
-            Assert.False(Directory.Exists(oldDir), "30 分以上前の Lhamiel_Temp_<Guid> は削除されるべき");
+            Assert.False(Directory.Exists(oldDir));
         }
         finally
         {
-            if (Directory.Exists(oldDir))
-            {
-                try { Directory.Delete(oldDir, recursive: true); } catch { /* best-effort */ }
-            }
-        }
-    }
-
-    /// <summary>
-    /// TempCleanup が GUID 形式でない suffix を持つディレクトリは削除しない (ユーザーデータ誤削除防御)。
-    /// </summary>
-    [Fact]
-    public void TempCleanup_NonGuidSuffix_NotDeleted()
-    {
-        // Arrange
-        var tempRoot = Path.GetTempPath();
-        var fakeDir = Path.Combine(tempRoot, "Lhamiel_Temp_NotAGuid_User_Data");
-        Directory.CreateDirectory(fakeDir);
-        Directory.SetLastWriteTimeUtc(fakeDir, DateTime.UtcNow.AddDays(-7));
-        try
-        {
-            // Act
-            TempCleanup.CleanupOrphanedTempDirectories();
-
-            // Assert
-            Assert.True(Directory.Exists(fakeDir),
-                "GUID 形式でない末尾のディレクトリは削除されてはならない");
-        }
-        finally
-        {
-            try { if (Directory.Exists(fakeDir)) Directory.Delete(fakeDir, recursive: true); } catch { }
-        }
-    }
-
-    /// <summary>
-    /// 30 分以内の新しい Lhamiel_Temp_{Guid} は誤削除されない (MinAge=30 分ガード)。
-    /// </summary>
-    [Fact]
-    public void TempCleanup_FreshOrphanedDir_PreservedDueToMinAgeGuard()
-    {
-        // Arrange
-        var tempRoot = Path.GetTempPath();
-        var freshDir = Path.Combine(tempRoot, $"Lhamiel_Temp_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(freshDir);
-        // mtime は現在 (= MinAge 30 分未満)
-        try
-        {
-            // Act
-            TempCleanup.CleanupOrphanedTempDirectories();
-
-            // Assert
-            Assert.True(Directory.Exists(freshDir),
-                "MinAge (30 分) 未満の Lhamiel_Temp ディレクトリは保護されるべき");
-        }
-        finally
-        {
-            try { if (Directory.Exists(freshDir)) Directory.Delete(freshDir, recursive: true); } catch { }
+            try { if (Directory.Exists(oldDir)) Directory.Delete(oldDir, recursive: true); } catch { /* best-effort */ }
         }
     }
 }

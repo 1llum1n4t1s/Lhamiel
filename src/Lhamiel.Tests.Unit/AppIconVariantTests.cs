@@ -3,8 +3,18 @@ using Xunit;
 
 namespace Lhamiel.Tests.Unit;
 
-public sealed class AppIconVariantTests
+public sealed class AppIconVariantTests : IDisposable
 {
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), $"Lhamiel-AppIcon-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_directory))
+            Directory.Delete(_directory, recursive: true);
+    }
+
+    // ── ShortcutCreator.GetDesktopShortcutDefinition ──
+
     [Theory]
     [InlineData(0, "Lhamiel.lnk", null)]
     [InlineData(1, "Lhamiel展開.lnk", "--extract")]
@@ -16,9 +26,10 @@ public sealed class AppIconVariantTests
     {
         var definition = ShortcutCreator.GetDesktopShortcutDefinition((DesktopShortcutKind)kind);
 
-        Assert.Equal(expectedFileName, definition.FileName);
-        Assert.Equal(expectedArguments, definition.Arguments);
+        Assert.Equal((expectedFileName, expectedArguments), (definition.FileName, definition.Arguments));
     }
+
+    // ── Settings.SanitizeAfterLoad のアプリアイコン名の正規化 ──
 
     [Fact]
     public void SanitizeAfterLoad_UnknownAppIconVariant_FallsBackToClassic()
@@ -42,63 +53,76 @@ public sealed class AppIconVariantTests
         Assert.Equal(expected, settings.AppIconVariant);
     }
 
-    [Fact]
-    public void ShellLinkNative_CanCreateAndUpdateShortcutIcon()
+    // ── ショートカットのアイコン・AUMID（Windows のシェルリンクを一時フォルダーに作る） ──
+
+    private static string SystemDirectory => Environment.GetFolderPath(Environment.SpecialFolder.System);
+
+    private static string InitialIconPath => Path.Combine(SystemDirectory, "shell32.dll");
+
+    private static string UpdatedIconPath => Path.Combine(SystemDirectory, "imageres.dll");
+
+    private string ShortcutPath(string name)
     {
-        if (!OperatingSystem.IsWindows())
-            return;
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "シェルリンクは Windows 専用");
+        Directory.CreateDirectory(_directory);
+        return Path.Combine(_directory, name);
+    }
 
-        var targetPath = Environment.ProcessPath;
-        Assert.False(string.IsNullOrEmpty(targetPath));
+    [Fact]
+    public void ShellLinkNative_CreateShortcutWithIdentity_StoresAppUserModelIdAndArguments()
+    {
+        var shortcutPath = ShortcutPath("Lhamiel.lnk");
 
-        var systemDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System);
-        var initialIconPath = Path.Combine(systemDirectory, "shell32.dll");
-        var updatedIconPath = Path.Combine(systemDirectory, "imageres.dll");
-        Assert.True(File.Exists(initialIconPath));
-        Assert.True(File.Exists(updatedIconPath));
+        var created = ShellLinkNative.CreateShortcut(
+            Environment.ProcessPath!,
+            shortcutPath,
+            "Lhamiel icon test",
+            InitialIconPath,
+            Program.AppUserModelId,
+            "--extract");
 
-        var tempDirectory = Path.Combine(Path.GetTempPath(), $"Lhamiel-AppIcon-{Guid.NewGuid():N}");
-        var shortcutPath = Path.Combine(tempDirectory, "Lhamiel.lnk");
-        var creatorShortcutPath = Path.Combine(tempDirectory, "Lhamiel-Creator.lnk");
-        var legacyShortcutPath = Path.Combine(tempDirectory, "Lhamiel-Legacy.lnk");
-        Directory.CreateDirectory(tempDirectory);
-        try
-        {
-            Assert.True(
-                ShellLinkNative.CreateShortcut(
-                    targetPath!,
-                    shortcutPath,
-                    "Lhamiel icon test",
-                    initialIconPath,
-                    Program.AppUserModelId,
-                    "--extract"));
-            Assert.Equal(Program.AppUserModelId, ShellLinkNative.GetAppUserModelId(shortcutPath));
-            Assert.Equal("--extract", ShellLinkNative.GetArguments(shortcutPath));
-            Assert.True(ShellLinkNative.UpdateIconLocation(shortcutPath, updatedIconPath, Program.AppUserModelId));
-            Assert.Equal(Program.AppUserModelId, ShellLinkNative.GetAppUserModelId(shortcutPath));
+        Assert.True(created);
+        Assert.Equal(Program.AppUserModelId, ShellLinkNative.GetAppUserModelId(shortcutPath));
+        Assert.Equal("--extract", ShellLinkNative.GetArguments(shortcutPath));
+    }
 
-            Assert.True(ShortcutCreator.CreateShortcut(
-                targetPath!,
-                creatorShortcutPath,
-                "Lhamiel creator test",
-                initialIconPath));
-            Assert.Equal(Program.AppUserModelId, ShellLinkNative.GetAppUserModelId(creatorShortcutPath));
+    [Fact]
+    public void ShellLinkNative_UpdateIconLocation_KeepsAppUserModelId()
+    {
+        var shortcutPath = ShortcutPath("Lhamiel.lnk");
+        Assert.True(ShellLinkNative.CreateShortcut(
+            Environment.ProcessPath!, shortcutPath, "Lhamiel icon test", InitialIconPath,
+            Program.AppUserModelId, "--extract"));
 
-            Assert.True(ShellLinkNative.CreateShortcut(
-                targetPath!,
-                legacyShortcutPath,
-                "Lhamiel legacy test",
-                initialIconPath));
-            Assert.Null(ShellLinkNative.GetAppUserModelId(legacyShortcutPath));
-            Assert.True(ShellLinkNative.UpdateIconLocation(
-                legacyShortcutPath,
-                updatedIconPath,
-                Program.AppUserModelId));
-            Assert.Equal(Program.AppUserModelId, ShellLinkNative.GetAppUserModelId(legacyShortcutPath));
-        }
-        finally
-        {
-            Directory.Delete(tempDirectory, recursive: true);
-        }
+        var updated = ShellLinkNative.UpdateIconLocation(shortcutPath, UpdatedIconPath, Program.AppUserModelId);
+
+        Assert.True(updated);
+        Assert.Equal(Program.AppUserModelId, ShellLinkNative.GetAppUserModelId(shortcutPath));
+    }
+
+    [Fact]
+    public void ShellLinkNative_UpdateIconLocation_AddsAppUserModelIdToLegacyShortcut()
+    {
+        var shortcutPath = ShortcutPath("Lhamiel-Legacy.lnk");
+        Assert.True(ShellLinkNative.CreateShortcut(
+            Environment.ProcessPath!, shortcutPath, "Lhamiel legacy test", InitialIconPath));
+        Assert.Null(ShellLinkNative.GetAppUserModelId(shortcutPath));
+
+        var updated = ShellLinkNative.UpdateIconLocation(shortcutPath, UpdatedIconPath, Program.AppUserModelId);
+
+        Assert.True(updated);
+        Assert.Equal(Program.AppUserModelId, ShellLinkNative.GetAppUserModelId(shortcutPath));
+    }
+
+    [Fact]
+    public void ShortcutCreator_CreateShortcut_StoresCurrentAppUserModelId()
+    {
+        var shortcutPath = ShortcutPath("Lhamiel-Creator.lnk");
+
+        var created = ShortcutCreator.CreateShortcut(
+            Environment.ProcessPath!, shortcutPath, "Lhamiel creator test", InitialIconPath);
+
+        Assert.True(created);
+        Assert.Equal(Program.AppUserModelId, ShellLinkNative.GetAppUserModelId(shortcutPath));
     }
 }

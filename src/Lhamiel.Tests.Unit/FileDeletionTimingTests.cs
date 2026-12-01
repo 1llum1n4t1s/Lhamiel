@@ -1,97 +1,62 @@
 using Cube.FileSystem.SevenZip;
 using Lhamiel.Util;
 using Xunit;
+using static Lhamiel.Tests.Unit.ArchiveCompressorTestSupport;
 
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
 /// スキャン→Add()→Save() の間にファイルが削除された場合の動作を検証する。
 /// 一時コピー廃止後の仕様: 削除されたファイルはスキップし、残りのファイルで圧縮を続行する。
+/// 判定: 残す（解決済みリストの消えたファイルを writer.Add の前に飛ばし、全件消えたら空アーカイブを作らず中止する流れは、実 7z.dll の writer を通した成果物でしか証明できない）。
 /// </summary>
 [Collection("Sequential")]
 public class FileDeletionTimingTests
 {
-    private static string CreateTempDir()
-    {
-        var dir = Path.Combine(Path.GetTempPath(), $"DeleteTimingTest_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(dir);
-        return dir;
-    }
-
-    private static async Task WithTempDir(Func<string, Task> action)
-    {
-        var dir = CreateTempDir();
-        try { await action(dir); }
-        finally
-        {
-            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
-        }
-    }
-
-    /// <summary>
-    /// @adversarial @category state @severity high
-    /// スキャン後にファイルが削除された場合、スキップして圧縮が成功する
-    /// </summary>
+    /// <summary>@adversarial @category state @severity high。スキャン後にファイルが削除された場合、スキップして圧縮が成功する。</summary>
     [Fact]
     public async Task DeletedBeforeAdd_SkippedAndArchiveCreated()
     {
-        await WithTempDir(async dir =>
-        {
-            var remaining = Path.Combine(dir, "remaining.txt");
-            var deleted = Path.Combine(dir, "deleted.txt");
-            File.WriteAllText(remaining, "残るファイル");
-            File.WriteAllText(deleted, "消えるファイル");
-            var archivePath = Path.Combine(dir, "out.zip");
+        using var temp = TestDirectory.Create("DeleteTimingTest");
+        var remaining = Path.Combine(temp.Path, "remaining.txt");
+        var deleted = Path.Combine(temp.Path, "deleted.txt");
+        File.WriteAllText(remaining, "残るファイル");
+        File.WriteAllText(deleted, "消えるファイル");
+        var archivePath = Path.Combine(temp.Path, "out.zip");
+        List<(string fullPath, string relativePath)> resolvedFiles =
+        [
+            (remaining, "remaining.txt"),
+            (deleted, "deleted.txt"),
+        ];
+        File.Delete(deleted); // スキャン後にファイルを削除
 
-            var resolvedFiles = new List<(string fullPath, string relativePath)>
-            {
-                (remaining, "remaining.txt"),
-                (deleted, "deleted.txt")
-            };
+        await ArchiveCompressor.CompressFilesAsync(
+            [temp.Path], archivePath, Format.Zip,
+            resolvedFiles: resolvedFiles, settingsOverride: IncludeRootSettings());
 
-            // スキャン後にファイルを削除
-            File.Delete(deleted);
-
-            // エラーにならず圧縮が完了する
-            await ArchiveCompressor.CompressFilesAsync([dir], archivePath, Format.Zip,
-                resolvedFiles: resolvedFiles);
-
-            Assert.True(File.Exists(archivePath));
-            using var reader = new ArchiveReader(archivePath);
-            // 残ったファイルだけがアーカイブに含まれる
-            Assert.Contains(reader.Items, i => !i.IsDirectory && i.FullName.Contains("remaining.txt"));
-            Assert.DoesNotContain(reader.Items, i => i.FullName.Contains("deleted.txt"));
-        });
+        Assert.Equal(["remaining.txt"], ArchiveFileNames(archivePath));
     }
 
     /// <summary>
-    /// @adversarial @category state @severity high
-    /// 全ファイルが削除された場合、空のアーカイブを作らずに InvalidOperationException で中止する。
-    /// v1.0.181+: 空アーカイブの誤生成を防ぐため、addedCount==0 で例外を投げる仕様に変更。
+    /// @adversarial @category state @severity high。全ファイルが削除された場合、空のアーカイブを作らずに InvalidOperationException で中止する。
+    /// v1.0.181+: 空アーカイブの誤生成を防ぐため、addedCount==0 で例外を投げる仕様。
     /// </summary>
     [Fact]
     public async Task AllFilesDeleted_ThrowsInvalidOperation()
     {
-        await WithTempDir(async dir =>
-        {
-            var file = Path.Combine(dir, "only.txt");
-            File.WriteAllText(file, "唯一のファイル");
-            var archivePath = Path.Combine(dir, "out.zip");
+        using var temp = TestDirectory.Create("DeleteTimingTest");
+        var file = Path.Combine(temp.Path, "only.txt");
+        File.WriteAllText(file, "唯一のファイル");
+        var archivePath = Path.Combine(temp.Path, "out.zip");
+        List<(string fullPath, string relativePath)> resolvedFiles = [(file, "only.txt")];
+        File.Delete(file);
 
-            var resolvedFiles = new List<(string fullPath, string relativePath)>
-            {
-                (file, "only.txt")
-            };
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => ArchiveCompressor.CompressFilesAsync(
+                [temp.Path], archivePath, Format.Zip,
+                resolvedFiles: resolvedFiles, settingsOverride: IncludeRootSettings()));
 
-            File.Delete(file);
-
-            var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                await ArchiveCompressor.CompressFilesAsync([dir], archivePath, Format.Zip,
-                    resolvedFiles: resolvedFiles));
-
-            Assert.Contains("AllSourcesInaccessible", ex.Message);
-            Assert.False(File.Exists(archivePath));
-        });
+        Assert.Equal(App.Text("Error.AllSourcesInaccessible"), exception.Message);
+        Assert.False(File.Exists(archivePath));
     }
-
 }

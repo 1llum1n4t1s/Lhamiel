@@ -5,169 +5,140 @@ using Xunit;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// <see cref="AtomicFileWriter"/>（settings.json / .lhaignore 共通の tmp + flush + Move 書込み）の単体テスト。
+/// AtomicFileWriter（settings.json / .lhaignore 共通の「一時ファイル → フラッシュ → Move」書込み）のテスト。
+/// 実ファイルの上書き・ロック・同名フォルダーの挙動は実ファイルシステムだけが証明できるため、実ファイルで確かめる。
+/// 上書き Move の再試行待機は retryInitialDelayMs で短くし、本番の既定値（50 ms・6 回）は変えない。
 /// </summary>
 public sealed class AtomicFileWriterTests
 {
-    private static async Task WithTempDirAsync(Func<string, Task> body)
-    {
-        var dir = Path.Combine(Path.GetTempPath(), $"lhamiel_atomic_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(dir);
-        try
-        {
-            await body(dir);
-        }
-        finally
-        {
-            if (Directory.Exists(dir))
-                Directory.Delete(dir, true);
-        }
-    }
+    private const int ShortRetryDelayMs = 1;
 
-    /// <summary>書込み先と同じフォルダーに残った一時ファイル（従来の命名 {dest}.{GUID}.tmp）。</summary>
+    /// <summary>書込み先と同じフォルダーに残った一時ファイル（命名 {dest}.{GUID}.tmp）。</summary>
     private static string[] LeftoverTempFiles(string destination) =>
         Directory.GetFiles(Path.GetDirectoryName(destination)!, Path.GetFileName(destination) + ".*.tmp");
 
+    // === WriteAllText ===
+
     [Fact]
-    public Task WriteAllText_NoBomUtf8_WritesExactBytes_LikeFileWriteAllTextDefault()
+    public void WriteAllText_ANoBomUtf8Document()
     {
-        return WithTempDirAsync(dir =>
-        {
-            var dest = Path.Combine(dir, "settings.json");
-            const string content = "{\"Theme\":\"日本語\"}";
+        using var temp = TestDirectory.Create("AtomicWriteNoBom");
+        var dest = Path.Combine(temp.Path, "settings.json");
 
-            AtomicFileWriter.WriteAllText(dest, content, new UTF8Encoding(false));
+        AtomicFileWriter.WriteAllText(dest, "{\"Theme\":\"日本語\"}", new UTF8Encoding(false));
 
-            // settings.json の旧実装 File.WriteAllText(path, content) と同じバイト列（BOM なし）。
-            var reference = Path.Combine(dir, "reference.json");
-            File.WriteAllText(reference, content);
-            Assert.Equal(File.ReadAllBytes(reference), File.ReadAllBytes(dest));
-            Assert.Empty(LeftoverTempFiles(dest));
-            return Task.CompletedTask;
-        });
+        // File.WriteAllText(path, content) と同じバイト列（BOM なし）。
+        Assert.Equal(
+            [0x7B, 0x22, 0x54, 0x68, 0x65, 0x6D, 0x65, 0x22, 0x3A, 0x22, 0xE6, 0x97, 0xA5, 0xE6, 0x9C, 0xAC, 0xE8, 0xAA, 0x9E, 0x22, 0x7D],
+            File.ReadAllBytes(dest));
+        Assert.Empty(LeftoverTempFiles(dest));
     }
 
     [Fact]
-    public Task WriteAllText_WhenMoveFails_RemovesTempFileAndKeepsDestination()
+    public void WriteAllText_ADestinationThatIsAFolder()
     {
-        return WithTempDirAsync(dir =>
-        {
-            // 書込み先が同名フォルダーだと Move（上書き）が失敗する。リトライ上限後に例外が伝わり、
-            // 一時ファイルは後始末され、既存のフォルダーはそのまま残る。
-            var dest = Path.Combine(dir, "settings.json");
-            Directory.CreateDirectory(dest);
+        // 書込み先が同名フォルダーだと Move（上書き）が失敗し、再試行の上限後に例外が伝わる。
+        using var temp = TestDirectory.Create("AtomicWriteFolder");
+        var dest = Path.Combine(temp.Path, "settings.json");
+        Directory.CreateDirectory(dest);
 
-            Assert.ThrowsAny<Exception>(() => AtomicFileWriter.WriteAllText(dest, "x", new UTF8Encoding(false)));
+        var ex = Record.Exception(() =>
+            AtomicFileWriter.WriteAllText(dest, "x", new UTF8Encoding(false), ShortRetryDelayMs));
 
-            Assert.True(Directory.Exists(dest));
-            Assert.Empty(LeftoverTempFiles(dest));
-            return Task.CompletedTask;
-        });
+        Assert.True(ex is IOException or UnauthorizedAccessException, $"unexpected: {ex?.GetType()}");
+        Assert.True(Directory.Exists(dest));
+        Assert.Empty(LeftoverTempFiles(dest));
     }
 
     [Fact]
-    public Task WriteAllText_WhenDestinationTemporarilyLocked_RetriesAndSucceeds()
+    public async Task WriteAllText_ADestinationLockedBrieflyByAnotherProcess()
     {
-        // .lhaignore にも settings.json と同じ LockedFileRetryPolicy が掛かることの確認:
-        // AV / 外部エディタが一瞬ファイルを掴んでいても、解放後の再試行で書き込める。
-        return WithTempDirAsync(async dir =>
+        // .lhaignore にも settings.json と同じ再試行が掛かる。AV / 外部エディタが一瞬掴んでいても、解放後の再試行で書き込める。
+        using var temp = TestDirectory.Create("AtomicWriteLocked");
+        var dest = Path.Combine(temp.Path, ".lhaignore");
+        File.WriteAllText(dest, "old");
+        var holder = new FileStream(dest, FileMode.Open, FileAccess.Read, FileShare.None);
+        var release = Task.Run(async () =>
         {
-            var dest = Path.Combine(dir, ".lhaignore");
-            File.WriteAllText(dest, "old");
-            var holder = new FileStream(dest, FileMode.Open, FileAccess.Read, FileShare.None);
-            var release = Task.Run(async () =>
-            {
-                await Task.Delay(150, TestContext.Current.CancellationToken);
-                await holder.DisposeAsync();
-            }, TestContext.Current.CancellationToken);
-            try
-            {
-                AtomicFileWriter.WriteAllText(dest, "new", Encoding.UTF8);
-            }
-            finally
-            {
-                await release;
-                await holder.DisposeAsync();
-            }
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+            await holder.DisposeAsync();
+        }, TestContext.Current.CancellationToken);
+        try
+        {
+            AtomicFileWriter.WriteAllText(dest, "new", Encoding.UTF8, retryInitialDelayMs: 40);
+        }
+        finally
+        {
+            await release;
+            await holder.DisposeAsync();
+        }
 
-            Assert.Equal("new", File.ReadAllText(dest));
-            Assert.Empty(LeftoverTempFiles(dest));
-        });
+        Assert.Equal("new", File.ReadAllText(dest));
+        Assert.Empty(LeftoverTempFiles(dest));
     }
 
     // === TryCreateNew（.lhaignore の原子的な初回作成） ===
 
     [Fact]
-    public Task TryCreateNew_WhenMissing_CreatesBomUtf8_LikeFileWriteAllTextUtf8()
+    public void TryCreateNew_AMissingFile()
     {
-        return WithTempDirAsync(dir =>
-        {
-            var dest = Path.Combine(dir, ".lhaignore");
-            const string content = "# 日本語コメント\r\nnode_modules/\r\n";
+        using var temp = TestDirectory.Create("AtomicCreateMissing");
+        var dest = Path.Combine(temp.Path, ".lhaignore");
 
-            Assert.True(AtomicFileWriter.TryCreateNew(dest, content, Encoding.UTF8));
+        var created = AtomicFileWriter.TryCreateNew(dest, "日本", Encoding.UTF8);
 
-            // 旧実装 File.WriteAllText(path, content, Encoding.UTF8) と同じバイト列（BOM あり）。
-            var reference = Path.Combine(dir, "reference.txt");
-            File.WriteAllText(reference, content, Encoding.UTF8);
-            Assert.Equal(File.ReadAllBytes(reference), File.ReadAllBytes(dest));
-            Assert.Empty(LeftoverTempFiles(dest));
-            return Task.CompletedTask;
-        });
+        Assert.True(created);
+        // File.WriteAllText(path, content, Encoding.UTF8) と同じバイト列（BOM あり）。
+        Assert.Equal([0xEF, 0xBB, 0xBF, 0xE6, 0x97, 0xA5, 0xE6, 0x9C, 0xAC], File.ReadAllBytes(dest));
+        Assert.Empty(LeftoverTempFiles(dest));
     }
 
     [Fact]
-    public Task TryCreateNew_WhenDestinationExists_ReturnsFalseWithoutOverwriting()
+    public void TryCreateNew_AnExistingFile()
     {
         // 存在確認から作成までの間に別プロセス・外部エディタが先に作った「作成競合に負けた」状態。
         // 相手の内容を上書きせず、自分の一時ファイルも残さない。
-        return WithTempDirAsync(dir =>
-        {
-            var dest = Path.Combine(dir, ".lhaignore");
-            File.WriteAllText(dest, "user-content");
+        using var temp = TestDirectory.Create("AtomicCreateLost");
+        var dest = Path.Combine(temp.Path, ".lhaignore");
+        File.WriteAllText(dest, "user-content");
 
-            Assert.False(AtomicFileWriter.TryCreateNew(dest, "default-content", Encoding.UTF8));
+        var created = AtomicFileWriter.TryCreateNew(dest, "default-content", Encoding.UTF8);
 
-            Assert.Equal("user-content", File.ReadAllText(dest));
-            Assert.Empty(LeftoverTempFiles(dest));
-            return Task.CompletedTask;
-        });
+        Assert.False(created);
+        Assert.Equal("user-content", File.ReadAllText(dest));
+        Assert.Empty(LeftoverTempFiles(dest));
     }
 
     [Fact]
-    public Task TryCreateNew_WhenExistingDestinationIsLocked_ReturnsFalseWithoutOverwriting()
+    public void TryCreateNew_AnExistingFileThatIsLocked()
     {
         // 既存ファイルは置き換え対象ではないので、ロック中でも再試行せず「作成済み」として false を返す。
-        return WithTempDirAsync(dir =>
+        using var temp = TestDirectory.Create("AtomicCreateLocked");
+        var dest = Path.Combine(temp.Path, ".lhaignore");
+        File.WriteAllText(dest, "user-content");
+        bool created;
+        using (new FileStream(dest, FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            var dest = Path.Combine(dir, ".lhaignore");
-            File.WriteAllText(dest, "user-content");
-            using (new FileStream(dest, FileMode.Open, FileAccess.Read, FileShare.None))
-            {
-                Assert.False(AtomicFileWriter.TryCreateNew(dest, "default-content", Encoding.UTF8));
-            }
+            created = AtomicFileWriter.TryCreateNew(dest, "default-content", Encoding.UTF8);
+        }
 
-            Assert.Equal("user-content", File.ReadAllText(dest));
-            Assert.Empty(LeftoverTempFiles(dest));
-            return Task.CompletedTask;
-        });
+        Assert.False(created);
+        Assert.Equal("user-content", File.ReadAllText(dest));
+        Assert.Empty(LeftoverTempFiles(dest));
     }
 
     [Fact]
-    public Task TryCreateNew_WhenDestinationIsDirectory_ThrowsAndRemovesTemp()
+    public void TryCreateNew_ADestinationThatIsAFolder()
     {
-        // 既存「ファイル」ではない失敗（同名ディレクトリ）は競合負けではなく、例外として呼び出し側へ返す。
-        return WithTempDirAsync(dir =>
-        {
-            var dest = Path.Combine(dir, ".lhaignore");
-            Directory.CreateDirectory(dest);
+        // 既存「ファイル」ではない失敗（同名フォルダー）は競合負けではなく、例外として呼び出し側へ返す。
+        using var temp = TestDirectory.Create("AtomicCreateFolder");
+        var dest = Path.Combine(temp.Path, ".lhaignore");
+        Directory.CreateDirectory(dest);
 
-            var ex = Record.Exception(() => AtomicFileWriter.TryCreateNew(dest, "x", Encoding.UTF8));
+        var ex = Record.Exception(() => AtomicFileWriter.TryCreateNew(dest, "x", Encoding.UTF8));
 
-            Assert.True(ex is IOException or UnauthorizedAccessException, $"unexpected: {ex?.GetType()}");
-            Assert.True(Directory.Exists(dest));
-            Assert.Empty(LeftoverTempFiles(dest));
-            return Task.CompletedTask;
-        });
+        Assert.True(ex is IOException or UnauthorizedAccessException, $"unexpected: {ex?.GetType()}");
+        Assert.True(Directory.Exists(dest));
+        Assert.Empty(LeftoverTempFiles(dest));
     }
 }

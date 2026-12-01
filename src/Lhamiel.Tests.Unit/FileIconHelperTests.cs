@@ -5,7 +5,8 @@ using Xunit;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// アイコンの画素読み出し（向き・α）の回帰テスト。実際の Win32 アイコン API を使う。
+/// アイコンの画素読み出し（向き・α）の回帰テストと、サムネイルを作らない入力の確認。実際の Win32 アイコン API を使う。
+/// 未テスト: GetFileIcon・LoadFileIcon・GetThumbnail の成功経路は Avalonia の Bitmap（描画プラットフォーム）が要るため。
 /// 16x16 のアイコン: 上半分が赤、下半分が青、左上 1 画素だけ AND マスクで透明。
 /// </summary>
 public sealed class FileIconHelperTests
@@ -42,22 +43,58 @@ public sealed class FileIconHelperTests
             DestroyIcon(hIcon);
         }
 
-        Assert.NotNull(pixels);
-        Assert.Equal(Size, width);
-        Assert.Equal(Size, height);
-
-        // 上半分は赤（BGRA = 0,0,255,255）、下半分は青（255,0,0,255）: トップダウンで返る。
-        Assert.Equal(new byte[] { 0, 0, 255, 255 }, Pixel(pixels, 1, 0));
-        Assert.Equal(new byte[] { 255, 0, 0, 255 }, Pixel(pixels, 1, Size - 1));
         // マスクで透明にした左上は、α が全 0 のアイコンでも 0。α を持つ 32bpp アイコンはソースの値のまま。
-        Assert.Equal(bitsPerPixel == 32 && sourceAlpha == 255 ? new byte[] { 0, 0, 255, 255 } : new byte[] { 0, 0, 0, 0 },
-            Pixel(pixels, 0, 0));
+        var topLeftIsOpaque = bitsPerPixel == 32 && sourceAlpha == 255;
+        Assert.Equal((Size, Size), (width, height));
+        Assert.Equal(ExpectedPixels(topLeftIsOpaque), pixels);
     }
 
-    private static byte[] Pixel(byte[] pixels, int x, int y)
+    [Fact]
+    public void ReadIconPixels_ANullHandle()
     {
-        var offset = (y * Size + x) * 4;
-        return pixels[offset..(offset + 4)];
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "GDI アイコン API は Windows 限定");
+
+        var pixels = FileIconHelper.ReadIconPixels(IntPtr.Zero, out var width, out var height);
+
+        Assert.Equal(((byte[]?)null, 0, 0), (pixels, width, height));
+    }
+
+    [Fact]
+    public void GetThumbnail_AMissingImage()
+    {
+        using var temp = TestDirectory.Create("ThumbnailMissing");
+
+        Assert.Null(FileIconHelper.GetThumbnail(Path.Combine(temp.Path, "missing.png")));
+    }
+
+    [Fact]
+    public void GetThumbnail_AnExistingFileThatIsNotAnImageOrVideo()
+    {
+        using var temp = TestDirectory.Create("ThumbnailText");
+        var path = Path.Combine(temp.Path, "note.txt");
+        File.WriteAllText(path, "text");
+
+        Assert.Null(FileIconHelper.GetThumbnail(path));
+    }
+
+    /// <summary>上半分は赤（BGRA = 0,0,255,255）、下半分は青（255,0,0,255）のトップダウン。左上 1 画素だけ透明（または赤のまま）。</summary>
+    private static byte[] ExpectedPixels(bool topLeftIsOpaque)
+    {
+        var pixels = new byte[Size * Size * 4];
+        for (var y = 0; y < Size; y++)
+        {
+            for (var x = 0; x < Size; x++)
+            {
+                var red = y < Size / 2;
+                var offset = (y * Size + x) * 4;
+                pixels[offset] = (byte)(red ? 0 : 255);
+                pixels[offset + 2] = (byte)(red ? 255 : 0);
+                pixels[offset + 3] = 255;
+            }
+        }
+        if (!topLeftIsOpaque)
+            Array.Clear(pixels, 0, 4);
+        return pixels;
     }
 
     /// <summary>ICO 内の 1 画像（BITMAPINFOHEADER + XOR + AND）を組み立てる。行は下から上の順で格納する。</summary>

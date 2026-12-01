@@ -99,8 +99,7 @@ internal static class LhaignoreFile
         }
         catch (Exception ex)
         {
-            try { Logger.Log($".lhaignore の初期化に失敗しました: {ex.Message}", LogLevel.Warning); }
-            catch { /* Logger 未初期化のケース */ }
+            LogWarning($".lhaignore の初期化に失敗しました: {ex.Message}");
             return false;
         }
     }
@@ -154,8 +153,7 @@ internal static class LhaignoreFile
         }
         catch (Exception ex)
         {
-            try { Logger.Log($".lhaignore の読み込みに失敗しました: {ex.Message}", LogLevel.Warning); }
-            catch { /* Logger 未初期化のケース */ }
+            LogWarning($".lhaignore の読み込みに失敗しました: {ex.Message}");
             return [];
         }
     }
@@ -164,11 +162,16 @@ internal static class LhaignoreFile
     /// UI 表示用に、コメント・空行を除いたパターン本体だけを返す。
     /// 重複・前後空白は除去するが、否定（<c>!</c> 始まり）はそのまま表示する。
     /// </summary>
-    public static List<string> ReadPatterns()
+    public static List<string> ReadPatterns() => ExtractPatterns(ReadLines());
+
+    /// <summary>
+    /// 行リストから UI 表示用のパターン本体だけを取り出す（コメント・空行を除き、大文字小文字を無視した重複を除く）。
+    /// </summary>
+    internal static List<string> ExtractPatterns(IEnumerable<string> lines)
     {
         var result = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var raw in ReadLines())
+        foreach (var raw in lines)
         {
             var line = raw.Trim();
             if (line.Length == 0 || line[0] == '#')
@@ -193,29 +196,39 @@ internal static class LhaignoreFile
             EnsureExists();
             // EnsureExists 完了後はファイルが存在する前提で読み込む。読み取り直前で別プロセスが消した
             // 場合は FileNotFoundException が飛ぶが、catch で受けて Logger に警告を出すので安全側に倒す。
-            var lines = new List<string>(File.ReadAllLines(FilePath, Encoding.UTF8));
+            var lines = File.ReadAllLines(FilePath, Encoding.UTF8);
 
-            foreach (var raw in lines)
-            {
-                var existing = raw.Trim();
-                if (existing.Length == 0 || existing[0] == '#')
-                    continue;
-                if (string.Equals(existing, normalized, StringComparison.OrdinalIgnoreCase))
-                    return;
-            }
-
-            // 末尾に空行が無ければ 1 行入れて視認性を確保（ヘッダーコメント直後を除く）
-            if (lines.Count > 0 && lines[^1].Trim().Length > 0)
-                lines.Add(string.Empty);
-            lines.Add(normalized);
-
-            WriteLinesAtomically(lines);
+            var updated = LinesWithPatternAppended(lines, normalized);
+            if (updated is not null)
+                WriteLinesAtomically(updated);
         }
         catch (Exception ex)
         {
-            try { Logger.Log($".lhaignore への追記に失敗しました: {ex.Message}", LogLevel.Warning); }
-            catch { /* Logger 未初期化のケース */ }
+            LogWarning($".lhaignore への追記に失敗しました: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// <paramref name="lines"/> の末尾へ <paramref name="normalizedPattern"/>（前後空白除去済み・非空）を追記した行リストを返す。
+    /// コメント以外に同じパターン（大文字小文字を無視）が既にあれば追記せず <c>null</c> を返す。
+    /// </summary>
+    internal static List<string>? LinesWithPatternAppended(IReadOnlyList<string> lines, string normalizedPattern)
+    {
+        foreach (var raw in lines)
+        {
+            var existing = raw.Trim();
+            if (existing.Length == 0 || existing[0] == '#')
+                continue;
+            if (string.Equals(existing, normalizedPattern, StringComparison.OrdinalIgnoreCase))
+                return null;
+        }
+
+        var updated = new List<string>(lines);
+        // 末尾に空行が無ければ 1 行入れて視認性を確保（ヘッダーコメント直後を除く）
+        if (updated.Count > 0 && updated[^1].Trim().Length > 0)
+            updated.Add(string.Empty);
+        updated.Add(normalizedPattern);
+        return updated;
     }
 
     /// <summary>
@@ -229,27 +242,37 @@ internal static class LhaignoreFile
 
         try
         {
-            var lines = File.ReadAllLines(FilePath, Encoding.UTF8).ToList();
-            var changed = false;
-            for (var i = lines.Count - 1; i >= 0; i--)
-            {
-                var existing = lines[i].Trim();
-                if (existing.Length == 0 || existing[0] == '#')
-                    continue;
-                if (string.Equals(existing, normalized, StringComparison.OrdinalIgnoreCase))
-                {
-                    lines.RemoveAt(i);
-                    changed = true;
-                }
-            }
-            if (changed)
-                WriteLinesAtomically(lines);
+            var lines = File.ReadAllLines(FilePath, Encoding.UTF8);
+            var updated = LinesWithPatternRemoved(lines, normalized);
+            if (updated is not null)
+                WriteLinesAtomically(updated);
         }
         catch (Exception ex)
         {
-            try { Logger.Log($".lhaignore からの削除に失敗しました: {ex.Message}", LogLevel.Warning); }
-            catch { /* Logger 未初期化のケース */ }
+            LogWarning($".lhaignore からの削除に失敗しました: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// <paramref name="lines"/> から <paramref name="normalizedPattern"/>（前後空白除去済み・非空）に完全一致する行
+    /// （大文字小文字を無視。コメント・空行は対象外）をすべて除いた行リストを返す。一致する行が無ければ <c>null</c>。
+    /// </summary>
+    internal static List<string>? LinesWithPatternRemoved(IEnumerable<string> lines, string normalizedPattern)
+    {
+        var updated = lines.ToList();
+        var changed = false;
+        for (var i = updated.Count - 1; i >= 0; i--)
+        {
+            var existing = updated[i].Trim();
+            if (existing.Length == 0 || existing[0] == '#')
+                continue;
+            if (string.Equals(existing, normalizedPattern, StringComparison.OrdinalIgnoreCase))
+            {
+                updated.RemoveAt(i);
+                changed = true;
+            }
+        }
+        return changed ? updated : null;
     }
 
     /// <summary>
@@ -263,9 +286,15 @@ internal static class LhaignoreFile
         }
         catch (Exception ex)
         {
-            try { Logger.Log($".lhaignore の初期化に失敗しました: {ex.Message}", LogLevel.Warning); }
-            catch { /* Logger 未初期化のケース */ }
+            LogWarning($".lhaignore の初期化に失敗しました: {ex.Message}");
         }
+    }
+
+    /// <summary>Warning ログを残す。Logger 未初期化などでログ自体が失敗しても呼び出し元へ伝えない。</summary>
+    private static void LogWarning(string message)
+    {
+        try { Logger.Log(message, LogLevel.Warning); }
+        catch { /* Logger 未初期化のケース */ }
     }
 
     /// <summary>

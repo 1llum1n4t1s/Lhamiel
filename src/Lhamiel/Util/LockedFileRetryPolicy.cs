@@ -1,3 +1,5 @@
+using Cube.FileSystem.SevenZip;
+
 namespace Lhamiel.Util;
 
 /// <summary>
@@ -6,6 +8,9 @@ namespace Lhamiel.Util;
 /// </summary>
 internal static class LockedFileRetryPolicy
 {
+    /// <summary>初回リトライの待機ミリ秒の既定値（以後倍増）。</summary>
+    internal const int DefaultInitialDelayMs = 50;
+
     // HResult 定数は Util/WindowsHResults.cs に集約 (RTK レビュー #B2-002 対応)。
     // ここでは using static や型エイリアスを使わず、明示的に WindowsHResults.* 経由で参照する。
 
@@ -24,7 +29,7 @@ internal static class LockedFileRetryPolicy
     /// <param name="maxAttempts">最大試行回数（デフォルト 6）</param>
     /// <param name="initialDelayMs">初回リトライの待機ミリ秒（デフォルト 50、以後倍増）</param>
     /// <param name="cancellationToken">リトライ待機をキャンセルするためのトークン</param>
-    internal static void Execute(Action action, string contextPath, int maxAttempts = 6, int initialDelayMs = 50,
+    internal static void Execute(Action action, string contextPath, int maxAttempts = 6, int initialDelayMs = DefaultInitialDelayMs,
         CancellationToken cancellationToken = default)
     {
         Execute<object?>(() =>
@@ -38,7 +43,7 @@ internal static class LockedFileRetryPolicy
     /// <paramref name="func"/> を指数バックオフ付きでリトライ実行する（戻り値あり版）。
     /// <paramref name="cancellationToken"/> でリトライ待機をキャンセル可能。
     /// </summary>
-    internal static T Execute<T>(Func<T> func, string contextPath, int maxAttempts = 6, int initialDelayMs = 50,
+    internal static T Execute<T>(Func<T> func, string contextPath, int maxAttempts = 6, int initialDelayMs = DefaultInitialDelayMs,
         CancellationToken cancellationToken = default)
     {
         var delayMs = initialDelayMs;
@@ -123,10 +128,18 @@ internal static class LockedFileRetryPolicy
         }
     }
 
-    private static bool IsTransientLockError(Exception ex)
+    internal static bool IsTransientLockError(Exception ex)
     {
         if (ex.HResult is WindowsHResults.ErrorSharingViolation or WindowsHResults.ErrorLockViolation)
             return true;
+
+        // 7z (SevenZipException は IOException 派生) の「アーカイブでない」「パスワード誤り」は
+        // ファイルの中身・入力の問題で、待っても解決しない。リトライすると失敗のたびに約 600ms 遅れ、
+        // NativeArchiveGate を握ったまま失敗するオープンが直列化される。
+        // ただし共有違反 / ロック違反を内部例外に包んで返す経路は一時的なロックとして残す
+        // （例外自身の HResult は上で判定済み）。
+        if (ex is SevenZipException { Code: SevenZipCode.IsNotArc or SevenZipCode.WrongPassword } sevenZipEx)
+            return sevenZipEx.InnerException?.HResult is WindowsHResults.ErrorSharingViolation or WindowsHResults.ErrorLockViolation;
 
         if (ex is not (IOException or UnauthorizedAccessException))
             return false;
