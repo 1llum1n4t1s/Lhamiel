@@ -134,6 +134,33 @@ $writerSettings.Indent = $true
 $writer = [System.Xml.XmlWriter]::Create($manifestPath, $writerSettings)
 try { $packageManifest.Save($writer) } finally { $writer.Dispose() }
 
+# Windows 11 の新しい右クリックメニュー（「アプリ拡張機能」グループ）は、見出しのアイコンをパッケージ内の画像だけで解決すると推定している。
+# 事前生成した MRT 修飾付きロゴ（generate_icon.ps1 が出力）を同梱し、resources.pri で索引化する。
+$packageLogoSource = Join-Path $packageSource 'Assets\Lhamiel'
+if (-not (Test-Path -LiteralPath $packageLogoSource -PathType Container) -or -not @(Get-ChildItem -LiteralPath $packageLogoSource -Filter '*.png').Count) {
+    throw "パッケージ用ロゴが見つかりません: $packageLogoSource。src\Lhamiel\icon\generate_icon.ps1 で生成してください。"
+}
+$packageLogoDestination = Join-Path $packageWorkDirectory 'Assets\Lhamiel'
+New-Item -ItemType Directory -Path $packageLogoDestination -Force | Out-Null
+Copy-Item -Path (Join-Path $packageLogoSource '*.png') -Destination $packageLogoDestination -Force
+
+$makePri = Join-Path $sdkBin.FullName 'x64\makepri.exe'
+if (-not (Test-Path -LiteralPath $makePri)) { throw "Windows SDK ツールが見つかりません: $makePri" }
+New-Item -ItemType Directory -Path $nativeIntermediate -Force | Out-Null
+$priConfig = Join-Path $nativeIntermediate 'priconfig.xml'
+$priOutput = Join-Path $packageWorkDirectory 'resources.pri'
+& $makePri createconfig /cf $priConfig /dq ja-JP /o
+if ($LASTEXITCODE -ne 0) { throw "priconfig の生成に失敗しました (exit $LASTEXITCODE)" }
+# 既定の <packaging> は言語・スケール別の resources.scale-*.pri へ分割するため、単一の resources.pri にまとめる。
+$priConfigXml = [xml](Get-Content -LiteralPath $priConfig -Raw)
+$packagingNode = $priConfigXml.SelectSingleNode('/resources/packaging')
+if ($null -ne $packagingNode) {
+    [void]$packagingNode.ParentNode.RemoveChild($packagingNode)
+    $priConfigXml.Save($priConfig)
+}
+& $makePri new /pr $packageWorkDirectory /cf $priConfig /mn $manifestPath /of $priOutput /o
+if ($LASTEXITCODE -ne 0) { throw "resources.pri の生成に失敗しました (exit $LASTEXITCODE)" }
+
 # sparse package は実体を外部配置先から解決するため、MakeAppx のファイル存在検証を無効化する。
 & $makeAppx pack /d $packageWorkDirectory /p $packageOutput /nv
 if ($LASTEXITCODE -ne 0) { throw "sparse MSIX の生成に失敗しました (exit $LASTEXITCODE)" }

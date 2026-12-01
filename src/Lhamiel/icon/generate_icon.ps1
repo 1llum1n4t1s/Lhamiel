@@ -201,6 +201,49 @@ foreach ($definition in $iconDefinitions) {
     }
 }
 
+# sparse MSIX（右クリックメニュー用）へ同梱するロゴ画像を MRT 修飾付きで生成する。
+# Windows 11 の新しい右クリックメニューはパッケージ内の画像だけを解決すると推定されるため、
+# マニフェストの参照 Assets\Lhamiel\app_icon.png に対応する変種をパッケージ側へ事前生成して置く。
+function New-PackageLogoSet {
+    param([string]$SourcePng, [string]$OutputDirectory)
+
+    New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+    $targets = [ordered]@{ 'app_icon.png' = 256; 'app_icon.scale-100.png' = 150; 'app_icon.scale-200.png' = 300 }
+    foreach ($size in 16, 24, 32, 48, 256) {
+        $targets["app_icon.targetsize-$size.png"] = $size
+        $targets["app_icon.targetsize-${size}_altform-unplated.png"] = $size
+    }
+
+    $source = [System.Drawing.Image]::FromFile($SourcePng)
+    try {
+        foreach ($entry in $targets.GetEnumerator()) {
+            $size = [int]$entry.Value
+            $bitmap = New-Object System.Drawing.Bitmap($size, $size)
+            try {
+                $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                try {
+                    $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+                    $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                    $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                    $graphics.Clear([System.Drawing.Color]::Transparent)
+                    $graphics.DrawImage($source, 0, 0, $size, $size)
+                } finally { $graphics.Dispose() }
+                $bitmap.Save((Join-Path $OutputDirectory $entry.Key), [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally { $bitmap.Dispose() }
+        }
+        Write-Host "✓ Package logos: $OutputDirectory ($($targets.Count) files)" -ForegroundColor Green
+        return $true
+    } catch {
+        Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    } finally { $source.Dispose() }
+}
+
+$packageLogoDirectory = Join-Path $scriptDir '..\..\Lhamiel.ShellExtension\Package\Assets\Lhamiel'
+if (-not (New-PackageLogoSet -SourcePng (Join-Path $scriptDir 'app_icon.png') -OutputDirectory ([IO.Path]::GetFullPath($packageLogoDirectory)))) {
+    $allSuccess = $false
+}
+
 if ($allSuccess) {
     Write-Host "`nIcon generation completed successfully!" -ForegroundColor Green
 } else {
