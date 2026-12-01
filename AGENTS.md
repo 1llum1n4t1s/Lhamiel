@@ -35,11 +35,16 @@ dotnet test Lhamiel.slnx -c Release
 
 ## Key Technical Details
 
-形式、シェル連携、ネイティブ DLL、パスワード、設定、除外規則、UI、署名を変える前に [key-technical-details.md](docs/agents/key-technical-details.md) を読む。
+形式、シェル連携、ネイティブ DLL、パスワード、設定、除外規則、UI、署名を変える前に [key-technical-details.md](docs/agents/key-technical-details.md) を読む。領域別の規約は次を読む。
+
+- 展開パス・パスワードの安全処理: [security.md](docs/agents/security.md)
+- 設定・Unicode 正規化・圧縮除外: [configuration.md](docs/agents/configuration.md)
+- 圧縮・展開の進捗と失敗処理: [workflow.md](docs/agents/workflow.md)
+- UI 実装（タスクバー識別子など）: [conventions.md](docs/agents/conventions.md)
 
 ## CI/CD
 
-ワークフロー・配布・リリースを扱う前に [ci-cd.md](docs/agents/ci-cd.md) を読む。公開は版タグで起動する GitHub Actions が行う。
+ワークフロー・配布・リリースを扱う前に [ci-cd.md](docs/agents/ci-cd.md) を読む。公開は版タグで起動する GitHub Actions が行う。リリース手順は [release-process.md](docs/agents/release-process.md)、リリース再開コマンドの契約は [commands.md](docs/agents/commands.md) を読む。
 
 ## Testing
 

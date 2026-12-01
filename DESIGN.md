@@ -4,7 +4,15 @@
 
 ## Purpose and platform boundary
 
-Lhamiel は Windows 用のアーカイブ圧縮・展開デスクトップアプリ。.NET 11 と Avalonia 12 で x64 / ARM64 の Native AOT を配布する。名前付きパイプ、シェル連携、COM、レジストリ、DPAPI、Authenticode、`LoadLibraryW` など Windows の機能に意図的に依存し、Linux / macOS への移植性は対象にしない。
+Lhamiel は Windows 用のアーカイブ圧縮・展開デスクトップアプリ。.NET 11 と Avalonia 12 で x64 / ARM64 の Native AOT を配布する。名前付きパイプ、シェル連携、COM、レジストリ、DPAPI、Authenticode、`LoadLibraryW` など Windows の機能に意図的に依存し、Linux / macOS への移植性は対象にしない。詳細は[プラットフォーム境界](docs/design/purpose-and-platform-boundary.md)を参照。
+
+## Detailed design references
+
+- [並行処理アーキテクチャ](docs/design/architecture.md)・[worker の起動と進捗](docs/design/workflow.md)
+- [圧縮フロー](docs/design/compression-flow.md)・[展開の安全性](docs/design/security.md)
+- [設定と秘密](docs/design/configuration.md)・[永続・転送データ](docs/design/data-model.md)
+- [シェルコマンド登録](docs/design/commands.md)・[UnLhaRe API 連携](docs/design/api-reference.md)
+- [UI 設計規約](docs/design/conventions.md)・[診断と復旧](docs/design/troubleshooting.md)
 
 ## Major components and responsibilities
 
