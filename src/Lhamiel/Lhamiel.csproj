@@ -44,10 +44,10 @@
       SetConfiguration="Configuration=$(Configuration)"
       SetPlatform="Platform=AnyCPU" />
     <PackageReference Include="Kagayoi.Support.Client" Version="$(KagayoiSupportClientVersion)" Condition="'$(KagayoiSupportClientProject)' == ''" />
-    <PackageReference Include="Avalonia" Version="12.2.0" />
-    <PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.0" />
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
     <!-- CRDebugger.Avalonia は復元グラフを構成非依存に保ち、Debug 時だけ下の Reference で使用する。
          PackageReference を Configuration 条件付きにすると、共有 project.assets.json が Release 復元で
          上書きされた後の Debug Rebuild で CS0246 になるため、compile/runtime asset は常時除外する。 -->
@@ -58,7 +58,7 @@
       GeneratePathProperty="true"
       PrivateAssets="all" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="1llum1n4t1s.Sevenzip" Version="1.0.95" GeneratePathProperty="true" />
+    <PackageReference Include="1llum1n4t1s.Sevenzip" Version="1.0.96" GeneratePathProperty="true" />
     <PackageReference Include="Kagayoi.UnLhaRe" Version="$(UnLhaReVersion)" />
     <PackageReference Include="SuperLightLogger" Version="1.0.23" />
     <!-- 圧縮パスワードを DPAPI (CurrentUser) で暗号化して settings.json に保存するため。
@@ -66,7 +66,7 @@
          製品の TargetFramework (net11.0) に合わせて 11.x を使う。 -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
     <!-- 7z.dll は 1llum1n4t1s.Sevenzip の runtimes/{rid}/native/ から .NET SDK が自動配置 -->
-    <PackageReference Include="VelopackUpdateDialog.Avalonia" Version="1.0.24" />
+    <PackageReference Include="VelopackUpdateDialog.Avalonia" Version="1.0.25" />
   </ItemGroup>
 
   <ItemGroup>
