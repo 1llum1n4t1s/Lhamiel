@@ -155,6 +155,7 @@ internal static class LockedFileRetryPolicy
             or WindowsHResults.ErrorFileExists or WindowsHResults.ErrorAlreadyExists
             or WindowsHResults.ErrorCrc or WindowsHResults.ErrorInvalidData
             or WindowsHResults.ErrorBadFormat or WindowsHResults.ErrorFileCorrupt
+            or WindowsHResults.ErrorDiskCorrupt
             or WindowsHResults.ErrorDevNotExist or WindowsHResults.ErrorNotReady
             or WindowsHResults.ErrorBadNetpath or WindowsHResults.ErrorNetworkBusy)
             return false;

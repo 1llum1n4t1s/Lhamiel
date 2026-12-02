@@ -69,6 +69,7 @@ public class LockedFileRetryPolicyTests
     [InlineData(WindowsHResults.ErrorInvalidData, TestDisplayName = "invalid data")]
     [InlineData(WindowsHResults.ErrorBadFormat, TestDisplayName = "bad format")]
     [InlineData(WindowsHResults.ErrorFileCorrupt, TestDisplayName = "file corrupt")]
+    [InlineData(WindowsHResults.ErrorDiskCorrupt, TestDisplayName = "disk corrupt")]
     [InlineData(WindowsHResults.ErrorDevNotExist, TestDisplayName = "device not exist")]
     [InlineData(WindowsHResults.ErrorNotReady, TestDisplayName = "not ready")]
     [InlineData(WindowsHResults.ErrorBadNetpath, TestDisplayName = "bad network path")]
@@ -76,21 +77,6 @@ public class LockedFileRetryPolicyTests
     public void IsTransientLockError_APermanentIOException(int hResult)
     {
         Assert.False(LockedFileRetryPolicy.IsTransientLockError(new IOException("permanent") { HResult = hResult }));
-    }
-
-    [Fact]
-    public void IsTransientLockError_ADiskCorruptIOException_TodayIsRetried()
-    {
-        // 現状の挙動の固定。ErrorDiskCorrupt は WindowsHResults.IsCorrupted に含まれるが、永続エラーの一覧にはない。
-        Assert.True(LockedFileRetryPolicy.IsTransientLockError(
-            new IOException("disk corrupt") { HResult = WindowsHResults.ErrorDiskCorrupt }));
-    }
-
-    [Fact(Skip = "bug: ErrorDiskCorrupt is a corruption error that retrying cannot fix, so it should not be treated as a transient lock")]
-    public void IsTransientLockError_ADiskCorruptIOException_ShouldNotBeRetried()
-    {
-        Assert.False(LockedFileRetryPolicy.IsTransientLockError(
-            new IOException("disk corrupt") { HResult = WindowsHResults.ErrorDiskCorrupt }));
     }
 
     [Theory]
