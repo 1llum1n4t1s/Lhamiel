@@ -8,7 +8,7 @@
 - **ネイティブ配布物**: `.github/workflows/build.yml` と `scripts/release-local.ps1` の両 RID の publish 検査では、`Lhamiel.exe`、`7z.dll`、`unlhare.dll`、`licenses/Kagayoi.UnLhaRe/LICENSE`、`licenses/Kagayoi.UnLhaRe/THIRD_PARTY_NOTICES.md` の存在確認を維持する。UnLhaRe 更新時は `src/Lhamiel/Lhamiel.csproj` の `UnLhaReVersion` とパッケージ構成の lockfile を揃え、DLL の手動コピー経路を作らない。通常の依存更新でも locked restore と Release テストを維持する。
 - **公開完了判定**: [DESIGN.md の配信フロー](../design/release-process.md#update-and-release) に従い、公開前検証と R2 書込み・固定 URL 全件のパージ API の受付成功を確認する。公開後の配信内容取得・ハッシュ照合・CDN 伝播待ちは行わない。
 - **CodeQL**: `.github/workflows/codeql.yml` — C# security analysis on main push + main 向け PR + weekly
-- **Dependabot**: `.github/dependabot.yml` — NuGet weekly + github-actions weekly。`.github/workflows/dependabot-auto-merge.yml` は全リポジトリ共通テンプレートで、`dotnet-build.yml` の成功・他の check / status・依存ファイルだけの差分を確認した Dependabot PR をマージする。PR のコードは実行せず、判定は読み取り権限の `verify` job、書き込み権限はマージだけを行う `merge` job に限る
+- **Dependabot**: `.github/dependabot.yml` — NuGet weekly + github-actions weekly + dotnet-sdk（`global.json`）weekly。`.github/workflows/dependabot-auto-merge.yml` は全リポジトリ共通テンプレートで、`dotnet-build.yml` の成功・他の check / status・依存ファイルだけの差分を確認した Dependabot PR をマージする。PR のコードは実行せず、判定は読み取り権限の `verify` job、書き込み権限はマージだけを行う `merge` job に限る
 - **NuGet キャッシュ**: `build.yml` / `test.yml` / `codeql.yml` は `~/.nuget/packages` を復元するが、タグと `release/` ブランチでは復元せず、保存は main だけで行う。配信の経路をキャッシュに依存させない
 
 ## リリースの実行
