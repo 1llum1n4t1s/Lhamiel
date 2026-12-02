@@ -170,9 +170,15 @@ internal static class CompressionOutputRegistry
         public void Dispose()
         {
             if (_disposed) return;
-            DisposeStream();
-            using var gate = CrossProcessResourceGate.EnterMetadata(registry);
-            Write(registry, Read(registry));
+            // 他の走査の IsAlive が gate 内で .lease を開くため、削除も Finish と同じく gate 内で行う。
+            // gate の取得に失敗しても stream だけは確実に閉じる。
+            try
+            {
+                using var gate = CrossProcessResourceGate.EnterMetadata(registry);
+                DisposeStream();
+                Write(registry, Read(registry));
+            }
+            finally { _disposed = true; stream.Dispose(); }
         }
         private void DisposeStream() { _disposed = true; stream.Dispose(); File.Delete(LeasePath(registry, id)); }
     }
