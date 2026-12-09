@@ -11,7 +11,7 @@ Lhamiel は Windows 用のアーカイブ圧縮・展開デスクトップアプ
 - [並行処理アーキテクチャ](docs/design/architecture.md)・[worker の起動と進捗](docs/design/workflow.md)
 - [圧縮フロー](docs/design/compression-flow.md)・[展開の安全性](docs/design/security.md)
 - [設定と秘密](docs/design/configuration.md)・[永続・転送データ](docs/design/data-model.md)
-- [シェルコマンド登録](docs/design/commands.md)・[UnLhaRe API 連携](docs/design/api-reference.md)
+- [シェルコマンド登録](docs/design/commands.md)・[シェル COM と従来 verb](docs/design/shell-com-verbs.md)・[モダンメニューの親コマンド](docs/design/modern-menu-group-command.md)・[UnLhaRe API 連携](docs/design/api-reference.md)
 - [UI 設計規約](docs/design/conventions.md)・[診断と復旧](docs/design/troubleshooting.md)
 
 ## Major components and responsibilities

@@ -4,13 +4,11 @@ Before deploying an existing sparse package, `ShellContextMenu` reads the distri
 
 ## COM and classic verbs
 
-After registration is confirmed, every enabled command's COM class must support `IExecuteCommand` and `IObjectWithSelection` before classic verbs publish `DelegateExecute`; an older DLL retained by a host must not receive a command it cannot execute. The shared native class passes the complete selection; `MultiSelectModel=Player` alone does not combine invocations. Classic verbs use the native canonical GUIDs. Registration and unregistration remove the old `Lhamiel.Extract` / `Lhamiel.Compress` / `Lhamiel.SendTo` names.
-
-Raw commands remain for missing native artifacts and hosts ignoring `DelegateExecute`, which may invoke once per item. All enabled commands are checked. If any returns `E_NOINTERFACE` (`0x80004002`), log the class ID and HRESULT and publish the requested visibility with GUID-based raw verbs for all enabled commands, without `DelegateExecute`; a later setting application rechecks. This does not claim the server was updated. Other activation and deployment failures preserve the previous registration and visibility. Identifier matching is not a documented deduplication guarantee and must be verified in the actual shell UI.
+Classic verbs publish `DelegateExecute` with native canonical GUIDs only after every enabled command's COM class supports the required interfaces; otherwise GUID-based raw verbs remain. See [shell-com-verbs.md](shell-com-verbs.md).
 
 ## Modern menu group command
 
-The manifest registers one verb, `LhamielGroupCommand` (CLSID `634F73EC-3A0C-4652-957D-657105C8B864`), for `*` and `Directory`. Its COM class (`ExplorerCommandGroup`) has `ECF_HASSUBCOMMANDS`, returns the executable icon (`<exe>,0`) from `GetIcon`, and enumerates the existing Extract and Compress commands through `EnumSubCommands`. It is not invocable (`E_NOTIMPL`) and is visible when at least one child is visible. When several verbs share a package the shell builds the heading itself and resolves its icon from the package logo, which rendered blank; owning the heading removes that dependency. Extract hides itself when the selection contains a real folder (a `SFGAO_STREAM` folder such as a ZIP does not count). Classic verbs and `DelegateExecute` still use the Extract and Compress CLSIDs and are unchanged.
+One verb, `LhamielGroupCommand`, owns the menu heading and icon and enumerates Extract and Compress as subcommands. See [modern-menu-group-command.md](modern-menu-group-command.md).
 
 ## Selection token handling
 
