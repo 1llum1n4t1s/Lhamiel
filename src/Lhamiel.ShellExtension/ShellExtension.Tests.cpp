@@ -59,6 +59,65 @@ int wmain()
             }
             Require(GetFileAttributesW(generated.c_str()) == INVALID_FILE_ATTRIBUTES, "failure cleanup");
         }
+        {
+            // 親コマンド（見出し）: アイコンを自前で返し、展開・圧縮をサブコマンドとして列挙する。
+            winrt::com_ptr<IClassFactory> factory;
+            Require(SUCCEEDED(DllGetClassObject(GroupCommandClsid, IID_IClassFactory, factory.put_void())),
+                "group class factory");
+            winrt::com_ptr<IExplorerCommand> group;
+            Require(SUCCEEDED(factory->CreateInstance(nullptr, __uuidof(IExplorerCommand), group.put_void())),
+                "group instance");
+
+            LPWSTR text = nullptr;
+            Require(SUCCEEDED(group->GetTitle(nullptr, &text)) && std::wstring(text) == L"Lhamiel", "group title");
+            CoTaskMemFree(text);
+            text = nullptr;
+            Require(SUCCEEDED(group->GetIcon(nullptr, &text)), "group icon");
+            const std::wstring icon(text);
+            CoTaskMemFree(text);
+            Require(icon.size() > 14 && icon.ends_with(L"\\Lhamiel.exe,0"), "group icon points at the executable");
+            GUID canonical{};
+            Require(SUCCEEDED(group->GetCanonicalName(&canonical)) && IsEqualGUID(canonical, GroupCommandClsid),
+                "group canonical name");
+            EXPCMDFLAGS flags{};
+            Require(SUCCEEDED(group->GetFlags(&flags)) && (flags & ECF_HASSUBCOMMANDS) != 0, "group has subcommands");
+            Require(group->Invoke(nullptr, nullptr) == E_NOTIMPL, "group is not directly invocable");
+            EXPCMDSTATE hidden = ECS_ENABLED;
+            Require(SUCCEEDED(group->GetState(nullptr, FALSE, &hidden)) && hidden == ECS_HIDDEN,
+                "group is hidden without a selection");
+
+            winrt::com_ptr<IEnumExplorerCommand> children;
+            Require(SUCCEEDED(group->EnumSubCommands(children.put())), "enumerate subcommands");
+            IExplorerCommand* items[3]{};
+            ULONG fetched = 0;
+            Require(children->Next(3, items, &fetched) == S_FALSE && fetched == 2, "two subcommands");
+            const std::wstring expectedTitles[] = { L"Lhamielで展開", L"Lhamielで圧縮" };
+            const GUID expectedNames[] = { ExtractCommandClsid, CompressCommandClsid };
+            for (ULONG index = 0; index < 2; ++index)
+            {
+                winrt::com_ptr<IExplorerCommand> child;
+                child.attach(items[index]);
+                Require(SUCCEEDED(child->GetTitle(nullptr, &text)) && std::wstring(text) == expectedTitles[index],
+                    "subcommand title");
+                CoTaskMemFree(text);
+                Require(SUCCEEDED(child->GetCanonicalName(&canonical)) && IsEqualGUID(canonical, expectedNames[index]),
+                    "subcommand canonical name");
+            }
+            Require(items[2] == nullptr, "no third subcommand");
+
+            Require(SUCCEEDED(children->Reset()) && children->Skip(1) == S_OK, "skip first subcommand");
+            winrt::com_ptr<IEnumExplorerCommand> clone;
+            Require(SUCCEEDED(children->Clone(clone.put())), "clone enumerator");
+            IExplorerCommand* rest = nullptr;
+            Require(clone->Next(1, &rest, &fetched) == S_OK && fetched == 1, "clone keeps position");
+            winrt::com_ptr<IExplorerCommand> restOwner;
+            restOwner.attach(rest);
+            Require(SUCCEEDED(restOwner->GetTitle(nullptr, &text)) && std::wstring(text) == expectedTitles[1],
+                "clone continues with compress");
+            CoTaskMemFree(text);
+            Require(clone->Next(1, &rest, &fetched) == S_FALSE && fetched == 0, "clone is exhausted");
+        }
+        Require(DllCanUnloadNow() == S_OK, "all command objects are released");
         Require(LhamielIsSparsePackageCurrent(L"Nephilim.Lhamiel.ContextMenu_n9k69gpd3y5t4",
             L"C:\\not-lhamiel", 0) == S_FALSE, "wrong registration is not current");
         winrt::init_apartment(winrt::apartment_type::multi_threaded);

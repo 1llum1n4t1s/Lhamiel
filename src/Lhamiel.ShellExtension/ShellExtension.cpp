@@ -23,6 +23,10 @@ namespace
 {
     constexpr wchar_t ExtractMenuText[] = L"Lhamielで展開";
     constexpr wchar_t CompressMenuText[] = L"Lhamielで圧縮";
+    // 展開・圧縮を束ねる親コマンドの見出し。Shell が同じパッケージの複数 verb を自動でまとめると、
+    // 見出しのアイコンをパッケージのロゴから解決しようとして白紙になることがあるため、
+    // 親コマンドを自前で持ち、見出しのアイコンも GetIcon で返す。
+    constexpr wchar_t GroupMenuText[] = L"Lhamiel";
     constexpr wchar_t ApplicationFileName[] = L"Lhamiel.exe";
     constexpr wchar_t ContextMenuStateKey[] = L"Software\\Classes\\Lhamiel.ContextMenu";
     constexpr wchar_t ExtractEnabledValueName[] = L"ExtractEnabled";
@@ -31,6 +35,8 @@ namespace
     { 0xabb8423c, 0xa40b, 0x4259, { 0x9f, 0x8a, 0x6c, 0x62, 0x43, 0x5c, 0x29, 0xca } };
     constexpr CLSID CompressCommandClsid =
     { 0xe1856df5, 0x177c, 0x4a12, { 0xa9, 0xb5, 0xf3, 0xd1, 0xc6, 0x3c, 0x9d, 0x1b } };
+    constexpr CLSID GroupCommandClsid =
+    { 0x634f73ec, 0x3a0c, 0x4652, { 0x95, 0x7d, 0x65, 0x71, 0x05, 0xc8, 0xb8, 0x64 } };
 
     enum class OperationMode
     {
@@ -119,6 +125,72 @@ namespace
             &enabled,
             &size) == ERROR_SUCCESS
             && enabled != 0;
+    }
+
+    // 実行ファイルの先頭アイコン（"<exe>,0"）を返す。子コマンドと親コマンドで同じ解決経路を使う。
+    HRESULT DuplicateApplicationIcon(LPWSTR* icon)
+    {
+        if (icon == nullptr)
+            return E_POINTER;
+
+        *icon = nullptr;
+        try
+        {
+            std::wstring applicationPath;
+            const HRESULT result = GetApplicationPath(applicationPath);
+            if (FAILED(result))
+                return result;
+
+            applicationPath.append(L",0");
+            return SHStrDupW(applicationPath.c_str(), icon);
+        }
+        catch (const std::bad_alloc&)
+        {
+            return E_OUTOFMEMORY;
+        }
+        catch (...)
+        {
+            return E_FAIL;
+        }
+    }
+
+    // 選択にフォルダーが含まれるか。ZIP などの圧縮フォルダーは SFGAO_STREAM を持つため実フォルダーとして数えない。
+    bool ContainsDirectory(IShellItemArray* selectedItems, DWORD itemCount) noexcept
+    {
+        // まず選択全体で一度だけ確かめ、フォルダー属性がどれにも無ければ 1 件ずつの確認を省く。
+        SFGAOF combined = 0;
+        const HRESULT combinedResult = selectedItems->GetAttributes(SIATTRIBFLAGS_OR, SFGAO_FOLDER, &combined);
+        if (SUCCEEDED(combinedResult) && (combined & SFGAO_FOLDER) == 0)
+            return false;
+
+        for (DWORD index = 0; index < itemCount; ++index)
+        {
+            IShellItem* item = nullptr;
+            if (FAILED(selectedItems->GetItemAt(index, &item)) || item == nullptr)
+                continue;
+
+            SFGAOF attributes = 0;
+            const HRESULT result = item->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes);
+            item->Release();
+            if (SUCCEEDED(result) && (attributes & SFGAO_FOLDER) != 0 && (attributes & SFGAO_STREAM) == 0)
+                return true;
+        }
+        return false;
+    }
+
+    // 展開はファイルだけ、圧縮はファイルとフォルダーを対象にする。
+    EXPCMDSTATE GetOperationState(OperationMode mode, IShellItemArray* selectedItems) noexcept
+    {
+        DWORD itemCount = 0;
+        if (!IsOperationEnabled(mode)
+            || selectedItems == nullptr
+            || FAILED(selectedItems->GetCount(&itemCount))
+            || itemCount == 0)
+            return ECS_HIDDEN;
+
+        if (mode == OperationMode::Extract && ContainsDirectory(selectedItems, itemCount))
+            return ECS_HIDDEN;
+        return ECS_ENABLED;
     }
 
     // 起動失敗時は送信側が削除し、成功時は受信側が DeleteOnClose で回収する。
@@ -317,28 +389,7 @@ namespace
 
         IFACEMETHODIMP GetIcon(IShellItemArray*, LPWSTR* icon) override
         {
-            if (icon == nullptr)
-                return E_POINTER;
-
-            *icon = nullptr;
-            try
-            {
-                std::wstring applicationPath;
-                const HRESULT result = GetApplicationPath(applicationPath);
-                if (FAILED(result))
-                    return result;
-
-                applicationPath.append(L",0");
-                return SHStrDupW(applicationPath.c_str(), icon);
-            }
-            catch (const std::bad_alloc&)
-            {
-                return E_OUTOFMEMORY;
-            }
-            catch (...)
-            {
-                return E_FAIL;
-            }
+            return DuplicateApplicationIcon(icon);
         }
 
         IFACEMETHODIMP GetToolTip(IShellItemArray*, LPWSTR* toolTip) override
@@ -361,13 +412,7 @@ namespace
             if (state == nullptr)
                 return E_POINTER;
 
-            DWORD itemCount = 0;
-            *state = IsOperationEnabled(mode_)
-                && selectedItems != nullptr
-                && SUCCEEDED(selectedItems->GetCount(&itemCount))
-                && itemCount > 0
-                ? ECS_ENABLED
-                : ECS_HIDDEN;
+            *state = GetOperationState(mode_, selectedItems);
             return S_OK;
         }
 
@@ -442,10 +487,238 @@ namespace
         winrt::com_ptr<IShellItemArray> selectedItems_;
     };
 
+    constexpr OperationMode GroupedOperations[] = { OperationMode::Extract, OperationMode::Compress };
+
+    // 親コマンドの子（展開・圧縮）を順に返す。
+    class SubCommandEnumerator final : public IEnumExplorerCommand
+    {
+    public:
+        explicit SubCommandEnumerator(size_t position = 0) noexcept : position_(position)
+        {
+            AddModuleReference();
+        }
+
+        IFACEMETHODIMP QueryInterface(REFIID interfaceId, void** object) override
+        {
+            if (object == nullptr)
+                return E_POINTER;
+
+            *object = nullptr;
+            if (IsEqualIID(interfaceId, IID_IUnknown) || IsEqualIID(interfaceId, __uuidof(IEnumExplorerCommand)))
+                *object = static_cast<IEnumExplorerCommand*>(this);
+            else
+                return E_NOINTERFACE;
+
+            AddRef();
+            return S_OK;
+        }
+
+        IFACEMETHODIMP_(ULONG) AddRef() override
+        {
+            return InterlockedIncrement(&referenceCount_);
+        }
+
+        IFACEMETHODIMP_(ULONG) Release() override
+        {
+            const long referenceCount = InterlockedDecrement(&referenceCount_);
+            if (referenceCount == 0)
+                delete this;
+            return referenceCount;
+        }
+
+        IFACEMETHODIMP Next(ULONG count, IExplorerCommand** commands, ULONG* fetched) override
+        {
+            if (fetched != nullptr)
+                *fetched = 0;
+            if (count != 0 && commands == nullptr)
+                return E_POINTER;
+
+            ULONG produced = 0;
+            while (produced < count && position_ < ARRAYSIZE(GroupedOperations))
+            {
+                auto* command = new (std::nothrow) ExplorerCommand(GroupedOperations[position_]);
+                if (command == nullptr)
+                {
+                    for (ULONG index = 0; index < produced; ++index)
+                    {
+                        commands[index]->Release();
+                        commands[index] = nullptr;
+                    }
+                    position_ -= produced;
+                    return E_OUTOFMEMORY;
+                }
+                commands[produced++] = command;
+                ++position_;
+            }
+
+            if (fetched != nullptr)
+                *fetched = produced;
+            return produced == count ? S_OK : S_FALSE;
+        }
+
+        IFACEMETHODIMP Skip(ULONG count) override
+        {
+            const size_t remaining = ARRAYSIZE(GroupedOperations) - position_;
+            if (count > remaining)
+            {
+                position_ = ARRAYSIZE(GroupedOperations);
+                return S_FALSE;
+            }
+            position_ += count;
+            return S_OK;
+        }
+
+        IFACEMETHODIMP Reset() override
+        {
+            position_ = 0;
+            return S_OK;
+        }
+
+        IFACEMETHODIMP Clone(IEnumExplorerCommand** enumerator) override
+        {
+            if (enumerator == nullptr)
+                return E_POINTER;
+
+            *enumerator = new (std::nothrow) SubCommandEnumerator(position_);
+            return *enumerator != nullptr ? S_OK : E_OUTOFMEMORY;
+        }
+
+    private:
+        ~SubCommandEnumerator()
+        {
+            ReleaseModuleReference();
+        }
+
+        long referenceCount_ = 1;
+        size_t position_;
+    };
+
+    // Explorer のメニューに出る「Lhamiel」見出し。展開と圧縮をサブメニューにまとめる。
+    class ExplorerCommandGroup final : public IExplorerCommand
+    {
+    public:
+        ExplorerCommandGroup() noexcept
+        {
+            AddModuleReference();
+        }
+
+        IFACEMETHODIMP QueryInterface(REFIID interfaceId, void** object) override
+        {
+            if (object == nullptr)
+                return E_POINTER;
+
+            *object = nullptr;
+            if (IsEqualIID(interfaceId, IID_IUnknown) || IsEqualIID(interfaceId, __uuidof(IExplorerCommand)))
+                *object = static_cast<IExplorerCommand*>(this);
+            else
+                return E_NOINTERFACE;
+
+            AddRef();
+            return S_OK;
+        }
+
+        IFACEMETHODIMP_(ULONG) AddRef() override
+        {
+            return InterlockedIncrement(&referenceCount_);
+        }
+
+        IFACEMETHODIMP_(ULONG) Release() override
+        {
+            const long referenceCount = InterlockedDecrement(&referenceCount_);
+            if (referenceCount == 0)
+                delete this;
+            return referenceCount;
+        }
+
+        IFACEMETHODIMP GetTitle(IShellItemArray*, LPWSTR* title) override
+        {
+            if (title == nullptr)
+                return E_POINTER;
+            return SHStrDupW(GroupMenuText, title);
+        }
+
+        IFACEMETHODIMP GetIcon(IShellItemArray*, LPWSTR* icon) override
+        {
+            return DuplicateApplicationIcon(icon);
+        }
+
+        IFACEMETHODIMP GetToolTip(IShellItemArray*, LPWSTR* toolTip) override
+        {
+            if (toolTip != nullptr)
+                *toolTip = nullptr;
+            return E_NOTIMPL;
+        }
+
+        IFACEMETHODIMP GetCanonicalName(GUID* commandName) override
+        {
+            if (commandName == nullptr)
+                return E_POINTER;
+            *commandName = GroupCommandClsid;
+            return S_OK;
+        }
+
+        // 子が一つでも表示対象なら見出しを出す。
+        IFACEMETHODIMP GetState(IShellItemArray* selectedItems, BOOL, EXPCMDSTATE* state) override
+        {
+            if (state == nullptr)
+                return E_POINTER;
+
+            *state = ECS_HIDDEN;
+            for (const auto mode : GroupedOperations)
+            {
+                if (GetOperationState(mode, selectedItems) == ECS_ENABLED)
+                {
+                    *state = ECS_ENABLED;
+                    break;
+                }
+            }
+            return S_OK;
+        }
+
+        // 見出し自体は実行できない。実行は子コマンドが担う。
+        IFACEMETHODIMP Invoke(IShellItemArray*, IBindCtx*) override
+        {
+            return E_NOTIMPL;
+        }
+
+        IFACEMETHODIMP GetFlags(EXPCMDFLAGS* flags) override
+        {
+            if (flags == nullptr)
+                return E_POINTER;
+            *flags = ECF_HASSUBCOMMANDS;
+            return S_OK;
+        }
+
+        IFACEMETHODIMP EnumSubCommands(IEnumExplorerCommand** commands) override
+        {
+            if (commands == nullptr)
+                return E_POINTER;
+
+            *commands = new (std::nothrow) SubCommandEnumerator();
+            return *commands != nullptr ? S_OK : E_OUTOFMEMORY;
+        }
+
+    private:
+        ~ExplorerCommandGroup()
+        {
+            ReleaseModuleReference();
+        }
+
+        long referenceCount_ = 1;
+    };
+
+    // 子コマンドと見出しのどちらを生成するか。
+    enum class CommandKind
+    {
+        Extract,
+        Compress,
+        Group,
+    };
+
     class ClassFactory final : public IClassFactory
     {
     public:
-        explicit ClassFactory(OperationMode mode) noexcept : mode_(mode)
+        explicit ClassFactory(CommandKind kind) noexcept : kind_(kind)
         {
             AddModuleReference();
         }
@@ -486,7 +759,12 @@ namespace
                 return E_POINTER;
 
             *object = nullptr;
-            auto* command = new (std::nothrow) ExplorerCommand(mode_);
+            IUnknown* command = nullptr;
+            if (kind_ == CommandKind::Group)
+                command = static_cast<IExplorerCommand*>(new (std::nothrow) ExplorerCommandGroup());
+            else
+                command = static_cast<IExplorerCommand*>(new (std::nothrow) ExplorerCommand(
+                    kind_ == CommandKind::Extract ? OperationMode::Extract : OperationMode::Compress));
             if (command == nullptr)
                 return E_OUTOFMEMORY;
 
@@ -508,7 +786,7 @@ namespace
         }
 
         long referenceCount_ = 1;
-        OperationMode mode_;
+        CommandKind kind_;
     };
 
     template<typename Operation>
@@ -584,15 +862,17 @@ STDAPI DllGetClassObject(
     if (object == nullptr)
         return E_POINTER;
     *object = nullptr;
-    OperationMode mode;
+    CommandKind kind;
     if (IsEqualCLSID(classId, ExtractCommandClsid))
-        mode = OperationMode::Extract;
+        kind = CommandKind::Extract;
     else if (IsEqualCLSID(classId, CompressCommandClsid))
-        mode = OperationMode::Compress;
+        kind = CommandKind::Compress;
+    else if (IsEqualCLSID(classId, GroupCommandClsid))
+        kind = CommandKind::Group;
     else
         return CLASS_E_CLASSNOTAVAILABLE;
 
-    auto* factory = new (std::nothrow) ClassFactory(mode);
+    auto* factory = new (std::nothrow) ClassFactory(kind);
     if (factory == nullptr)
         return E_OUTOFMEMORY;
 

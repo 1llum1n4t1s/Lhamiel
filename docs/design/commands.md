@@ -8,6 +8,10 @@ After registration is confirmed, every enabled command's COM class must support 
 
 Raw commands remain for missing native artifacts and hosts ignoring `DelegateExecute`, which may invoke once per item. All enabled commands are checked. If any returns `E_NOINTERFACE` (`0x80004002`), log the class ID and HRESULT and publish the requested visibility with GUID-based raw verbs for all enabled commands, without `DelegateExecute`; a later setting application rechecks. This does not claim the server was updated. Other activation and deployment failures preserve the previous registration and visibility. Identifier matching is not a documented deduplication guarantee and must be verified in the actual shell UI.
 
+## Modern menu group command
+
+The manifest registers one verb, `LhamielGroupCommand` (CLSID `634F73EC-3A0C-4652-957D-657105C8B864`), for `*` and `Directory`. Its COM class (`ExplorerCommandGroup`) has `ECF_HASSUBCOMMANDS`, returns the executable icon (`<exe>,0`) from `GetIcon`, and enumerates the existing Extract and Compress commands through `EnumSubCommands`. It is not invocable (`E_NOTIMPL`) and is visible when at least one child is visible. When several verbs share a package the shell builds the heading itself and resolves its icon from the package logo, which rendered blank; owning the heading removes that dependency. Extract hides itself when the selection contains a real folder (a `SFGAO_STREAM` folder such as a ZIP does not count). Classic verbs and `DelegateExecute` still use the Extract and Compress CLSIDs and are unchanged.
+
 ## Selection token handling
 
 The receiver accepts only GUID tokens and fully qualified paths, rejects reparse files and malformed payloads, and consumes the file with `DeleteOnClose`. The native sender removes it if process creation fails; a receiver that never starts or consumes the request can leave it behind. Requests are never split or partially accepted.

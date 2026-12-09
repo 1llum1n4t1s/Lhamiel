@@ -45,18 +45,23 @@
       <Extensions>
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
+            <!-- 展開・圧縮は「Lhamiel」見出しのサブコマンドとして DLL が返す。複数 verb を Shell に自動でまとめさせると、
+                 見出しのアイコンをパッケージのロゴから解決して白紙になることがあるため、見出しも自前の COM コマンドにする。 -->
             <desktop5:ItemType Type="*">
-              <desktop5:Verb Id="LhamielExtractCommand" Clsid="ABB8423C-A40B-4259-9F8A-6C62435C29CA" />
-              <desktop5:Verb Id="LhamielCompressCommand" Clsid="E1856DF5-177C-4A12-A9B5-F3D1C63C9D1B" />
+              <desktop5:Verb Id="LhamielGroupCommand" Clsid="634F73EC-3A0C-4652-957D-657105C8B864" />
             </desktop5:ItemType>
             <desktop5:ItemType Type="Directory">
-              <desktop5:Verb Id="LhamielCompressCommand" Clsid="E1856DF5-177C-4A12-A9B5-F3D1C63C9D1B" />
+              <desktop5:Verb Id="LhamielGroupCommand" Clsid="634F73EC-3A0C-4652-957D-657105C8B864" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
         <com:Extension Category="windows.comServer" uap10:RuntimeBehavior="packagedClassicApp">
           <com:ComServer>
             <com:SurrogateServer DisplayName="Lhamiel context menu handler">
+              <com:Class
+                Id="634F73EC-3A0C-4652-957D-657105C8B864"
+                Path="Lhamiel.ShellExtension.dll"
+                ThreadingModel="STA" />
               <com:Class
                 Id="ABB8423C-A40B-4259-9F8A-6C62435C29CA"
                 Path="Lhamiel.ShellExtension.dll"
