@@ -175,6 +175,10 @@ Copy-Item -LiteralPath $nativeDll -Destination (Join-Path $publishPath 'Lhamiel.
 Copy-Item -LiteralPath $packageOutput -Destination (Join-Path $publishPath 'Lhamiel.ContextMenu.msix') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'src\Lhamiel\icon\app_icon.png') `
     -Destination (Join-Path $assetDirectory 'app_icon.png') -Force
+# sparse パッケージのロゴは外部配置先を基点に解決され（Package.Logo は外部配置先の app_icon.png を指す）、
+# resources.pri が選ぶ MRT 修飾付きの変種（targetsize-* など）も同じ場所に無いと見つからず、見出しアイコンが白紙になる。
+# 同じ変種を外部配置先にも置く。app_icon.png（元画像）は上でコピー済みのため上書きしない。
+Copy-Item -Path (Join-Path $packageLogoSource 'app_icon.*.png') -Destination $assetDirectory -Force
 
 if (-not $SkipSigning) {
     foreach ($signedFile in $nativeDll, $packageOutput) {
