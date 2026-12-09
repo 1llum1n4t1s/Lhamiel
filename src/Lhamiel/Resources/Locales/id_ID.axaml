@@ -38,6 +38,7 @@
   <x:String x:Key="Text.Settings.AppIcon.Classic" xml:space="preserve">Klasik</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Crystal" xml:space="preserve">Kristal pastel</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Legacy" xml:space="preserve">Warisan</x:String>
+  <x:String x:Key="Text.Settings.AppIcon.Prism" xml:space="preserve">Prisma</x:String>
   <x:String x:Key="Text.Settings.CompressionFormat.Header" xml:space="preserve">Format Kompresi Bawaan</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Header" xml:space="preserve">Pintasan</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Description" xml:space="preserve">Buat pintasan di desktop.</x:String>

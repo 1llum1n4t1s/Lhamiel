@@ -64,7 +64,7 @@
 | プロパティ | 型 | デフォルト | 説明 |
 |-----------|------|----------|------|
 | `FileIconVariant` | string | `"Classic"` | 関連付けファイルのアイコン。`"Classic"`, `"Folder"`, `"Cute"`, `"Ice"`。大文字・小文字は読み込み時に正規化され、不明な値は `"Classic"` に戻る |
-| `AppIconVariant` | string | `"Classic"` | ウィンドウとショートカットに表示するアプリアイコン。`"Classic"`, `"Crystal"`, `"Legacy"`。大文字・小文字は読み込み時に正規化され、不明な値は `"Classic"` に戻る。設定画面で実際に値が変わったときだけ、開いているウィンドウと既知のショートカットのアイコンを更新する |
+| `AppIconVariant` | string | `"Classic"` | ウィンドウとショートカットに表示するアプリアイコン。`"Classic"`, `"Crystal"`, `"Legacy"`, `"Prism"`。大文字・小文字は読み込み時に正規化され、不明な値は `"Classic"` に戻る。設定画面で実際に値が変わったときだけ、開いているウィンドウと既知のショートカットのアイコンを更新する |
 | `AddExtractToContextMenu` | bool | `false` | ファイルの右クリックメニューに「Lhamielで展開」を表示するか。設定画面での変更時に登録を適用し、失敗時は UI と保存値を変更前へ戻す |
 | `AddCompressToContextMenu` | bool | `false` | ファイルとフォルダーの右クリックメニューに「Lhamielで圧縮」を表示するか。適用と失敗時の扱いは `AddExtractToContextMenu` と同じ |
 

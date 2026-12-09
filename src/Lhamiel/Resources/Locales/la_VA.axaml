@@ -38,6 +38,7 @@
   <x:String x:Key="Text.Settings.AppIcon.Classic" xml:space="preserve">Classicum</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Crystal" xml:space="preserve">Crystallum pastellum</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Legacy" xml:space="preserve">Legatum</x:String>
+  <x:String x:Key="Text.Settings.AppIcon.Prism" xml:space="preserve">Prisma</x:String>
   <x:String x:Key="Text.Settings.CompressionFormat.Header" xml:space="preserve">Forma Compressionis Praefinita</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Header" xml:space="preserve">Compendium</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Description" xml:space="preserve">Compendia in mensa crea.</x:String>

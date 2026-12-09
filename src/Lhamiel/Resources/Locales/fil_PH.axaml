@@ -38,6 +38,7 @@
   <x:String x:Key="Text.Settings.AppIcon.Classic" xml:space="preserve">Classic</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Crystal" xml:space="preserve">Pastel crystal</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Legacy" xml:space="preserve">Legacy</x:String>
+  <x:String x:Key="Text.Settings.AppIcon.Prism" xml:space="preserve">Prism</x:String>
   <x:String x:Key="Text.Settings.CompressionFormat.Header" xml:space="preserve">Default na Format ng Compression</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Header" xml:space="preserve">Shortcut</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Description" xml:space="preserve">Gumawa ng mga shortcut sa desktop.</x:String>

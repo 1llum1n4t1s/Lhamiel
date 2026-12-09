@@ -982,7 +982,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [
         new(Settings.AppIconVariantClassic, "Settings.AppIcon.Classic"),
         new(Settings.AppIconVariantCrystal, "Settings.AppIcon.Crystal"),
-        new(Settings.AppIconVariantLegacy, "Settings.AppIcon.Legacy")
+        new(Settings.AppIconVariantLegacy, "Settings.AppIcon.Legacy"),
+        new(Settings.AppIconVariantPrism, "Settings.AppIcon.Prism")
     ];
     public AppIconOption[] AppIconOptions => _appIconOptions;
 

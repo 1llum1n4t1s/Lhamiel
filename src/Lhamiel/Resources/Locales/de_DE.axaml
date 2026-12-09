@@ -38,6 +38,7 @@
   <x:String x:Key="Text.Settings.AppIcon.Classic" xml:space="preserve">Klassisch</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Crystal" xml:space="preserve">Pastellkristall</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Legacy" xml:space="preserve">Legacy</x:String>
+  <x:String x:Key="Text.Settings.AppIcon.Prism" xml:space="preserve">Prisma</x:String>
   <x:String x:Key="Text.Settings.CompressionFormat.Header" xml:space="preserve">Standard-Komprimierungsformat</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Header" xml:space="preserve">Verknüpfung</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Description" xml:space="preserve">Verknüpfungen auf dem Desktop erstellen.</x:String>

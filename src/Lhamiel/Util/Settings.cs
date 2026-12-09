@@ -231,12 +231,14 @@ public class Settings
     public const string AppIconVariantClassic = "Classic";
     public const string AppIconVariantCrystal = "Crystal";
     public const string AppIconVariantLegacy = "Legacy";
+    public const string AppIconVariantPrism = "Prism";
 
     public static readonly string[] SupportedAppIconVariants =
     [
         AppIconVariantClassic,
         AppIconVariantCrystal,
-        AppIconVariantLegacy
+        AppIconVariantLegacy,
+        AppIconVariantPrism
     ];
 
     internal static string NormalizeAppIconVariant(string? variant) =>

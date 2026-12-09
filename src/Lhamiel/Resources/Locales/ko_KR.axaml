@@ -38,6 +38,7 @@
   <x:String x:Key="Text.Settings.AppIcon.Classic" xml:space="preserve">클래식</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Crystal" xml:space="preserve">파스텔 크리스털</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Legacy" xml:space="preserve">레거시</x:String>
+  <x:String x:Key="Text.Settings.AppIcon.Prism" xml:space="preserve">프리즘</x:String>
   <x:String x:Key="Text.Settings.CompressionFormat.Header" xml:space="preserve">기본 압축 형식</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Header" xml:space="preserve">바로 가기</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Description" xml:space="preserve">바탕화면에 바로 가기를 만듭니다.</x:String>

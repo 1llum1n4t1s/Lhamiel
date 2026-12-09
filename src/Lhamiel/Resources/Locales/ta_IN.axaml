@@ -38,6 +38,7 @@
   <x:String x:Key="Text.Settings.AppIcon.Classic" xml:space="preserve">செம்மையான</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Crystal" xml:space="preserve">மென்பசை படிகம்</x:String>
   <x:String x:Key="Text.Settings.AppIcon.Legacy" xml:space="preserve">மரபு</x:String>
+  <x:String x:Key="Text.Settings.AppIcon.Prism" xml:space="preserve">முப்பட்டகம்</x:String>
   <x:String x:Key="Text.Settings.CompressionFormat.Header" xml:space="preserve">இயல்புநிலை சுருக்க வடிவம்</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Header" xml:space="preserve">குறுக்குவழி</x:String>
   <x:String x:Key="Text.Settings.Shortcut.Description" xml:space="preserve">டெஸ்க்டாப்பில் குறுக்குவழிகளை உருவாக்கவும்.</x:String>
