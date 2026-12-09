@@ -64,7 +64,7 @@
     <!-- 圧縮パスワードを DPAPI (CurrentUser) で暗号化して settings.json に保存するため。
          Windows 専用 (Lhamiel 自体 Windows 専用なので問題なし)。Native AOT 対応。
          製品の TargetFramework (net11.0) に合わせて 11.x を使う。 -->
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
     <!-- 7z.dll は 1llum1n4t1s.Sevenzip の runtimes/{rid}/native/ から .NET SDK が自動配置 -->
     <PackageReference Include="VelopackUpdateDialog.Avalonia" Version="1.0.25" />
   </ItemGroup>
