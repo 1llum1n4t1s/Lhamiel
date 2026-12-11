@@ -113,6 +113,8 @@
   <x:String x:Key="Text.Settings.Association.IconFolder" xml:space="preserve">Pasta</x:String>
   <x:String x:Key="Text.Settings.Association.IconCute" xml:space="preserve">Laço fofo</x:String>
   <x:String x:Key="Text.Settings.Association.IconIce" xml:space="preserve">Pasta congelada</x:String>
+  <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">Pasta em cubo de gelo</x:String>
+  <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">Pasta de couro rosa</x:String>
 
   <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">Ferramenta de Compressão &amp; Extração de Arquivos</x:String>

@@ -113,6 +113,8 @@
   <x:String x:Key="Text.Settings.Association.IconFolder" xml:space="preserve">資料夾</x:String>
   <x:String x:Key="Text.Settings.Association.IconCute" xml:space="preserve">甜美緞帶</x:String>
   <x:String x:Key="Text.Settings.Association.IconIce" xml:space="preserve">冰封資料夾</x:String>
+  <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">冰塊資料夾</x:String>
+  <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">粉色皮革資料夾</x:String>
 
   <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">壓縮檔壓縮與解壓縮工具</x:String>

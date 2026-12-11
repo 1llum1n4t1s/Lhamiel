@@ -113,6 +113,8 @@
   <x:String x:Key="Text.Settings.Association.IconFolder" xml:space="preserve">Folder</x:String>
   <x:String x:Key="Text.Settings.Association.IconCute" xml:space="preserve">Pita imut</x:String>
   <x:String x:Key="Text.Settings.Association.IconIce" xml:space="preserve">Folder beku</x:String>
+  <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">Folder es batu</x:String>
+  <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">Folder kulit merah muda</x:String>
 
   <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">Alat Kompresi &amp; Ekstraksi Arsip</x:String>

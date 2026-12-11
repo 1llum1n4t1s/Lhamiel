@@ -113,6 +113,8 @@
   <x:String x:Key="Text.Settings.Association.IconFolder" xml:space="preserve">सञ्चिकाकोशः</x:String>
   <x:String x:Key="Text.Settings.Association.IconCute" xml:space="preserve">रम्यपट्टिका</x:String>
   <x:String x:Key="Text.Settings.Association.IconIce" xml:space="preserve">हिमसञ्चिकाकोशः</x:String>
+  <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">हिमखण्डसञ्चिकाकोशः</x:String>
+  <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">पाटलचर्मसञ्चिकाकोशः</x:String>
 
   <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">संग्रहसङ्कोचन-निष्कर्षणसाधनम्</x:String>

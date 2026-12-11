@@ -187,7 +187,9 @@ $iconDefinitions = @(
     @{ Png = "app_icon_prism.png"; Ico = "app_prism.ico" },
     @{ Png = "file_folder_icon.png"; Ico = "file_folder.ico" },
     @{ Png = "file_cute_icon.png"; Ico = "file_cute.ico" },
-    @{ Png = "file_ice_icon.png"; Ico = "file_ice.ico" }
+    @{ Png = "file_ice_icon.png"; Ico = "file_ice.ico" },
+    @{ Png = "file_ice_cube_icon.png"; Ico = "file_ice_cube.ico" },
+    @{ Png = "file_leather_icon.png"; Ico = "file_leather.ico" }
 )
 
 foreach ($definition in $iconDefinitions) {

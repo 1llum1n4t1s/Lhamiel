@@ -113,6 +113,8 @@
   <x:String x:Key="Text.Settings.Association.IconFolder" xml:space="preserve">Theca</x:String>
   <x:String x:Key="Text.Settings.Association.IconCute" xml:space="preserve">Taenia venusta</x:String>
   <x:String x:Key="Text.Settings.Association.IconIce" xml:space="preserve">Theca glacialis</x:String>
+  <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">Theca in cubo glaciali</x:String>
+  <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">Theca coriacea rosea</x:String>
 
   <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">Instrumentum Compressionis &amp; Extractionis Archivorum</x:String>

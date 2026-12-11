@@ -215,13 +215,17 @@ public class Settings
     public const string FileIconVariantFolder = "Folder";
     public const string FileIconVariantCute = "Cute";
     public const string FileIconVariantIce = "Ice";
+    public const string FileIconVariantIceCube = "IceCube";
+    public const string FileIconVariantLeather = "Leather";
 
     public static readonly string[] SupportedFileIconVariants =
     [
         FileIconVariantClassic,
         FileIconVariantFolder,
         FileIconVariantCute,
-        FileIconVariantIce
+        FileIconVariantIce,
+        FileIconVariantIceCube,
+        FileIconVariantLeather
     ];
 
     internal static string NormalizeFileIconVariant(string? variant) =>

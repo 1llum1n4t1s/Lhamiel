@@ -59,6 +59,8 @@ public class SettingsSanitizeAfterLoadTests
 
     [Theory]
     [InlineData("ICE", "Ice")]
+    [InlineData("icecube", "IceCube")]
+    [InlineData("LEATHER", "Leather")]
     [InlineData("cute", "Cute")]
     [InlineData("MetalBoxArrow", "Classic")]
     [InlineData("", "Classic")]

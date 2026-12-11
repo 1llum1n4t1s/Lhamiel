@@ -113,6 +113,8 @@
   <x:String x:Key="Text.Settings.Association.IconFolder" xml:space="preserve">フォルダ</x:String>
   <x:String x:Key="Text.Settings.Association.IconCute" xml:space="preserve">ゆるふわリボン</x:String>
   <x:String x:Key="Text.Settings.Association.IconIce" xml:space="preserve">氷のフォルダ</x:String>
+  <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">角氷のフォルダ</x:String>
+  <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">ピンクの革フォルダ</x:String>
 
   <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">アーカイブ圧縮・展開ツール</x:String>

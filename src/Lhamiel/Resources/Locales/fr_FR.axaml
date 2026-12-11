@@ -113,6 +113,8 @@
   <x:String x:Key="Text.Settings.Association.IconFolder" xml:space="preserve">Dossier</x:String>
   <x:String x:Key="Text.Settings.Association.IconCute" xml:space="preserve">Ruban mignon</x:String>
   <x:String x:Key="Text.Settings.Association.IconIce" xml:space="preserve">Dossier gelé</x:String>
+  <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">Dossier en glaçon</x:String>
+  <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">Dossier en cuir rose</x:String>
 
   <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">Outil de compression &amp; extraction d'archives</x:String>

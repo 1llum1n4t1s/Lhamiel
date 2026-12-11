@@ -974,7 +974,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         new(Settings.FileIconVariantClassic, "Settings.Association.IconClassic"),
         new(Settings.FileIconVariantFolder, "Settings.Association.IconFolder"),
         new(Settings.FileIconVariantCute, "Settings.Association.IconCute"),
-        new(Settings.FileIconVariantIce, "Settings.Association.IconIce")
+        new(Settings.FileIconVariantIce, "Settings.Association.IconIce"),
+        new(Settings.FileIconVariantIceCube, "Settings.Association.IconIceCube"),
+        new(Settings.FileIconVariantLeather, "Settings.Association.IconLeather")
     ];
     public FileIconOption[] FileIconOptions => _fileIconOptions;
 

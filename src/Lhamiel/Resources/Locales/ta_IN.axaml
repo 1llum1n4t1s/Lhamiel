@@ -113,6 +113,8 @@
   <x:String x:Key="Text.Settings.Association.IconFolder" xml:space="preserve">கோப்புறை</x:String>
   <x:String x:Key="Text.Settings.Association.IconCute" xml:space="preserve">அழகிய ரிப்பன்</x:String>
   <x:String x:Key="Text.Settings.Association.IconIce" xml:space="preserve">பனிக் கோப்புறை</x:String>
+  <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">பனிக்கட்டிக் கோப்புறை</x:String>
+  <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">இளஞ்சிவப்பு தோல் கோப்புறை</x:String>
 
   <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">காப்பக சுருக்கம் &amp; பிரித்தெடுத்தல் கருவி</x:String>

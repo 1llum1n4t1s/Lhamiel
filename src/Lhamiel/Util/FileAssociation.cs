@@ -29,6 +29,8 @@ public class FileAssociation
     private static readonly string FileFolderIconPath = Path.Combine(AppContext.BaseDirectory, "file_folder.ico");
     private static readonly string FileCuteIconPath = Path.Combine(AppContext.BaseDirectory, "file_cute.ico");
     private static readonly string FileIceIconPath = Path.Combine(AppContext.BaseDirectory, "file_ice.ico");
+    private static readonly string FileIceCubeIconPath = Path.Combine(AppContext.BaseDirectory, "file_ice_cube.ico");
+    private static readonly string FileLeatherIconPath = Path.Combine(AppContext.BaseDirectory, "file_leather.ico");
 
     /// <summary>
     /// アプリケーション名
@@ -42,6 +44,8 @@ public class FileAssociation
             Settings.FileIconVariantFolder => "file_folder.ico",
             Settings.FileIconVariantCute => "file_cute.ico",
             Settings.FileIconVariantIce => "file_ice.ico",
+            Settings.FileIconVariantIceCube => "file_ice_cube.ico",
+            Settings.FileIconVariantLeather => "file_leather.ico",
             _ => "file.ico"
         };
 
@@ -55,7 +59,7 @@ public class FileAssociation
         if (File.Exists(selectedPath))
             return selectedPath;
 
-        foreach (var fallbackPath in new[] { FileIconPath, FileFolderIconPath, FileCuteIconPath, FileIceIconPath })
+        foreach (var fallbackPath in new[] { FileIconPath, FileFolderIconPath, FileCuteIconPath, FileIceIconPath, FileIceCubeIconPath, FileLeatherIconPath })
         {
             if (File.Exists(fallbackPath))
                 return fallbackPath;

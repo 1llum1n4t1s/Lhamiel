@@ -113,6 +113,8 @@
   <x:String x:Key="Text.Settings.Association.IconFolder" xml:space="preserve">폴더</x:String>
   <x:String x:Key="Text.Settings.Association.IconCute" xml:space="preserve">귀여운 리본</x:String>
   <x:String x:Key="Text.Settings.Association.IconIce" xml:space="preserve">얼음 폴더</x:String>
+  <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">각얼음 폴더</x:String>
+  <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">핑크 가죽 폴더</x:String>
 
   <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">아카이브 압축 &amp; 해제 도구</x:String>

@@ -101,7 +101,7 @@
 
   <!-- アイコンを Publish 出力にコピー -->
   <ItemGroup>
-    <ApplicationIconFile Include="icon\app.ico;icon\app_classic.ico;icon\app_crystal.ico;icon\app_legacy.ico;icon\app_prism.ico;icon\file.ico;icon\file_folder.ico;icon\file_cute.ico;icon\file_ice.ico" />
+    <ApplicationIconFile Include="icon\app.ico;icon\app_classic.ico;icon\app_crystal.ico;icon\app_legacy.ico;icon\app_prism.ico;icon\file.ico;icon\file_folder.ico;icon\file_cute.ico;icon\file_ice.ico;icon\file_ice_cube.ico;icon\file_leather.ico" />
   </ItemGroup>
 
   <Target Name="CopyIcons" AfterTargets="Publish">
