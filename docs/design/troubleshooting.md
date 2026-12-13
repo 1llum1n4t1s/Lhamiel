@@ -6,7 +6,7 @@
 
 ## Transient locks
 
-`LockedFileRetryPolicy` retries transient locks with jittered exponential backoff: `SHARING_VIOLATION` (`0x80070020`), `LOCK_VIOLATION` (`0x80070021`), and other `IOException` / `UnauthorizedAccessException` except permanent HRESULTs (disk full, not found, already exists, CRC/corrupt data, disconnected device or network). Default maximum attempts, including the first, are 6 for synchronous calls (50 ms initial delay) and 3 for asynchronous calls (200 ms).
+`LockedFileRetryPolicy` retries transient locks with jittered exponential backoff: `SHARING_VIOLATION` (`0x80070020`), `LOCK_VIOLATION` (`0x80070021`), and other `IOException` / `UnauthorizedAccessException` except permanent HRESULTs (disk full, not found, already exists, CRC/corrupt data, disconnected device or network). Retries are synchronous; the default maximum is 6 attempts including the first, starting at a 50 ms delay that doubles each time.
 
 ## Unhandled exceptions
 
