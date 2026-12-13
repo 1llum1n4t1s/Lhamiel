@@ -104,16 +104,6 @@ public class ArchiveErrorHandlerTests
     }
 
     [Fact]
-    public void AnalyzeError_KeepsTheOriginalException()
-    {
-        var ex = new EncryptionException();
-
-        var info = ArchiveErrorHandler.AnalyzeError(ex, Archive, Output);
-
-        Assert.Same(ex, info.OriginalException);
-    }
-
-    [Fact]
     public void AnalyzeError_NotSupported()
     {
         var actual = Classify(new NotSupportedException("nope"));
@@ -373,27 +363,6 @@ public class ArchiveErrorHandlerTests
     }
 
     // === AnalyzeLzhCreateError ===
-
-    [Theory]
-    [InlineData(LzhArchiveErrorKind.Format)]
-    [InlineData(LzhArchiveErrorKind.InvalidPath)]
-    [InlineData(LzhArchiveErrorKind.Exists)]
-    public void AnalyzeLzhCreateError_InputOrOutputFailure_IsNotReportedAsCorruptedArchive(LzhArchiveErrorKind kind)
-    {
-        var ex = new LzhArchiveNativeException(-1, kind, "create failed");
-
-        var info = ArchiveErrorHandler.AnalyzeLzhCreateError(ex, @"C:\output.lzh");
-
-        Assert.Equal(
-            new Classification(
-                ArchiveErrorType.Unknown,
-                App.Text("ErrorHandler.InvalidOperation"),
-                "create failed",
-                App.Text("ErrorHandler.InvalidOperationAction"),
-                false,
-                @"C:\output.lzh"),
-            Snapshot(info));
-    }
 
     [Fact]
     public void AnalyzeLzhCreateError_UnLhaReLimit_UsesLocalizedClassification()

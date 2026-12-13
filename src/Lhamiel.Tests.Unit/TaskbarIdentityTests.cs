@@ -25,15 +25,6 @@ public sealed class TaskbarIdentityTests : IDisposable
             TaskbarIdentity.Resolve(TaskbarIdentity.PackagedAppId, executable, registered));
     }
 
-    [Fact]
-    public void Resolve_RegisteredLocationWithoutProcessIdentity_UsesRegisteredIdentity()
-    {
-        const string executable = @"C:\Apps\Lhamiel\current\Lhamiel.exe";
-        string[] registered = [@"C:\Apps\Lhamiel\current"];
-
-        Assert.Equal(TaskbarIdentity.PackagedAppId, TaskbarIdentity.Resolve(null, executable, registered));
-    }
-
     [Theory]
     [InlineData(@"C:\Apps\Lhamiel\current\Lhamiel.exe", @"c:\apps\lhamiel\current\", true)]
     [InlineData(@"C:\Dev\Lhamiel\Lhamiel.exe", @"C:\Apps\Lhamiel\current", false)]

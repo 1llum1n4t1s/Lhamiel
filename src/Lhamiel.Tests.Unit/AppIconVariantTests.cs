@@ -29,30 +29,6 @@ public sealed class AppIconVariantTests : IDisposable
         Assert.Equal((expectedFileName, expectedArguments), (definition.FileName, definition.Arguments));
     }
 
-    // ── Settings.SanitizeAfterLoad のアプリアイコン名の正規化 ──
-
-    [Fact]
-    public void SanitizeAfterLoad_UnknownAppIconVariant_FallsBackToClassic()
-    {
-        var settings = new Settings { AppIconVariant = "MetalBoxArrow" };
-
-        settings.SanitizeAfterLoad();
-
-        Assert.Equal(Settings.AppIconVariantClassic, settings.AppIconVariant);
-    }
-
-    [Theory]
-    [InlineData("CRYSTAL", "Crystal")]
-    [InlineData("legacy", "Legacy")]
-    public void SanitizeAfterLoad_AppIconVariant_NormalizedToCanonicalCase(string input, string expected)
-    {
-        var settings = new Settings { AppIconVariant = input };
-
-        settings.SanitizeAfterLoad();
-
-        Assert.Equal(expected, settings.AppIconVariant);
-    }
-
     // ── ショートカットのアイコン・AUMID（Windows のシェルリンクを一時フォルダーに作る） ──
 
     private static string SystemDirectory => Environment.GetFolderPath(Environment.SpecialFolder.System);

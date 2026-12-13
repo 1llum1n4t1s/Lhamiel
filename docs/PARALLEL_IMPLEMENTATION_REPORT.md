@@ -4,6 +4,8 @@
 **実装者**: AI Coding Assistant  
 **ステータス**: ✅ 完了  
 
+> **注意**: この文書は 2026-01-14 時点の実装記録（歴史資料）で、現行の契約には使わない。現行の設計・データフローは [DESIGN.md](../DESIGN.md) を正本とする（`docs/agents/documentation.md` を参照）。
+
 ---
 
 ## 概要

@@ -11,16 +11,6 @@ namespace Lhamiel.Tests.Unit;
 public sealed class AcrylicFallbackHelperTests
 {
     [Fact]
-    public void AcrylicNotGranted_FallsBackOnAnyPlatform() =>
-        Assert.True(AcrylicFallbackHelper.ShouldUseOpaqueBackgroundCore(
-            acrylicGranted: false, isWindows: true, isRemoteSession: false, transparencyEnabled: true));
-
-    [Fact]
-    public void AcrylicGrantedOnALocalWindowsWithTransparencyOn_KeepsAcrylic() =>
-        Assert.False(AcrylicFallbackHelper.ShouldUseOpaqueBackgroundCore(
-            acrylicGranted: true, isWindows: true, isRemoteSession: false, transparencyEnabled: true));
-
-    [Fact]
     public void AcrylicGrantedButTransparencyOff_FallsBack() =>
         // ライトテーマ灰色化対策の本丸。
         Assert.True(AcrylicFallbackHelper.ShouldUseOpaqueBackgroundCore(

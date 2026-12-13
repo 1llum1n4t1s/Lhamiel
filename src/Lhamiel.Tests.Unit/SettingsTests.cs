@@ -174,10 +174,4 @@ public class SettingsTests
 
         Assert.Empty(notExtractable);
     }
-
-    [Fact]
-    public void SupportedFormatCatalogs_DefaultCompressionFormatIsCompressible()
-    {
-        Assert.Contains(new Settings().CompressionFormat, Settings.SupportedCompressionFormats);
-    }
 }

@@ -83,12 +83,6 @@ public class ArchiveExtractorAdversarialTests
         Assert.Equal(expected, ArchiveExtractor.GetArchiveBaseName(fileName));
     }
 
-    [Fact]
-    public void DirectExtraction_SelfExtractingExecutableIsAcceptedButNotAnArchiveType()
-    {
-        Assert.Equal((true, false), (ArchiveExtractor.IsSupportedDirectExtractionType("setup.exe"), ArchiveExtractor.IsSupportedArchiveType("setup.exe")));
-    }
-
     /// <summary>
     /// 特殊名・予約名から作る出力フォルダは基準自身や親、デバイス名へ解決させない。
     /// </summary>

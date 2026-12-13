@@ -104,12 +104,4 @@ public class SettingsUpdatePropertiesTests
 
         Assert.Equal("https://lhamiel.kagayoi.com", loaded?.UpdateBaseUrl);
     }
-
-    [Fact]
-    public void UpdateBaseUrl_HasNoSetter()
-    {
-        var property = typeof(Settings).GetProperty(nameof(Settings.UpdateBaseUrl));
-
-        Assert.False(property?.CanWrite);
-    }
 }

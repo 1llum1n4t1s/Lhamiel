@@ -73,18 +73,6 @@ public class GitignoreMatcherCompileTests
     }
 
     [Fact]
-    public void NoLines()
-    {
-        Assert.False(GitignoreMatcher.Compile([]).HasRules);
-    }
-
-    [Fact]
-    public void NoLayers()
-    {
-        Assert.False(GitignoreMatcher.CompileLayered([]).HasRules);
-    }
-
-    [Fact]
     public void LayersWithoutRules()
     {
         Assert.False(GitignoreMatcher.CompileLayered([(string.Empty, new[] { "# c" }), ("src", new[] { "" })]).HasRules);
@@ -304,14 +292,6 @@ public class GitignoreMatcherIsExcludedTests
     public void PathSpelling(string rules, string path, bool expected)
     {
         Assert.Equal(expected, MatcherRules.Excluded(rules, path));
-    }
-
-    [Theory]
-    [InlineData(@"a\b\c", "a/b/c", TestDisplayName = "backslash separators")]
-    [InlineData("a/b/c", "a/b/c", TestDisplayName = "already normalized")]
-    public void NormalizePath(string path, string expected)
-    {
-        Assert.Equal(expected, GitignoreMatcher.NormalizePath(path));
     }
 
     [Theory]

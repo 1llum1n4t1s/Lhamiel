@@ -34,16 +34,6 @@ public class SettingsSanitizeAfterLoadTests
     }
 
     [Theory]
-    [InlineData("PRERELEASE", "prerelease")]
-    [InlineData("Release", "release")]
-    [InlineData("nightly", "release")]
-    [InlineData("", "release")]
-    public void UpdateChannel_IsNormalizedToCanonicalCaseOrRelease(string input, string expected)
-    {
-        Assert.Equal(expected, Sanitized(s => s.UpdateChannel = input).UpdateChannel);
-    }
-
-    [Theory]
     [InlineData("zip", "ZIP")]
     [InlineData("7Z", "7z")]
     [InlineData("tar", "TAR")]

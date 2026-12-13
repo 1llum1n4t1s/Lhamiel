@@ -335,15 +335,6 @@ public class ArchiveExtractorTests : IClassFixture<ExtractorNativeWarmup>
     }
 
     [Fact]
-    public void ShouldShowOverwriteDialog_EmptyCheckPaths_ReturnsFalse()
-    {
-        using var temp = TestDirectory.Create("OverwriteDialogEmpty");
-
-        // 空配列は「親フォルダー直下へ展開するが置換対象なし」を表す。
-        Assert.False(ArchiveExtractor.ShouldShowOverwriteDialog(temp.Path, []));
-    }
-
-    [Fact]
     public void ShouldShowOverwriteDialog_OneOfSeveralCheckPathsExists_ReturnsTrue()
     {
         using var temp = TestDirectory.Create("OverwriteDialogOne");

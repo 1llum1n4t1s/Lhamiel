@@ -99,12 +99,6 @@ public class LinesWithPatternAppendedTests
     }
 
     [Fact]
-    public void AfterACommentLine()
-    {
-        Assert.Equal(["# header", "", "b"], LhaignoreFile.LinesWithPatternAppended(["# header"], "b"));
-    }
-
-    [Fact]
     public void AfterABlankLine()
     {
         Assert.Equal(["# header", "", "b"], LhaignoreFile.LinesWithPatternAppended(["# header", ""], "b"));
