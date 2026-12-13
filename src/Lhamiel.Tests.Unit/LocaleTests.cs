@@ -169,6 +169,28 @@ public class LocaleTests(LocaleResourceFiles resources) : IClassFixture<LocaleRe
         Assert.Empty(missing);
     }
 
+    /// <summary>
+    /// 保存済みロケールが無いときの OS 言語からの判定。中国語は言語部分だけでは配列順の先頭に倒れるため、
+    /// 字体（Hant / Hans）か地域で簡体・繁体を分ける。
+    /// </summary>
+    [Theory]
+    [InlineData("zh-CN", "zh_CN")]
+    [InlineData("zh-TW", "zh_TW")]
+    [InlineData("zh-Hans", "zh_CN")]
+    [InlineData("zh-SG", "zh_CN")]
+    [InlineData("zh-Hant", "zh_TW")]
+    [InlineData("zh-HK", "zh_TW")]
+    [InlineData("zh-MO", "zh_TW")]
+    [InlineData("ja-JP", "ja_JP")]
+    [InlineData("de-AT", "de_DE")]
+    [InlineData("sv-SE", "en_US")]
+    public void DetectDefaultLocale_MapsTheOsCultureToASupportedLocale(string cultureName, string expected)
+    {
+        var detected = App.DetectDefaultLocale(new System.Globalization.CultureInfo(cultureName));
+
+        Assert.Equal(expected, detected);
+    }
+
     private IEnumerable<string> MissingFromJaJp(IReadOnlyDictionary<string, SortedSet<string>> references)
     {
         var jaJpKeys = resources.Locales[Baseline].Entries.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);

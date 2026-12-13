@@ -123,10 +123,7 @@ public partial class App : Application
         // 1. UIスレッド（画面操作など）で発生した未処理の例外をキャッチする
         // Avaloniaでは例外ハンドリングは別の方法で行う
 
-        // 2. 未観察タスク例外は Program.Main で登録済みの CrashHandler が処理する
-
-        // 3. それ以外の場所で発生した致命的な例外をキャッチする
-        AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
+        // 2. 未観察タスク例外と、プロセスを終了する未処理例外は Program.Main で登録済みの CrashHandler が処理する
 
         try
         {
@@ -1282,20 +1279,6 @@ public partial class App : Application
     }
 
 
-    /// <summary>
-    /// その他の致命的なエラーをハンドル
-    /// </summary>
-    /// <param name="sender">イベント送信元</param>
-    /// <param name="e">未処理例外イベント引数</param>
-    private void CurrentDomain_UnhandledException(object sender, UnhandledExceptionEventArgs e)
-    {
-        if (e.ExceptionObject is Exception ex)
-        {
-            Logger.Log($"致命的なエラーが発生しました（AppDomain）: {CrashHandler.FormatExceptionSummary(ex)}", LogLevel.Error);
-            // このレベルのエラーは回復不能な場合が多いですが、ログには残します
-        }
-    }
-
     /// <summary>自動更新チェックのタイムアウト（自動チェックのみ適用、手動チェックは無制限）。</summary>
     /// <remarks>
     /// UI 経路のため <see cref="UpdateChecker.CheckTimeoutMs"/> (10 秒、サイレント CLI 経路) より
@@ -1720,17 +1703,31 @@ public partial class App : Application
     /// <summary>
     /// システムのカルチャからデフォルトロケールを検出する
     /// </summary>
-    public static string DetectDefaultLocale()
+    public static string DetectDefaultLocale() => DetectDefaultLocale(CultureInfo.CurrentUICulture);
+
+    internal static string DetectDefaultLocale(CultureInfo culture)
     {
-        var culture = CultureInfo.CurrentUICulture;
         var name = culture.Name.Replace('-', '_');
 
         // 完全一致
         if (SupportedLocales.Contains(name))
             return name;
 
-        // 言語部分のみで一致（例: "ja" → "ja_JP"）
+        // 中国語は言語部分だけで決めると配列順の先頭（zh_CN）になるため、字体（Hant / Hans）か地域で簡体・繁体を分ける
         var lang = culture.TwoLetterISOLanguageName;
+        if (string.Equals(lang, "zh", StringComparison.OrdinalIgnoreCase))
+        {
+            var parts = culture.Name.Split('-');
+            if (parts.Contains("Hant", StringComparer.OrdinalIgnoreCase)) return "zh_TW";
+            if (parts.Contains("Hans", StringComparer.OrdinalIgnoreCase)) return "zh_CN";
+            return parts.Any(p => p.Equals("TW", StringComparison.OrdinalIgnoreCase)
+                    || p.Equals("HK", StringComparison.OrdinalIgnoreCase)
+                    || p.Equals("MO", StringComparison.OrdinalIgnoreCase))
+                ? "zh_TW"
+                : "zh_CN";
+        }
+
+        // 言語部分のみで一致（例: "ja" → "ja_JP"）
         var match = SupportedLocales.FirstOrDefault(l => l.StartsWith(lang + "_", StringComparison.OrdinalIgnoreCase));
         return match ?? "en_US";
     }
