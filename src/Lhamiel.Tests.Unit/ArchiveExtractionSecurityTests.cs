@@ -18,8 +18,11 @@ public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNati
     [Theory]
     [InlineData("COM¹", "Validation.PathCheckFailed")]
     [InlineData("nested/NUL.txt", "Validation.PathCheckFailed")]
-    [InlineData("../escape.txt", "Error.ZipSlipDetected")]
-    [InlineData("folder/../../escape.txt", "Error.ZipSlipDetected")]
+    // ".." のセグメントは末尾が '.' のため、Windows パスの検査（PathCheckFailed）として拒否される。
+    [InlineData("../escape.txt", "Validation.PathCheckFailed")]
+    [InlineData("folder/../../escape.txt", "Validation.PathCheckFailed")]
+    [InlineData("/absolute.txt", "Error.ZipSlipDetected")]
+    [InlineData(@"C:\Windows\x.txt", "Error.ZipSlipDetected")]
     public void ValidateArchiveEntryPaths_RejectsAnUnsafeEntryWithTheMatchingMessage(string entryName, string messageKey)
     {
         using var temp = TestDirectory.Create("EntryPathValidation");
