@@ -856,6 +856,13 @@ public static class ArchiveCompressor
         }
     }
 
+    private static string NormalizeNfc(string path, bool enabled)
+    {
+        if (!enabled || path.IsNormalized(System.Text.NormalizationForm.FormC))
+            return path;
+        return path.Normalize(System.Text.NormalizationForm.FormC);
+    }
+
     /// <summary>
     /// (fullPath, relativePath) ペアで同一のエントリを除去する。順序は維持し、先勝ち。
     /// fullPath 部分は OS 依存（Windows=ignore case / Linux=case sensitive）、
@@ -868,13 +875,6 @@ public static class ArchiveCompressor
     /// `("a|b","c")` がキー衝突してしまう。ValueTuple + <see cref="PathPairComparer"/>
     /// に置き換えて衝突を構造的に回避する。
     /// </remarks>
-    private static string NormalizeNfc(string path, bool enabled)
-    {
-        if (!enabled || path.IsNormalized(System.Text.NormalizationForm.FormC))
-            return path;
-        return path.Normalize(System.Text.NormalizationForm.FormC);
-    }
-
     private static List<(string fullPath, string relativePath)> DeduplicateByIdentity(
         List<(string fullPath, string relativePath)> files)
     {

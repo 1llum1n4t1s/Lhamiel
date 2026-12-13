@@ -5,7 +5,7 @@ using Xunit;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// <see cref="ArchiveProcessor.CompressItemAsync"/> が既存の出力アーカイブを置き換える流れ（上書き確認・一時出力からの入れ替え）のテスト。
+/// <see cref="ArchiveProcessor.CompressItemAsync"/> と <see cref="ArchiveProcessor.CompressMergedAsync"/> が既存の出力アーカイブを置き換える流れ（上書き確認・一時出力からの入れ替え）のテスト。
 /// 入口の検証・競合解決・容量確認は <see cref="ArchiveProcessorTests"/> が持つ。
 /// </summary>
 [Collection("ArchiveProcessor")]
@@ -170,6 +170,52 @@ public sealed class ArchiveProcessorOverwriteTests : IDisposable
         Assert.Equal(
             [App.Text("Error.DuringCompression", App.Text("Error.FileLocked", "result.zip"))],
             _messages.Errors);
+    }
+
+    // --- まとめ圧縮（CompressMergedAsync）: 単体圧縮と同じ入れ替えの契約 ---
+
+    private string MergedArchive => Path.Combine(OutputDirectory, "source.zip");
+
+    private Task<bool> CompressMergedAsync() =>
+        ArchiveProcessor.CompressMergedAsync(
+            [Source], OutputDirectory, outputToSameDirectory: false, format: "zip", progressWindow: null,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+    private void PrepareSource()
+    {
+        Directory.CreateDirectory(Source);
+        File.WriteAllText(Path.Combine(Source, "a.txt"), "new content");
+        Directory.CreateDirectory(OutputDirectory);
+    }
+
+    [Fact]
+    public async Task Merged_AcceptingTheOverwriteOfAnExistingArchive_ReplacesItAndLeavesNothingElse()
+    {
+        PrepareSource();
+        File.WriteAllText(MergedArchive, "old archive");
+        ArchiveProcessor.ConflictDialogImpl = new OverwriteDialog(allow: true);
+
+        var result = await CompressMergedAsync();
+
+        using var zip = ZipFile.OpenRead(MergedArchive);
+        Assert.Equal((true, "source.zip", true), (result, string.Join(",", OutputEntries), zip.Entries.Any(e => e.Name == "a.txt")));
+    }
+
+    [Fact]
+    public async Task Merged_AnExistingArchiveHeldOpenByAnotherProcess_KeepsItIntactAndLeavesNothingElse()
+    {
+        PrepareSource();
+        File.WriteAllText(MergedArchive, "old archive");
+        ArchiveProcessor.ConflictDialogImpl = new OverwriteDialog(allow: true);
+        bool result;
+        string content;
+        using (new FileStream(MergedArchive, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            result = await CompressMergedAsync();
+        }
+        content = File.ReadAllText(MergedArchive);
+
+        Assert.Equal((false, "old archive", "source.zip"), (result, content, string.Join(",", OutputEntries)));
     }
 
     private sealed class OverwriteDialog(bool allow) : IConflictDialogService

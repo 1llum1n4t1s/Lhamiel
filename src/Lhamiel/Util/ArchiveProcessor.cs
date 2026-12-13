@@ -57,6 +57,29 @@ public static class ArchiveProcessor
     internal static readonly SemaphoreSlim ExtractionPasswordDialogGate = new(1, 1);
 
     /// <summary>
+    /// 展開用パスワード入力ダイアログを、プロセス内ゲート → プロセス間ゲートの順で直列化して表示する。
+    /// 構造解析中のプロンプトと展開中のプロンプトで共有する。保持中に他のゲートを取得しない葉ゲートなので、
+    /// 呼び出し側は NativeArchiveGate を保持していてもよい（取得順は NativeArchiveGate → 本ゲートの一方向）。
+    /// </summary>
+    /// <returns>入力されたパスワード。キャンセルされたら null。</returns>
+    internal static async Task<string?> PromptForExtractionPasswordAsync(
+        string archiveName, bool isRetry, Window? parentWindow, CancellationToken cancellationToken)
+    {
+        await ExtractionPasswordDialogGate.WaitAsync(cancellationToken);
+        try
+        {
+            using var processDialogGate = await CrossProcessResourceGate.EnterMetadataAsync(
+                Path.Combine(Settings.AppDataDirectory, "extraction-password-dialog"), cancellationToken);
+            return await PasswordDialogImpl.PromptForPasswordAsync(
+                archiveName, View.PasswordDialogMode.Extract, isRetry, parentWindow, cancellationToken);
+        }
+        finally
+        {
+            ExtractionPasswordDialogGate.Release();
+        }
+    }
+
+    /// <summary>
     /// 設定の <see cref="Settings.IsPasswordProtectionEnabled"/> / <see cref="Settings.PasswordMode"/> /
     /// <see cref="Settings.EncryptedCompressionPassword"/> を元に圧縮パスワードを解決する。
     /// <para>
@@ -399,19 +422,8 @@ public static class ArchiveProcessor
                             cancellationToken.ThrowIfCancellationRequested();
                             // ダイアログ表示そのものは展開中プロンプトと共有の葉ゲートで直列化する
                             // (codex P2 #3386575715)。保持中に他のゲートを取得しないこと。
-                            string? pw;
-                            await ExtractionPasswordDialogGate.WaitAsync(cancellationToken);
-                            try
-                            {
-                                using var processDialogGate = await CrossProcessResourceGate.EnterMetadataAsync(
-                                    Path.Combine(Settings.AppDataDirectory, "extraction-password-dialog"), cancellationToken);
-                                pw = await PasswordDialogImpl.PromptForPasswordAsync(
-                                    archiveDisplayName, View.PasswordDialogMode.Extract, attempt > 1, progressWindow, cancellationToken);
-                            }
-                            finally
-                            {
-                                ExtractionPasswordDialogGate.Release();
-                            }
+                            var pw = await PromptForExtractionPasswordAsync(
+                                archiveDisplayName, attempt > 1, progressWindow, cancellationToken);
                             if (pw is null)
                             {
                                 // 明示キャンセルはこのアーカイブの展開ごと中止する (codex P2 #3385210131)。
@@ -996,87 +1008,7 @@ public static class ArchiveProcessor
                     + scanFailures.Count;
 
                 // atomic swap: 圧縮が成功して初めて既存ファイルを破壊する
-                if (targetExists && !string.Equals(tempOutputPath, outputPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    // codex P2 #3382065860: 既存削除→Move の途中で Move が AV ロック等で失敗すると
-                    // 既存が永久に失われる。バックアップ rename を挟んで、Move 失敗時に restore する。
-                    string? backupPath = null;
-                    try
-                    {
-                        // codex P2 #3384761808: backupPath への代入は move 成功後に行う。
-                        // move 自体が失敗 (ACL/AV/衝突) した時点では outputPath にはまだ
-                        // 元のファイルが無傷で残っており、ここで backupPath を non-null に
-                        // していると下の catch が元ファイルを「部分置換の残骸」とみなして
-                        // 削除してしまう (バックアップは存在しないので復元もできない)。
-                        var backupCandidate = outputPlan.BackupPath;
-                        if (Directory.Exists(outputPath))
-                        {
-                            Directory.Move(outputPath, backupCandidate);
-                            backupPath = backupCandidate;
-                        }
-                        else if (File.Exists(outputPath))
-                        {
-                            File.Move(outputPath, backupCandidate);
-                            backupPath = backupCandidate;
-                        }
-                        File.Move(tempOutputPath, outputPath);
-                        // 成功: バックアップを削除
-                        try
-                        {
-                            if (File.Exists(backupPath)) File.Delete(backupPath);
-                            else if (Directory.Exists(backupPath)) Directory.Delete(backupPath, true);
-                        }
-                        catch (Exception cleanupEx)
-                        {
-                            Logger.Log($"バックアップ削除に失敗 (圧縮成功): {backupPath} ({cleanupEx.Message})", LogLevel.Warning);
-                        }
-                        Logger.Log($"既存対象を圧縮成功後に置き換えました: {outputPath}");
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Log($"atomic swap 失敗: {tempOutputPath} -> {outputPath} ({ex.Message})", LogLevel.Warning);
-                        // バックアップを元に戻す best-effort restore (round 6 adversarial: partial Move 残骸を考慮)。
-                        //
-                        // Adversarial シナリオ: `File.Move(temp, outputPath)` が途中で例外を投げた場合、
-                        // outputPath には残骸 (部分的に作成されたファイル) が残る可能性がある。
-                        // 単純に `!File.Exists(outputPath)` で restore をスキップすると、bak だけ残って outputPath は壊れた状態。
-                        // 残骸を先に削除してから bak から restore する。
-                        try
-                        {
-                            if (backupPath is not null)
-                            {
-                                // 残骸削除を試みる (best-effort)
-                                try
-                                {
-                                    if (File.Exists(outputPath)) File.Delete(outputPath);
-                                    else if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
-                                }
-                                catch (Exception partialEx)
-                                {
-                                    Logger.Log($"swap 失敗時の残骸削除失敗: {outputPath} ({partialEx.Message})", LogLevel.Warning);
-                                }
-                                // 残骸削除に成功した場合のみ restore (残骸が残ったまま上書き move は失敗するので)
-                                if (!File.Exists(outputPath) && !Directory.Exists(outputPath))
-                                {
-                                    if (File.Exists(backupPath)) File.Move(backupPath, outputPath);
-                                    else if (Directory.Exists(backupPath)) Directory.Move(backupPath, outputPath);
-                                }
-                                else
-                                {
-                                    Logger.Log($"バックアップ復元不能: outputPath に残骸が残存、bak={backupPath} を維持", LogLevel.Error);
-                                }
-                            }
-                        }
-                        catch (Exception restoreEx)
-                        {
-                            Logger.Log($"バックアップ復元失敗: {backupPath} -> {outputPath} ({restoreEx.Message})", LogLevel.Error);
-                        }
-                        try { if (File.Exists(tempOutputPath)) File.Delete(tempOutputPath); } catch { /* best-effort */ }
-                        throw new InvalidOperationException(App.Text("Error.FileLocked", Path.GetFileName(outputPath)), ex);
-                    }
-                }
-
-                if (!targetExists) File.Move(tempOutputPath, outputPath);
+                CommitStagedOutput(tempOutputPath, outputPath, outputPlan, targetExists, "圧縮");
                 Logger.Log($"圧縮処理が完了: {sourcePath} -> {outputPath}");
 
                 if (progressReporter == null && closeWindowOnCompletion)
@@ -1401,6 +1333,104 @@ public static class ArchiveProcessor
     }
 
     /// <summary>
+    /// 圧縮に成功した一時出力を最終パスへ配置する。既存の出力があるときは、成功して初めて破壊する atomic swap にする。
+    /// 既存対象（ファイルまたはフォルダー）をバックアップへ退避してから配置し、失敗したら残骸を消して退避を戻す。
+    /// 単体圧縮とまとめ圧縮で同じ契約を共有する。
+    /// </summary>
+    /// <param name="tempPath">圧縮済みの一時出力（<see cref="CompressionOutputRegistry.Plan.TemporaryPath"/>）。</param>
+    /// <param name="outputPath">最終パス。</param>
+    /// <param name="outputPlan">退避先（<see cref="CompressionOutputRegistry.Plan.BackupPath"/>）を持つ計画。</param>
+    /// <param name="targetExists">処理開始時点で最終パスに何かが存在していたか。</param>
+    /// <param name="logLabel">ログ文言の種別（「圧縮」または「まとめ圧縮」）。</param>
+    /// <exception cref="InvalidOperationException">入れ替えに失敗したとき（ファイルロックとして報告する）。</exception>
+    private static void CommitStagedOutput(
+        string tempPath, string outputPath, CompressionOutputRegistry.Plan outputPlan, bool targetExists, string logLabel)
+    {
+        if (!targetExists)
+        {
+            File.Move(tempPath, outputPath);
+            return;
+        }
+
+        // codex P2 #3382065860: 既存削除→Move の途中で Move が AV ロック等で失敗すると
+        // 既存が永久に失われる。バックアップ rename を挟んで、Move 失敗時に restore する。
+        string? backupPath = null;
+        try
+        {
+            // codex P2 #3384761808: backupPath への代入は move 成功後に行う。
+            // move 自体が失敗 (ACL/AV/衝突) した時点では outputPath にはまだ
+            // 元のファイルが無傷で残っており、ここで backupPath を non-null に
+            // していると下の catch が元ファイルを「部分置換の残骸」とみなして
+            // 削除してしまう (バックアップは存在しないので復元もできない)。
+            var backupCandidate = outputPlan.BackupPath;
+            if (Directory.Exists(outputPath))
+            {
+                Directory.Move(outputPath, backupCandidate);
+                backupPath = backupCandidate;
+            }
+            else if (File.Exists(outputPath))
+            {
+                File.Move(outputPath, backupCandidate);
+                backupPath = backupCandidate;
+            }
+            File.Move(tempPath, outputPath);
+            // 成功: バックアップを削除
+            try
+            {
+                if (File.Exists(backupPath)) File.Delete(backupPath);
+                else if (Directory.Exists(backupPath)) Directory.Delete(backupPath, true);
+            }
+            catch (Exception cleanupEx)
+            {
+                Logger.Log($"バックアップ削除に失敗 (圧縮成功): {backupPath} ({cleanupEx.Message})", LogLevel.Warning);
+            }
+            Logger.Log($"既存対象を{logLabel}成功後に置き換えました: {outputPath}");
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"{logLabel} atomic swap 失敗: {tempPath} -> {outputPath} ({ex.Message})", LogLevel.Warning);
+            // バックアップを元に戻す best-effort restore (round 6 adversarial: partial Move 残骸を考慮)。
+            //
+            // Adversarial シナリオ: `File.Move(temp, outputPath)` が途中で例外を投げた場合、
+            // outputPath には残骸 (部分的に作成されたファイル) が残る可能性がある。
+            // 単純に `!File.Exists(outputPath)` で restore をスキップすると、bak だけ残って outputPath は壊れた状態。
+            // 残骸を先に削除してから bak から restore する。
+            try
+            {
+                if (backupPath is not null)
+                {
+                    // 残骸削除を試みる (best-effort)
+                    try
+                    {
+                        if (File.Exists(outputPath)) File.Delete(outputPath);
+                        else if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+                    }
+                    catch (Exception partialEx)
+                    {
+                        Logger.Log($"swap 失敗時の残骸削除失敗: {outputPath} ({partialEx.Message})", LogLevel.Warning);
+                    }
+                    // 残骸削除に成功した場合のみ restore (残骸が残ったまま上書き move は失敗するので)
+                    if (!File.Exists(outputPath) && !Directory.Exists(outputPath))
+                    {
+                        if (File.Exists(backupPath)) File.Move(backupPath, outputPath);
+                        else if (Directory.Exists(backupPath)) Directory.Move(backupPath, outputPath);
+                    }
+                    else
+                    {
+                        Logger.Log($"バックアップ復元不能: outputPath に残骸が残存、bak={backupPath} を維持", LogLevel.Error);
+                    }
+                }
+            }
+            catch (Exception restoreEx)
+            {
+                Logger.Log($"バックアップ復元失敗: {backupPath} -> {outputPath} ({restoreEx.Message})", LogLevel.Error);
+            }
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { /* best-effort */ }
+            throw new InvalidOperationException(App.Text("Error.FileLocked", Path.GetFileName(outputPath)), ex);
+        }
+    }
+
+    /// <summary>
     /// 複数のファイル・フォルダを1つのアーカイブにまとめて圧縮する
     /// </summary>
     /// <param name="sourcePaths">圧縮する対象のパスの配列</param>
@@ -1581,49 +1611,7 @@ public static class ArchiveProcessor
                     + scanFailures.Count;
 
                 // atomic swap (codex P1 #3381582647 / P2 #3382065860)
-                if (targetExists && !string.Equals(tempMergedOutputPath, outputPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    string? backupPath = null;
-                    try
-                    {
-                        // codex P2 #3384761808: backupPath への代入は move 成功後に行う
-                        // (元ファイルが無傷のまま catch の残骸削除で消えるのを防ぐ。
-                        //  詳細は CompressItemAsync の同処理コメント参照)。
-                        var backupCandidate = outputPlan.BackupPath;
-                        if (File.Exists(outputPath))
-                        {
-                            File.Move(outputPath, backupCandidate);
-                            backupPath = backupCandidate;
-                        }
-                        File.Move(tempMergedOutputPath, outputPath);
-                        try { if (File.Exists(backupPath)) File.Delete(backupPath); } catch (Exception ce) { Logger.Log($"バックアップ削除に失敗: {backupPath} ({ce.Message})", LogLevel.Warning); }
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Log($"まとめ圧縮 atomic swap 失敗: {tempMergedOutputPath} -> {outputPath} ({ex.Message})", LogLevel.Warning);
-                        // round 6 adversarial: partial Move 残骸を先に削除してから bak restore (CompressItemAsync と同じ)
-                        try
-                        {
-                            if (backupPath is not null)
-                            {
-                                try { if (File.Exists(outputPath)) File.Delete(outputPath); }
-                                catch (Exception partialEx) { Logger.Log($"swap 失敗時の残骸削除失敗: {outputPath} ({partialEx.Message})", LogLevel.Warning); }
-                                if (!File.Exists(outputPath) && File.Exists(backupPath))
-                                    File.Move(backupPath, outputPath);
-                                else if (File.Exists(outputPath))
-                                    Logger.Log($"バックアップ復元不能: outputPath に残骸が残存、bak={backupPath} を維持", LogLevel.Error);
-                            }
-                        }
-                        catch (Exception restoreEx)
-                        {
-                            Logger.Log($"バックアップ復元失敗: {backupPath} -> {outputPath} ({restoreEx.Message})", LogLevel.Error);
-                        }
-                        try { if (File.Exists(tempMergedOutputPath)) File.Delete(tempMergedOutputPath); } catch { /* best-effort */ }
-                        throw new InvalidOperationException(App.Text("Error.FileLocked", Path.GetFileName(outputPath)), ex);
-                    }
-                }
-
-                if (!targetExists) File.Move(tempMergedOutputPath, outputPath);
+                CommitStagedOutput(tempMergedOutputPath, outputPath, outputPlan, targetExists, "まとめ圧縮");
                 Logger.Log($"まとめ圧縮完了: {outputPath}（{resolvedFiles.Count}個のファイル）");
 
                 // パスワード保護圧縮のアクセス不能スキップ警告 (codex P2 #3386876544)。

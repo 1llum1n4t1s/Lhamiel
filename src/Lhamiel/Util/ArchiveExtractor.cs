@@ -233,7 +233,7 @@ public static class ArchiveExtractor
                 return GetLzhArchiveStructureInfo(archivePath, cancellationToken);
 
             // ネイティブ 7z.dll 直列化ゲート（reader より外側で取得して生成→使用→Dispose を覆う）
-            using var nativeGate = NativeArchiveGate.Enter();
+            using var nativeGate = NativeArchiveGate.Enter(cancellationToken);
             using var reader = OpenArchiveReaderWithRetry(archivePath, password);
             var structure = ParseArchiveRootLevel(reader);
 
@@ -377,34 +377,6 @@ public static class ArchiveExtractor
 
     private static void MoveWithRetry(Action moveAction, string sourcePath)
         => LockedFileRetryPolicy.Execute(moveAction, sourcePath);
-
-    /// <summary>
-    /// 個別エントリの展開を試行する（一時ディレクトリからの移動/コピー）。
-    /// 指数バックオフ付きリトライで一時的なロック等に対応する。
-    /// 全リトライ失敗時は false を返し、<paramref name="skipRelativePaths"/> に追加する。
-    /// </summary>
-    internal static async Task<(bool success, Exception? lastError)> TryExtractEntryAsync(
-        string tempPath, string outputPath, string relativePath, bool isDirectory,
-        HashSet<string>? skipRelativePaths = null,
-        int maxRetries = 3, CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            await LockedFileRetryPolicy.ExecuteAsync(
-                () => Task.Run(
-                    () => FileOperations.CopyExtractedItem(tempPath, outputPath, relativePath, isDirectory, overwrite: true),
-                    cancellationToken),
-                relativePath, maxAttempts: maxRetries, initialDelayMs: 200, cancellationToken: cancellationToken);
-            return (true, null);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            Logger.Log($"エントリ展開が全リトライ失敗: {relativePath} - {ex.Message}", LogLevel.Error);
-            skipRelativePaths?.Add(relativePath);
-            return (false, ex);
-        }
-    }
 
     /// <summary>
     /// パス内に無視対象のシステムディレクトリが含まれるかチェック（ゼロアロケーション）
@@ -794,7 +766,7 @@ public static class ArchiveExtractor
         try
         {
             // ネイティブ 7z.dll 直列化ゲート（reader より外側で取得して生成→使用→Dispose を覆う）
-            using var nativeGate = NativeArchiveGate.Enter();
+            using var nativeGate = NativeArchiveGate.Enter(cancellationToken);
             using var reader = password is null
                 ? new ArchiveReader(archivePath)
                 : new ArchiveReader(archivePath, password, new ArchiveOption());
@@ -1845,19 +1817,8 @@ public static class ArchiveExtractor
                 // 直列化し、混在バッチでモーダルが積み重ならないようにする (codex P2 #3386575715)。
                 // ここは NativeArchiveGate 保持中なので、取得順は常に
                 // 「NativeArchiveGate → ダイアログゲート (葉)」の一方向のみ。
-                string? pw;
-                await ArchiveProcessor.ExtractionPasswordDialogGate.WaitAsync(cancellationToken);
-                try
-                {
-                    using var processDialogGate = await CrossProcessResourceGate.EnterMetadataAsync(
-                        Path.Combine(Settings.AppDataDirectory, "extraction-password-dialog"), cancellationToken);
-                    pw = await ArchiveProcessor.PasswordDialogImpl.PromptForPasswordAsync(
-                        archiveName, View.PasswordDialogMode.Extract, isRetry, parentWindow, cancellationToken);
-                }
-                finally
-                {
-                    ArchiveProcessor.ExtractionPasswordDialogGate.Release();
-                }
+                var pw = await ArchiveProcessor.PromptForExtractionPasswordAsync(
+                    archiveName, isRetry, parentWindow, cancellationToken);
                 if (pw is null)
                 {
                     System.Threading.Interlocked.Exchange(ref passwordAcquisitionCancelled, 1);
