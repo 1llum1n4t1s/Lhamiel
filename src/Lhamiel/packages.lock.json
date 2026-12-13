@@ -4,9 +4,9 @@
     "net11.0-windows8.0": {
       "1llum1n4t1s.Sevenzip": {
         "type": "Direct",
-        "requested": "[1.0.96, )",
-        "resolved": "1.0.96",
-        "contentHash": "XRknr+GuIoXmCD5+xJuRh5vNGx0860nslCfBLDKs/a+FImsphyKELhrYlKE+tnElTmwyKzNdZs49498yZ3pL0A=="
+        "requested": "[1.0.98, )",
+        "resolved": "1.0.98",
+        "contentHash": "+wttmyieG0ruI9XiB9UfWegzlageFZhAf9ly9QUZUnOIZb9+yeLs/GHc3oN1m6wsJR3wjMekTKUAJ2jfaidIlA=="
       },
       "Avalonia": {
         "type": "Direct",
@@ -59,12 +59,12 @@
       },
       "CRDebugger.Avalonia": {
         "type": "Direct",
-        "requested": "[1.0.38, )",
-        "resolved": "1.0.38",
-        "contentHash": "WZh27nOhhQ7909wGA1VINGP1U3pLaRT7lzSTrjemDU+DsvxZrtdiHcFq6tyryMObA/SOUwpPKl+NSzgcxgqZgg==",
+        "requested": "[1.0.40, )",
+        "resolved": "1.0.40",
+        "contentHash": "PHzhiKsChGrOaBL5YdqDy2AyrIhbfHJHiKR0fPVL24bnulCoQ3IyIDoGU81qD0msHIjVFKKVgVx7+DiV5GDCpA==",
         "dependencies": {
-          "Avalonia": "12.1.4",
-          "Avalonia.Themes.Fluent": "12.1.4"
+          "Avalonia": "12.2.1",
+          "Avalonia.Themes.Fluent": "12.2.1"
         }
       },
       "Kagayoi.Support.Client": {
@@ -93,11 +93,11 @@
       },
       "SuperLightLogger": {
         "type": "Direct",
-        "requested": "[1.0.23, )",
-        "resolved": "1.0.23",
-        "contentHash": "G+NZ2bWONp9K9/82AF6JnAW7JGUV2nuhcVPUV73vX4jRFd0Bo332mCd6uFPqqNNgucs1N/WutqcjYW7CJmY5kg==",
+        "requested": "[1.0.24, )",
+        "resolved": "1.0.24",
+        "contentHash": "FSXjk+X3Vty4UvNWuQvBaF5esKyVCs/GrKJ6NMHpqoFTnKlgDWWtB8C7FSm6ASndclMy3489GYZMJtfjFTSBkQ==",
         "dependencies": {
-          "Microsoft.Extensions.Logging": "11.0.0"
+          "Microsoft.Extensions.Logging": "11.0.1"
         }
       },
       "System.Security.Cryptography.ProtectedData": {
@@ -108,9 +108,9 @@
       },
       "VelopackUpdateDialog.Avalonia": {
         "type": "Direct",
-        "requested": "[1.0.25, )",
-        "resolved": "1.0.25",
-        "contentHash": "zdlJvHTKBvUKsecWxEkhdruXsv8jaD3SpSgTPl6s51ESxEvBXm0tLNL/I7ceONz5vzSn5Zb3uGgnUFfI666mTw==",
+        "requested": "[1.0.26, )",
+        "resolved": "1.0.26",
+        "contentHash": "Rr2IBC7vakxMAtgVgY+XmmjWCx84GBs1NHOK1C4AWMZeSw6XYL9AXqdNK0kmlScLNnbcnM5/lZf4HPqpBacgCQ==",
         "dependencies": {
           "Avalonia": "12.2.1",
           "CommunityToolkit.Mvvm": "8.4.2",
@@ -235,15 +235,15 @@
       },
       "Microsoft.Extensions.DependencyInjection": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "KygQMITBDDPXw7+AAgdwQvVAaTXuDsc1iCAuvhO73ERxKX+d92cdbgZmpoYF7DIUq2hfs/yO2KD87uIreRy3MA=="
+        "resolved": "11.0.1",
+        "contentHash": "jP60yZEsYAVbGHSGHF8oi/QBdDo+X1D0iH21/19Wv5BcUxhCILwjNS3qMAn+IDLiAceN9wXCvBx1VWUaT6Z4YQ=="
       },
       "Microsoft.Extensions.Logging": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "zsse8MOgo0bj2KAEsSkg9WtNAfZbHbTlGeqfhy5PGozomM3zQM0XzumSQzQ0451IWNSJWLqYaSIQEpCi2j1sCA==",
+        "resolved": "11.0.1",
+        "contentHash": "nhyQtnOfPUumnAzPRRHLUFh9IbKMdjpFnJNVxwTA3k8Z8jgMMb7eUGPNyQgwDwMop+UQUPyuo1D7au4hZYqrPQ==",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection": "11.0.0"
+          "Microsoft.Extensions.DependencyInjection": "11.0.1"
         }
       },
       "SkiaSharp": {
@@ -289,9 +289,9 @@
     "net11.0-windows8.0/win-x64": {
       "1llum1n4t1s.Sevenzip": {
         "type": "Direct",
-        "requested": "[1.0.96, )",
-        "resolved": "1.0.96",
-        "contentHash": "XRknr+GuIoXmCD5+xJuRh5vNGx0860nslCfBLDKs/a+FImsphyKELhrYlKE+tnElTmwyKzNdZs49498yZ3pL0A=="
+        "requested": "[1.0.98, )",
+        "resolved": "1.0.98",
+        "contentHash": "+wttmyieG0ruI9XiB9UfWegzlageFZhAf9ly9QUZUnOIZb9+yeLs/GHc3oN1m6wsJR3wjMekTKUAJ2jfaidIlA=="
       },
       "Kagayoi.UnLhaRe": {
         "type": "Direct",

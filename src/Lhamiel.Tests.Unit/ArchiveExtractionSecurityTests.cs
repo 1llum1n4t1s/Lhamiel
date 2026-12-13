@@ -12,6 +12,33 @@ namespace Lhamiel.Tests.Unit;
 public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNativeWarmup>
 {
     // ==============================
+    // ValidateArchiveEntryPaths（ArchiveReader.Save の前に全 FullName を検証する安全境界）
+    // ==============================
+
+    [Theory]
+    [InlineData("COM¹", "Validation.PathCheckFailed")]
+    [InlineData("nested/NUL.txt", "Validation.PathCheckFailed")]
+    [InlineData("../escape.txt", "Error.ZipSlipDetected")]
+    [InlineData("folder/../../escape.txt", "Error.ZipSlipDetected")]
+    public void ValidateArchiveEntryPaths_RejectsAnUnsafeEntryWithTheMatchingMessage(string entryName, string messageKey)
+    {
+        using var temp = TestDirectory.Create("EntryPathValidation");
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            ArchiveExtractor.ValidateArchiveEntryPaths(["safe.txt", entryName], temp.Path));
+
+        Assert.Equal(App.Text(messageKey, entryName), ex.Message);
+    }
+
+    [Fact]
+    public void ValidateArchiveEntryPaths_AcceptsSafeAndEmptyEntryNames()
+    {
+        using var temp = TestDirectory.Create("EntryPathValidation");
+
+        ArchiveExtractor.ValidateArchiveEntryPaths(["a.txt", "dir/b.txt", null, ""], temp.Path);
+    }
+
+    // ==============================
     // TryResolveSafeEntryPath
     // ==============================
 
@@ -126,30 +153,19 @@ public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNati
     // ExtractArchive
     // ==============================
 
-    [Fact]
-    public async Task ExtractArchive_UnescapedReservedDeviceEntry_IsRejectedBeforeNativeSave()
+    [Theory]
+    [InlineData("NUL")]
+    [InlineData("COM¹")]
+    public async Task ExtractArchive_LibrarySanitizedReservedEntry_UsesEscapedFileName(string entryName)
     {
         using var temp = TestDirectory.Create("ExtractionSecurity");
-        var archive = ExtractorTestFiles.Zip(Path.Combine(temp.Path, "reserved.zip"), ("COM¹", "must-not-reach-device"));
-        var output = Path.Combine(temp.Path, "output");
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ArchiveExtractor.ExtractArchive(archive, output, cancellationToken: TestContext.Current.CancellationToken));
-
-        Assert.False(Directory.Exists(output));
-    }
-
-    [Fact]
-    public async Task ExtractArchive_LibrarySanitizedReservedEntry_UsesEscapedFileName()
-    {
-        using var temp = TestDirectory.Create("ExtractionSecurity");
-        var archive = ExtractorTestFiles.Zip(Path.Combine(temp.Path, "sanitized.zip"), ("NUL", "sanitized"));
+        var archive = ExtractorTestFiles.Zip(Path.Combine(temp.Path, "sanitized.zip"), (entryName, "sanitized"));
         var output = Path.Combine(temp.Path, "output");
 
         await ArchiveExtractor.ExtractArchive(archive, output, cancellationToken: TestContext.Current.CancellationToken);
 
         var extracted = Assert.Single(Directory.GetFiles(output, "*", SearchOption.AllDirectories));
-        Assert.NotEqual("NUL", Path.GetFileName(extracted), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("_" + entryName, Path.GetFileName(extracted));
         Assert.Equal("sanitized", await File.ReadAllTextAsync(extracted, TestContext.Current.CancellationToken));
     }
 

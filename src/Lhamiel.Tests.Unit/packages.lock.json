@@ -37,8 +37,8 @@
       },
       "1llum1n4t1s.Sevenzip": {
         "type": "Transitive",
-        "resolved": "1.0.96",
-        "contentHash": "XRknr+GuIoXmCD5+xJuRh5vNGx0860nslCfBLDKs/a+FImsphyKELhrYlKE+tnElTmwyKzNdZs49498yZ3pL0A=="
+        "resolved": "1.0.98",
+        "contentHash": "+wttmyieG0ruI9XiB9UfWegzlageFZhAf9ly9QUZUnOIZb9+yeLs/GHc3oN1m6wsJR3wjMekTKUAJ2jfaidIlA=="
       },
       "Avalonia": {
         "type": "Transitive",
@@ -222,15 +222,15 @@
       },
       "Microsoft.Extensions.DependencyInjection": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "KygQMITBDDPXw7+AAgdwQvVAaTXuDsc1iCAuvhO73ERxKX+d92cdbgZmpoYF7DIUq2hfs/yO2KD87uIreRy3MA=="
+        "resolved": "11.0.1",
+        "contentHash": "jP60yZEsYAVbGHSGHF8oi/QBdDo+X1D0iH21/19Wv5BcUxhCILwjNS3qMAn+IDLiAceN9wXCvBx1VWUaT6Z4YQ=="
       },
       "Microsoft.Extensions.Logging": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "zsse8MOgo0bj2KAEsSkg9WtNAfZbHbTlGeqfhy5PGozomM3zQM0XzumSQzQ0451IWNSJWLqYaSIQEpCi2j1sCA==",
+        "resolved": "11.0.1",
+        "contentHash": "nhyQtnOfPUumnAzPRRHLUFh9IbKMdjpFnJNVxwTA3k8Z8jgMMb7eUGPNyQgwDwMop+UQUPyuo1D7au4hZYqrPQ==",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection": "11.0.0"
+          "Microsoft.Extensions.DependencyInjection": "11.0.1"
         }
       },
       "Microsoft.TestPlatform.ObjectModel": {
@@ -282,10 +282,10 @@
       },
       "SuperLightLogger": {
         "type": "Transitive",
-        "resolved": "1.0.23",
-        "contentHash": "G+NZ2bWONp9K9/82AF6JnAW7JGUV2nuhcVPUV73vX4jRFd0Bo332mCd6uFPqqNNgucs1N/WutqcjYW7CJmY5kg==",
+        "resolved": "1.0.24",
+        "contentHash": "FSXjk+X3Vty4UvNWuQvBaF5esKyVCs/GrKJ6NMHpqoFTnKlgDWWtB8C7FSm6ASndclMy3489GYZMJtfjFTSBkQ==",
         "dependencies": {
-          "Microsoft.Extensions.Logging": "11.0.0"
+          "Microsoft.Extensions.Logging": "11.0.1"
         }
       },
       "System.Security.AccessControl": {
@@ -310,8 +310,8 @@
       },
       "VelopackUpdateDialog.Avalonia": {
         "type": "Transitive",
-        "resolved": "1.0.25",
-        "contentHash": "zdlJvHTKBvUKsecWxEkhdruXsv8jaD3SpSgTPl6s51ESxEvBXm0tLNL/I7ceONz5vzSn5Zb3uGgnUFfI666mTw==",
+        "resolved": "1.0.26",
+        "contentHash": "Rr2IBC7vakxMAtgVgY+XmmjWCx84GBs1NHOK1C4AWMZeSw6XYL9AXqdNK0kmlScLNnbcnM5/lZf4HPqpBacgCQ==",
         "dependencies": {
           "Avalonia": "12.2.1",
           "CommunityToolkit.Mvvm": "8.4.2",
@@ -375,7 +375,7 @@
       "lhamiel": {
         "type": "Project",
         "dependencies": {
-          "1llum1n4t1s.Sevenzip": "[1.0.96, )",
+          "1llum1n4t1s.Sevenzip": "[1.0.98, )",
           "Avalonia": "[12.2.1, )",
           "Avalonia.Desktop": "[12.2.1, )",
           "Avalonia.Fonts.Inter": "[12.2.1, )",
@@ -383,9 +383,9 @@
           "CommunityToolkit.Mvvm": "[8.4.2, )",
           "Kagayoi.Support.Client": "[1.0.10, )",
           "Kagayoi.UnLhaRe": "[1.0.4, )",
-          "SuperLightLogger": "[1.0.23, )",
+          "SuperLightLogger": "[1.0.24, )",
           "System.Security.Cryptography.ProtectedData": "[11.0.1, )",
-          "VelopackUpdateDialog.Avalonia": "[1.0.25, )"
+          "VelopackUpdateDialog.Avalonia": "[1.0.26, )"
         }
       }
     }
