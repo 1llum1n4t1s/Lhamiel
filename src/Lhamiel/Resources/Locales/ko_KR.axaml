@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ 업데이트 확인 중 오류가 발생했습니다.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">업데이트 확인 시간이 초과되었습니다.</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">업데이트 다운로드 중...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">업데이트가 다운로드되었습니다. 적용 중...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">이미 최신 버전입니다.</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">다운로드 시간이 초과되었습니다.</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">settings.json을 지금 읽을 수 없어(다른 앱에서 열려 있을 수 있습니다) 기존 설정을 보호하기 위해 저장을 취소했습니다</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel이 settings.json을 읽지 못해 기본 설정으로 시작했습니다. 이번 실행 중의 변경 사항은 저장되지 않습니다. 저장된 압축 암호와 암호 보호 설정도 읽지 못했으므로 암호 보호 없이 압축 파일이 만들어질 수 있습니다. 다른 Lhamiel이나 앱이 settings.json을 열고 있지 않은지 확인한 뒤 Lhamiel을 다시 시작하세요.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">settings.json을 읽지 못했으므로 이 변경(오른쪽 클릭 메뉴, 파일 연결, 아이콘, 바로 가기)을 적용할 수 없습니다. 앱을 다시 시작하세요.</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">압축 해제된 파일을 찾을 수 없습니다.</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">경로 검증에 실패했습니다: {0}</x:String>

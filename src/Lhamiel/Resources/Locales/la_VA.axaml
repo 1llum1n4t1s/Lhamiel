@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ Error accidit dum renovationes quaeruntur.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Tempus quaerendi renovationes excessum est.</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">Renovatio deponitur...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Renovatio deposita. Applicatur...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">Iam versio novissima.</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">Tempus deponendi excessum est.</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">Fasciculus settings.json nunc legi non potest (fortasse ab alia applicatione apertus est); servatio omissa est ut optiones tuae exstantes tuerentur</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel fasciculum settings.json legere non potuit et cum optionibus praedefinitis incepit. Mutationes huius sessionis non servabuntur. Signum compressionis servatum et tutela signi etiam legi non potuerunt, itaque archiva sine tutela signi fieri possunt. Vide num alius Lhamiel vel alia applicatio settings.json aperuerit, deinde Lhamiel rursus incipe.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Quia settings.json legi non potuit, haec mutatio (menu contextualis, associationes fasciculorum, icones vel breviationes) applicari non potest. Applicationem rursus incipe.</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">Fasciculus extractus non inventus.</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">Validatio viae defecit: {0}</x:String>

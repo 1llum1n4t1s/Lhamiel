@@ -11,32 +11,14 @@ namespace Lhamiel.Tests.Unit;
 /// </summary>
 public sealed class UpdateCheckerTests
 {
-    private sealed class RecordingProgress : IProgress<string>
-    {
-        public List<string> Reports { get; } = [];
-
-        public void Report(string value) => Reports.Add(value);
-    }
-
     [Fact]
     public async Task AFailureBuildingTheUpdateManager_ReturnsAnErrorResultWithoutThrowing()
     {
-        var result = await UpdateChecker.CheckAndDownloadAsync(
-            cancellationToken: TestContext.Current.CancellationToken);
+        var result = await UpdateChecker.CheckAndDownloadAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(
             new UpdateChecker.CheckResult(
                 UpdateChecker.UpdateResult.Error, null, null, App.Text("Update.CheckError")),
             result);
-    }
-
-    [Fact]
-    public async Task AFailureBuildingTheUpdateManager_ReportsNoStatusToTheCaller()
-    {
-        var progress = new RecordingProgress();
-
-        await UpdateChecker.CheckAndDownloadAsync(progress, TestContext.Current.CancellationToken);
-
-        Assert.Empty(progress.Reports);
     }
 }

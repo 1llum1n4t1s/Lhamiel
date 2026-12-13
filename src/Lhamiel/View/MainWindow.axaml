@@ -420,7 +420,7 @@
                                         Margin="28,-2,0,0"
                                         FontSize="12"
                                         Foreground="{DynamicResource Brush.FG2}"
-                                        IsVisible="{Binding ShowZipExplorerWarning}"
+                                        IsVisible="{Binding IsZipFormatAndPasswordOn}"
                                         Text="{DynamicResource Text.Settings.Compression.ZipAesExplorerNote}"
                                         TextWrapping="Wrap" />
 

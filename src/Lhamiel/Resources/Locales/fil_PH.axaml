@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ May naganap na error habang tinitingnan ang mga update.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Nag-timeout ang pag-check ng update.</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">Dina-download ang update...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Na-download na ang update. Ina-apply...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">Pinakabagong bersyon na.</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">Nag-timeout ang pag-download.</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">Hindi mabasa ang settings.json ngayon (maaaring bukas ito sa ibang app), kaya kinansela ang pag-save upang protektahan ang iyong kasalukuyang mga setting</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Hindi nabasa ng Lhamiel ang settings.json at nagsimula ito gamit ang mga default na setting. Hindi mase-save ang mga pagbabago sa sesyong ito. Hindi rin nabasa ang naka-save na password sa compression at ang proteksyon ng password, kaya maaaring magawa ang mga archive nang walang proteksyon ng password. Tingnan kung may ibang Lhamiel o app na may bukas na settings.json, saka simulan muli ang Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Dahil hindi nabasa ang settings.json, hindi maisasagawa ang pagbabagong ito (context menu, mga file association, mga icon o mga shortcut). Pakisimulang muli ang app.</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">Hindi natagpuan ang na-extract na file.</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">Nabigo ang path validation: {0}</x:String>

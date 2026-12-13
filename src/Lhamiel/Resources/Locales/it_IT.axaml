@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ Si è verificato un errore durante il controllo degli aggiornamenti.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Il controllo degli aggiornamenti è scaduto.</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">Download dell'aggiornamento in corso...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Aggiornamento scaricato. Applicazione in corso...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">È già l'ultima versione.</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">Il download è scaduto.</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">settings.json non è leggibile al momento (potrebbe essere aperto in un'altra app), quindi il salvataggio è stato annullato per proteggere le impostazioni esistenti</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel non ha potuto leggere settings.json ed è stato avviato con le impostazioni predefinite. Le modifiche di questa sessione non verranno salvate. Anche la password di compressione salvata e la protezione con password non sono state lette, quindi gli archivi potrebbero essere creati senza protezione con password. Verifica che nessun altro Lhamiel o app abbia aperto settings.json, poi riavvia Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Poiché settings.json non è stato letto, questa modifica (menu contestuale, associazioni di file, icone o collegamenti) non può essere applicata. Riavvia l'app.</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">File estratto non trovato.</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">Validazione del percorso non riuscita: {0}</x:String>

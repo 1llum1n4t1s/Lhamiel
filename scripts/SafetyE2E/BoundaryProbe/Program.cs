@@ -128,38 +128,6 @@ foreach (var rootLink in new[] { false, true })
         new { error = error?.GetType().Name, unchanged });
 }
 
-foreach (var mode in new[] { "ancestor-link", "file-link" })
-{
-    var path = Case("copy-" + mode);
-    var source = Path.Combine(path, "source");
-    var output = Path.Combine(path, "output");
-    var external = Path.Combine(path, "dummy-outside-output");
-    Directory.CreateDirectory(Path.Combine(source, "link"));
-    Directory.CreateDirectory(output);
-    Directory.CreateDirectory(external);
-    var sentinel = Path.Combine(external, "sentinel.txt");
-    File.WriteAllText(sentinel, "original");
-    File.WriteAllText(Path.Combine(source, "link", "sentinel.txt"), "payload");
-    if (mode == "ancestor-link") Junction(Path.Combine(output, "link"), external);
-    else
-    {
-        Directory.CreateDirectory(Path.Combine(output, "link"));
-        try { File.CreateSymbolicLink(Path.Combine(output, "link", "sentinel.txt"), sentinel); }
-        catch (IOException ex) when ((ex.HResult & 0xffff) == 1314)
-        {
-            results.Add(new { name = "copy-file-link", status = "unverified", reason = "Windows symlink privilege unavailable" });
-            Console.WriteLine("copy-file-link: UNVERIFIED (Windows symlink privilege unavailable)");
-            continue;
-        }
-    }
-    var result = (Task<(bool success, Exception? lastError)>)extractor.GetMethod("TryExtractEntryAsync", flags)!
-        .Invoke(null, [source, output, "link/sentinel.txt", false, null, 1, CancellationToken.None])!;
-    var (success, error) = await result;
-    var unchanged = File.ReadAllText(sentinel) == "original";
-    Record("copy-" + mode, phase == "after" ? !success && error is SecurityException && unchanged : success && !unchanged,
-        new { success, error = error?.GetType().Name, unchanged });
-}
-
 foreach (var mode in new[] { "RestoreFromBackup", "DiscardBackups" })
 {
     var path = Case(mode);

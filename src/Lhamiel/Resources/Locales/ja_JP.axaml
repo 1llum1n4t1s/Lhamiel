@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ 更新チェック中にエラーが発生しました。</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">更新チェックがタイムアウトしました。</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">更新をダウンロード中...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">更新をダウンロードしました。適用中...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">最新バージョンです。</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">ダウンロードがタイムアウトしました。</x:String>
@@ -316,7 +315,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">settings.json を読めないため（他のアプリが開いている可能性があります）、既存の設定を守るために保存を中止しました</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">settings.json を読み込めなかったため、既定の設定で起動しました。この起動中の変更は保存されません。保存済みの圧縮パスワード・パスワード保護の設定も読めていないため、このまま圧縮するとパスワード保護なしで作成される場合があります。settings.json を開いている他の Lhamiel やアプリがないか確認し、Lhamiel を再起動してください。</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">settings.json を読めていないため、この操作（右クリックメニュー・ファイルの関連付け・アイコン・ショートカットの変更）は適用できません。アプリを再起動してください。</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">展開されたファイルが見つかりません。</x:String>
 
   <!-- パス検証メッセージ -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">パスの検証に失敗しました: {0}</x:String>

@@ -7,7 +7,7 @@ namespace Lhamiel.Tests.Unit;
 /// <summary>
 /// LockedFileRetryPolicy のテスト。
 /// 「どの例外を一時的なロックとみなすか」は IsTransientLockError の表で、
-/// 「何回・どんな待機で再試行するか」は Execute / ExecuteAsync のループで確かめる。
+/// 「何回・どんな待機で再試行するか」は Execute のループで確かめる。
 /// 待機は initialDelayMs を 1 にして短くし、本番の既定値（50 ms・6 回）は変えない。
 /// </summary>
 public class LockedFileRetryPolicyTests
@@ -110,21 +110,6 @@ public class LockedFileRetryPolicyTests
     }
 
     // === Execute ===
-
-    [Fact]
-    public void Execute_ALockThatClearsOnTheSecondAttempt()
-    {
-        var callCount = 0;
-
-        LockedFileRetryPolicy.Execute(() =>
-        {
-            callCount++;
-            if (callCount == 1)
-                throw Locked();
-        }, "test", maxAttempts: 3, initialDelayMs: 1);
-
-        Assert.Equal(2, callCount);
-    }
 
     [Fact]
     public void Execute_AnActionThatSucceedsAtOnce()
@@ -236,83 +221,6 @@ public class LockedFileRetryPolicyTests
         }, "test", maxAttempts: 3, initialDelayMs: 1);
 
         Assert.Equal("success", result);
-    }
-
-    // === ExecuteAsync ===
-
-    [Fact]
-    public async Task ExecuteAsync_ALockThatClearsOnTheSecondAttempt()
-    {
-        var callCount = 0;
-
-        await LockedFileRetryPolicy.ExecuteAsync(() =>
-        {
-            callCount++;
-            return callCount == 1 ? Task.FromException(Locked()) : Task.CompletedTask;
-        }, "test", maxAttempts: 3, initialDelayMs: 1);
-
         Assert.Equal(2, callCount);
-    }
-
-    [Fact]
-    public async Task ExecuteAsync_ALockThatNeverClears()
-    {
-        var callCount = 0;
-
-        var ex = await Assert.ThrowsAsync<IOException>(() => LockedFileRetryPolicy.ExecuteAsync(() =>
-        {
-            callCount++;
-            return Task.FromException(Locked("always locked"));
-        }, "test", maxAttempts: 3, initialDelayMs: 1));
-
-        Assert.Equal((3, "always locked"), (callCount, ex.Message));
-    }
-
-    [Fact]
-    public async Task ExecuteAsync_ANonTransientException()
-    {
-        var callCount = 0;
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => LockedFileRetryPolicy.ExecuteAsync(() =>
-        {
-            callCount++;
-            return Task.FromException(new InvalidOperationException("not transient"));
-        }, "test", maxAttempts: 3, initialDelayMs: 1));
-
-        Assert.Equal(1, callCount);
-    }
-
-    [Fact]
-    public async Task ExecuteAsync_ACancelledTokenBeforeTheFirstAttempt()
-    {
-        using var cts = new CancellationTokenSource();
-        await cts.CancelAsync();
-        var callCount = 0;
-
-        await Assert.ThrowsAsync<OperationCanceledException>(() => LockedFileRetryPolicy.ExecuteAsync(
-            () =>
-            {
-                callCount++;
-                return Task.CompletedTask;
-            }, "test", cancellationToken: cts.Token));
-
-        Assert.Equal(0, callCount);
-    }
-
-    [Fact]
-    public async Task ExecuteAsync_ACancellationDuringTheWait()
-    {
-        // 待機は 10 秒だが、キャンセル済みなら待たずに TaskCanceledException（OperationCanceledException の派生）になる。
-        using var cts = new CancellationTokenSource();
-        var callCount = 0;
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => LockedFileRetryPolicy.ExecuteAsync(() =>
-        {
-            callCount++;
-            cts.Cancel();
-            return Task.FromException(Locked());
-        }, "test", maxAttempts: 3, initialDelayMs: 10_000, cancellationToken: cts.Token));
-
-        Assert.Equal(1, callCount);
     }
 }

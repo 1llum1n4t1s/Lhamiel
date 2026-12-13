@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ Произошла ошибка при проверке обновлений.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Время ожидания проверки обновлений истекло.</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">Загрузка обновления...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Обновление загружено. Применение...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">Установлена последняя версия.</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">Время ожидания загрузки истекло.</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">Сейчас не удаётся прочитать settings.json (возможно, он открыт в другом приложении), поэтому сохранение отменено, чтобы защитить существующие настройки</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel не удалось прочитать settings.json, и он запущен с настройками по умолчанию. Изменения в этом сеансе не будут сохранены. Сохранённый пароль сжатия и защита паролем также не были прочитаны, поэтому архивы могут создаваться без защиты паролем. Проверьте, не открыт ли settings.json в другом Lhamiel или приложении, и перезапустите Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Поскольку settings.json не удалось прочитать, это изменение (контекстное меню, сопоставления файлов, значки или ярлыки) применить нельзя. Перезапустите приложение.</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">Извлечённый файл не найден.</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">Проверка пути не пройдена: {0}</x:String>

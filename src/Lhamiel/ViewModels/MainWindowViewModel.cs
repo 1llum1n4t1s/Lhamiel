@@ -77,13 +77,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsZipFormat))]
     [NotifyPropertyChangedFor(nameof(IsSevenZipFormat))]
-    [NotifyPropertyChangedFor(nameof(IsTarFormat))]
-    [NotifyPropertyChangedFor(nameof(IsLzhFormat))]
     [NotifyPropertyChangedFor(nameof(IsZipOrSevenZipFormat))]
     [NotifyPropertyChangedFor(nameof(IsPasswordUnsupportedFormat))]
     [NotifyPropertyChangedFor(nameof(IsPasswordSubPanelVisible))]
     [NotifyPropertyChangedFor(nameof(IsZipFormatAndPasswordOn))]
-    [NotifyPropertyChangedFor(nameof(ShowZipExplorerWarning))]
     [NotifyPropertyChangedFor(nameof(EncryptFileNamesEnabled))]
     private string _selectedCompressionFormat = "ZIP";
 
@@ -139,7 +136,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPasswordSubPanelVisible))]
     [NotifyPropertyChangedFor(nameof(IsZipFormatAndPasswordOn))]
-    [NotifyPropertyChangedFor(nameof(ShowZipExplorerWarning))]
     [NotifyPropertyChangedFor(nameof(IsRememberModeActive))]
     private bool _isPasswordProtectionEnabled;
 
@@ -162,13 +158,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool IsZipFormat => string.Equals(SelectedCompressionFormat, "ZIP", StringComparison.OrdinalIgnoreCase);
     public bool IsSevenZipFormat => string.Equals(SelectedCompressionFormat, "7z", StringComparison.OrdinalIgnoreCase);
-    public bool IsTarFormat => string.Equals(SelectedCompressionFormat, "TAR", StringComparison.OrdinalIgnoreCase);
-    public bool IsLzhFormat => string.Equals(SelectedCompressionFormat, "LZH", StringComparison.OrdinalIgnoreCase);
     public bool IsZipOrSevenZipFormat => IsZipFormat || IsSevenZipFormat;
     public bool IsPasswordUnsupportedFormat => !IsZipOrSevenZipFormat;
     public bool IsPasswordSubPanelVisible => IsPasswordProtectionEnabled && IsZipOrSevenZipFormat;
     public bool IsZipFormatAndPasswordOn => IsZipFormat && IsPasswordProtectionEnabled;
-    public bool ShowZipExplorerWarning => IsZipFormatAndPasswordOn;
     /// <summary>EncryptFileNames チェックボックスを有効にする条件: format=7z（ZIP では仕様上不可能）。</summary>
     public bool EncryptFileNamesEnabled => IsSevenZipFormat;
     public bool IsRememberModeActive => IsPasswordProtectionEnabled

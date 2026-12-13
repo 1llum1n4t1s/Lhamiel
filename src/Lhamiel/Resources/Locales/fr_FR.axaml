@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ Une erreur est survenue lors de la vérification des mises à jour.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">La vérification des mises à jour a expiré.</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">Téléchargement de la mise à jour...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Mise à jour téléchargée. Application en cours...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">Vous disposez déjà de la dernière version.</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">Le téléchargement a expiré.</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">settings.json est actuellement illisible (une autre application l'a peut-être ouvert) ; l'enregistrement a été annulé pour protéger vos paramètres existants</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel n'a pas pu lire settings.json et a démarré avec les paramètres par défaut. Les modifications de cette session ne seront pas enregistrées. Le mot de passe de compression enregistré et la protection par mot de passe n'ont pas pu être lus non plus ; les archives risquent donc d'être créées sans protection par mot de passe. Vérifiez qu'aucun autre Lhamiel ou aucune autre application n'a ouvert settings.json, puis redémarrez Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">settings.json n'ayant pas pu être lu, cette modification (menu contextuel, associations de fichiers, icônes ou raccourcis) ne peut pas être appliquée. Veuillez redémarrer l'application.</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">Fichier extrait introuvable.</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">La validation du chemin a échoué : {0}</x:String>

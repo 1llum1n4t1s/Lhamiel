@@ -15,16 +15,11 @@ namespace Lhamiel.Models;
 /// </para>
 /// <para>
 /// Locale キーは <c>src/Lhamiel/Resources/Locales/en_US.axaml</c> の <c>Text.SelfUpdate.*</c> と <c>Text.Close</c> に対応。
-/// プレフィクスは <see cref="KeyPrefix"/> で一箇所に集約してあるため、リファクタ時の影響範囲が狭い。
-/// サフィックスのタイポはビルド時に検出されず実行時に英語フォールバック表示になるため、
-/// 編集時は Locale ファイルの key と並べて確認すること。
+/// キーはリテラルで書くため、LocaleTests が存在しないキーをテストで検出する。
 /// </para>
 /// </summary>
 public sealed class LhamielUpdateStrings : IUpdateDialogStrings, INotifyPropertyChanged
 {
-    /// <summary>SelfUpdate 系 Locale キーの共通プレフィクス。</summary>
-    private const string KeyPrefix = "SelfUpdate.";
-
     /// <summary>シングルトン インスタンス。</summary>
     public static LhamielUpdateStrings Instance { get; } = new();
 
@@ -46,26 +41,26 @@ public sealed class LhamielUpdateStrings : IUpdateDialogStrings, INotifyProperty
     }
 
     /// <inheritdoc />
-    public string Title => App.Text(KeyPrefix + "Title");
+    public string Title => App.Text("SelfUpdate.Title");
 
     /// <inheritdoc />
-    public string AvailableHeader => App.Text(KeyPrefix + "Available");
+    public string AvailableHeader => App.Text("SelfUpdate.Available");
 
     /// <inheritdoc />
-    public string DownloadAndInstall => App.Text(KeyPrefix + "DownloadAndInstall");
+    public string DownloadAndInstall => App.Text("SelfUpdate.DownloadAndInstall");
 
     /// <inheritdoc />
-    public string IgnoreThisVersion => App.Text(KeyPrefix + "IgnoreThisVersion");
+    public string IgnoreThisVersion => App.Text("SelfUpdate.IgnoreThisVersion");
 
     /// <inheritdoc />
-    public string UpToDateMessage => App.Text(KeyPrefix + "UpToDate");
+    public string UpToDateMessage => App.Text("SelfUpdate.UpToDate");
 
     /// <inheritdoc />
-    public string ErrorHeader => App.Text(KeyPrefix + "Error");
+    public string ErrorHeader => App.Text("SelfUpdate.Error");
 
     /// <inheritdoc />
     public string Close => App.Text("Close");
 
     /// <inheritdoc />
-    public string CheckingMessage => App.Text(KeyPrefix + "Checking");
+    public string CheckingMessage => App.Text("SelfUpdate.Checking");
 }

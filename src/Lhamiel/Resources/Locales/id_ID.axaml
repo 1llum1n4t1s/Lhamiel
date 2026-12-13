@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ Terjadi kesalahan saat memeriksa pembaruan.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Pemeriksaan pembaruan habis waktu.</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">Mengunduh pembaruan...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Pembaruan telah diunduh. Menerapkan...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">Sudah versi terbaru.</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">Pengunduhan habis waktu.</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">settings.json saat ini tidak dapat dibaca (mungkin sedang dibuka aplikasi lain), sehingga penyimpanan dibatalkan untuk melindungi pengaturan Anda yang ada</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel tidak dapat membaca settings.json dan dimulai dengan pengaturan default. Perubahan pada sesi ini tidak akan disimpan. Kata sandi kompresi yang tersimpan dan pengaturan perlindungan kata sandi juga tidak dapat dibaca, sehingga arsip mungkin dibuat tanpa perlindungan kata sandi. Periksa apakah Lhamiel atau aplikasi lain membuka settings.json, lalu mulai ulang Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Karena settings.json tidak dapat dibaca, perubahan ini (menu konteks, asosiasi file, ikon, atau pintasan) tidak dapat diterapkan. Silakan mulai ulang aplikasi.</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">Berkas yang diekstrak tidak ditemukan.</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">Validasi jalur gagal: {0}</x:String>

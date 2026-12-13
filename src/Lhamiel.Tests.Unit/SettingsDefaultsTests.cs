@@ -5,7 +5,7 @@ using static Lhamiel.Tests.Unit.SettingsTestSupport;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// Settings の既定値、ResetToDefaults の網羅、旧 ExcludedFilePatterns の保持。
+/// Settings の既定値、旧 ExcludedFilePatterns の保持。
 /// 既定値の正本はここにだけ書く（SanitizeAfterLoad・回収・パスワードの各テストは既定値を再確認しない）。
 /// </summary>
 public class SettingsDefaultsTests
@@ -58,21 +58,6 @@ public class SettingsDefaultsTests
     public void NewSettings_HasTheDocumentedDefaults()
     {
         Assert.Equal(ExpectedDefaults(), Describe(new Settings()));
-    }
-
-    /// <summary>
-    /// 全プロパティを既定値と違う値にしてからリセットし、新規インスタンスと同じに戻ること。
-    /// v1.0.160 で導入 → 同 ver 取り下げ → 再リリースで再導入した際の、ResetToDefaults の漏れ修正の回帰もここで検出する。
-    /// </summary>
-    [Fact]
-    public void ResetToDefaults_AfterChangingEveryProperty_EqualsNewSettings()
-    {
-        var settings = new Settings();
-        ChangeEveryProperty(settings);
-
-        settings.ResetToDefaults();
-
-        Assert.Equal(Describe(new Settings()), Describe(settings));
     }
 
     [Fact]

@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ புதுப்பிப்புகளைச் சரிபார்க்கும் போது பிழை ஏற்பட்டது.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">புதுப்பிப்பு சரிபார்ப்பு காலாவதியானது.</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">புதுப்பிப்பைப் பதிவிறக்குகிறது...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">புதுப்பிப்பு பதிவிறக்கப்பட்டது. பயன்படுத்துகிறது...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">ஏற்கனவே சமீபத்திய பதிப்பு.</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">பதிவிறக்கம் காலாவதியானது.</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">settings.json ஐ இப்போது படிக்க முடியவில்லை (வேறு பயன்பாடு அதைத் திறந்து வைத்திருக்கலாம்), எனவே உங்கள் தற்போதைய அமைப்புகளைப் பாதுகாக்க சேமிப்பு ரத்து செய்யப்பட்டது</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel ஆல் settings.json ஐப் படிக்க முடியவில்லை, இயல்புநிலை அமைப்புகளுடன் தொடங்கியது. இந்த அமர்வில் செய்யும் மாற்றங்கள் சேமிக்கப்படாது. சேமித்த சுருக்கக் கடவுச்சொல்லும் கடவுச்சொல் பாதுகாப்பு அமைப்பும் படிக்கப்படவில்லை, எனவே காப்பகங்கள் கடவுச்சொல் பாதுகாப்பு இல்லாமல் உருவாக்கப்படலாம். வேறு Lhamiel அல்லது பயன்பாடு settings.json ஐத் திறந்துள்ளதா எனச் சரிபார்த்து, Lhamiel ஐ மீண்டும் தொடங்கவும்.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">settings.json ஐப் படிக்க முடியாததால், இந்த மாற்றத்தை (வலது-கிளிக் மெனு, கோப்பு தொடர்புகள், ஐகான்கள், குறுக்குவழிகள்) செயல்படுத்த முடியாது. பயன்பாட்டை மீண்டும் தொடங்கவும்.</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">பிரித்தெடுக்கப்பட்ட கோப்பு கிடைக்கவில்லை.</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">பாதை சரிபார்ப்பு தோல்வியடைந்தது: {0}</x:String>

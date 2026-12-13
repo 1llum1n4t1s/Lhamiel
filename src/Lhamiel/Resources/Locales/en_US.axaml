@@ -200,7 +200,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ An error occurred while checking for updates.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Update check timed out.</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">Downloading update...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Update downloaded. Applying...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">Already the latest version.</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">Download timed out.</x:String>
@@ -315,7 +314,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">settings.json cannot be read right now (another app may have it open), so saving was cancelled to protect your existing settings</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel could not read settings.json and started with default settings. Changes made during this session will not be saved. Your saved compression password and password protection settings could not be read either, so archives may be created without password protection. Check whether another Lhamiel or app has settings.json open, then restart Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Because settings.json could not be read, this change (context menu, file associations, icons or shortcuts) cannot be applied. Please restart the app.</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">Extracted file not found.</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">Path validation failed: {0}</x:String>

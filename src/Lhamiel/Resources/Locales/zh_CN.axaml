@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ 检查更新时发生错误。</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">检查更新超时。</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">正在下载更新...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">更新已下载，正在应用...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">已是最新版本。</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">下载超时。</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">目前无法读取 settings.json（可能被其他应用打开），为保护现有设置已取消保存</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel 无法读取 settings.json，已使用默认设置启动。本次运行期间的更改不会被保存。已保存的压缩密码和密码保护设置也未能读取，因此创建的压缩包可能没有密码保护。请检查是否有其他 Lhamiel 或应用正在打开 settings.json，然后重新启动 Lhamiel。</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">由于无法读取 settings.json，此更改（右键菜单、文件关联、图标或快捷方式）无法应用。请重新启动应用。</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">未找到已解压的文件。</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">路径验证失败：{0}</x:String>

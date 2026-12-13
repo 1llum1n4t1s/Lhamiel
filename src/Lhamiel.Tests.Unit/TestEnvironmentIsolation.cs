@@ -6,7 +6,7 @@ namespace Lhamiel.Tests.Unit;
 
 /// <summary>
 /// テストアセンブリの読み込み直後に、設定・.lhaignore・ログ等の保存先を使い捨てフォルダーへ差し替える。
-/// 差し替えないと、<c>Settings.ResetToDefaults()</c> や <c>SettingsManager.MutateAndSave</c> が
+/// 差し替えないと、<c>SettingsManager.MutateAndSave</c> が
 /// 実ユーザーの <c>%LocalAppData%\Lhamiel</c> を書き換える。
 /// </summary>
 /// <remarks>

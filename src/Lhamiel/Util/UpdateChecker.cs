@@ -86,10 +86,9 @@ public static class UpdateChecker
     /// 更新を確認し、利用可能であればダウンロードまで行う。
     /// 適用は呼び出し元で行う（サイレント版は ApplyUpdatesAndExit、UI版は ApplyUpdatesAndRestart）。
     /// </summary>
-    /// <param name="statusProgress">状態メッセージの進捗報告（UI表示用、nullの場合は無視）</param>
     /// <param name="cancellationToken">キャンセルトークン</param>
     /// <returns>更新チェック結果</returns>
-    public static async Task<CheckResult> CheckAndDownloadAsync(IProgress<string>? statusProgress = null, CancellationToken cancellationToken = default)
+    public static async Task<CheckResult> CheckAndDownloadAsync(CancellationToken cancellationToken = default)
     {
         try
         {
@@ -109,7 +108,6 @@ public static class UpdateChecker
             }
 
             Logger.Log($"更新チェック: 配信元: {baseUrl}, チャンネル: {channel}");
-            statusProgress?.Report(App.Text("Update.Downloading"));
 
             // 更新チェック（Velopack の CheckForUpdatesAsync は CancellationToken を受け取らないため、タイムアウトは Task.WhenAny で実装）
             UpdateInfo? updateInfo;
@@ -140,7 +138,6 @@ public static class UpdateChecker
             }
 
             Logger.Log("新しいバージョンを検出しました。更新をダウンロードしています...");
-            statusProgress?.Report(App.Text("Update.Downloading"));
 
             // ダウンロード
             try

@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ Ocorreu um erro ao verificar atualizações.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">A verificação de atualização expirou.</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">Baixando atualização...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Atualização baixada. Aplicando...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">Já está na versão mais recente.</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">O download expirou.</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">O settings.json não pode ser lido agora (outro aplicativo pode estar com ele aberto), então o salvamento foi cancelado para proteger suas configurações existentes</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">O Lhamiel não conseguiu ler o settings.json e foi iniciado com as configurações padrão. As alterações feitas nesta sessão não serão salvas. A senha de compactação salva e a proteção por senha também não puderam ser lidas, portanto os arquivos podem ser criados sem proteção por senha. Verifique se outro Lhamiel ou aplicativo está com o settings.json aberto e reinicie o Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Como o settings.json não pôde ser lido, esta alteração (menu de contexto, associações de arquivo, ícones ou atalhos) não pode ser aplicada. Reinicie o aplicativo.</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">Arquivo extraído não encontrado.</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">A validação do caminho falhou: {0}</x:String>

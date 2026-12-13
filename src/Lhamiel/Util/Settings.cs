@@ -1139,50 +1139,6 @@ public class Settings
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>
-    /// 設定をデフォルト値にリセットする
-    /// </summary>
-    public void ResetToDefaults()
-    {
-        Theme = "System";
-        CompressionFormat = "ZIP";
-        FileIconVariant = FileIconVariantClassic;
-        AppIconVariant = AppIconVariantClassic;
-        ExtractionOutputDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-        CompressionOutputDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-        ExtractionOutputToSameDirectory = false;
-        CompressionOutputToSameDirectory = false;
-        OpenExtractionOutputFolder = true;
-        OpenCompressionOutputFolder = true;
-        CreateArchiveNameFolder = true;
-        DirectoryStructureMode = DirectoryStructureMode.IncludeRoot;
-        IncludeHiddenAndSystemEntries = true;
-        UpdateChannel = "release";
-        Check4UpdatesOnStartup = true;
-        AddExtractToContextMenu = false;
-        AddCompressToContextMenu = false;
-        IgnoreUpdateTag = "";
-        LogMaxSizeMB = 10;
-        LogRetentionDays = 7;
-        CompressMultipleAsOne = true;
-        Locale = "";
-        ZipCompressionLevel = 5;
-        SevenZipCompressionLevel = 5;
-        LzhCompressionMethod = "LH5";
-        VerifyAfterExtraction = true;
-        NormalizeUnicodeFileNames = true;
-        PropagateMarkOfTheWeb = true;
-        RespectNestedGitignore = false;
-        SourceIgnoreFileNames = CreateDefaultSourceIgnoreFileNames();
-        IsPasswordProtectionEnabled = false;
-        PasswordMode = "PromptEachTime";
-        EncryptedCompressionPassword = null;
-        EncryptFileNames = true; // CodeRabbit #3381138447: ResetToDefaults でもデフォルトに戻す。
-        // 除外パターンは .lhaignore ファイルが真の源なので、リセット時もそちらを更新する。
-        LhaignoreFile.ResetToDefaults();
-        // NOTE: 新しいプロパティを追加したら必ずここにも追加すること（リセット漏れ防止）
-    }
-
-    /// <summary>
     /// JsonSerializer が失敗した JSON から、JsonDocument で個別プロパティを回収する二段階デコード。
     /// JSON 自体がパースできない（構文エラー）場合は null を返す。
     /// プロパティ個別の型不整合はスキップしてデフォルト値を維持する。

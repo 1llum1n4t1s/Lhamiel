@@ -98,36 +98,6 @@ internal static class LockedFileRetryPolicy
         return delayMs + Random.Shared.Next(-range, range + 1);
     }
 
-    /// <summary>
-    /// 非同期版。UI スレッドから呼ぶ場合やキャンセル対応が必要な場合向け。
-    /// </summary>
-    internal static async Task ExecuteAsync(Func<Task> action, string contextPath,
-        int maxAttempts = 3, int initialDelayMs = 200, CancellationToken cancellationToken = default)
-    {
-        var delayMs = initialDelayMs;
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                await action();
-                if (attempt > 1)
-                    Logger.Log($"操作成功（リトライ {attempt - 1} 回）: {contextPath}");
-                return;
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex) when (IsTransientLockError(ex) && attempt < maxAttempts)
-            {
-                var jitteredDelay = ApplyJitter(delayMs);
-                Logger.Log(
-                    $"一時的なロックで操作失敗（試行 {attempt}/{maxAttempts}）: {contextPath}: {ex.Message}。{jitteredDelay}ms 待機して再試行",
-                    LogLevel.Warning);
-                await Task.Delay(jitteredDelay, cancellationToken);
-                delayMs *= 2;
-            }
-        }
-    }
-
     internal static bool IsTransientLockError(Exception ex)
     {
         if (ex.HResult is WindowsHResults.ErrorSharingViolation or WindowsHResults.ErrorLockViolation)

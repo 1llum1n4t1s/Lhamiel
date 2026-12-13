@@ -282,23 +282,8 @@ internal class Program
     /// <summary>
     /// Velopack がショートカットを書き戻した後にアイコン復元が必要であることを記録する。
     /// </summary>
-    internal static bool MarkShortcutIconRestorePending(string? markerPath = null)
-    {
-        try
-        {
-            var path = markerPath ?? GetShortcutIconRestoreMarkerPath();
-            var directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory);
-            File.WriteAllText(path, "pending");
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Logger.LogException("ショートカットアイコン復元マーカーの作成に失敗しました", ex);
-            return false;
-        }
-    }
+    internal static bool MarkShortcutIconRestorePending(string? markerPath = null) =>
+        WriteMarker(markerPath ?? GetShortcutIconRestoreMarkerPath(), "ショートカットアイコン復元マーカーの作成に失敗しました");
 
     /// <summary>
     /// サイレント更新後の次回起動で、保留中のアイコン復元を一度だけ実行する。
@@ -322,19 +307,8 @@ internal class Program
     /// <summary>
     /// 復元完了後の保留マーカーを削除する。
     /// </summary>
-    internal static void ClearShortcutIconRestorePending(string? markerPath = null)
-    {
-        try
-        {
-            var path = markerPath ?? GetShortcutIconRestoreMarkerPath();
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch (Exception ex)
-        {
-            Logger.LogException("ショートカットアイコン復元マーカーの削除に失敗しました", ex);
-        }
-    }
+    internal static void ClearShortcutIconRestorePending(string? markerPath = null) =>
+        DeleteMarker(markerPath ?? GetShortcutIconRestoreMarkerPath(), "ショートカットアイコン復元マーカーの削除に失敗しました");
 
     private static string GetShortcutIconRestoreMarkerPath() =>
         Path.Combine(Settings.AppDataDirectory, ShortcutIconRestoreMarkerFileName);

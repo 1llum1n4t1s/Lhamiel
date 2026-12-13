@@ -203,7 +203,6 @@
   <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ नवीकरणपरीक्षणे दोषः जातः।</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">नवीकरणपरीक्षणस्य कालः अतीतः।</x:String>
-  <x:String x:Key="Text.Update.Downloading" xml:space="preserve">नवीकरणम् अवतार्यते...</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">नवीकरणम् अवतारितम्। प्रयुज्यते...</x:String>
   <x:String x:Key="Text.Update.Latest" xml:space="preserve">नवीनतमं संस्करणं वर्तते।</x:String>
   <x:String x:Key="Text.Update.DownloadTimeout" xml:space="preserve">अवतरणस्य कालः अतीतः।</x:String>
@@ -318,7 +317,6 @@
   <x:String x:Key="Text.Error.SaveAbortedFileUnreadable" xml:space="preserve">settings.json इदानीं पठितुं न शक्यते (अन्येन अनुप्रयोगेन उद्घाटितं स्यात्), अतः विद्यमानविन्यासरक्षणार्थं संरक्षणं निरस्तम्</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel settings.json पठितुं न अशक्नोत्, अतः पूर्वनिर्धारितविन्यासैः प्रारब्धम्। अस्मिन् सत्रे कृताः परिवर्तनाः न संरक्षिताः भविष्यन्ति। संरक्षितं सङ्कोचनगुप्तपदं गुप्तपदरक्षाविन्यासश्च अपि पठितुं न शक्तौ, अतः सङ्ग्रहाः गुप्तपदरक्षां विना निर्मीयेरन्। अन्यः Lhamiel अनुप्रयोगो वा settings.json उद्घाटितवान् वा इति परीक्ष्य Lhamiel पुनः प्रारभस्व।</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">settings.json पठितुं न शक्तम् इति कारणात् एषः परिवर्तनः (सन्दर्भसूची, सञ्चिकासम्बन्धाः, प्रतीकानि, लघुमार्गाः वा) प्रयोक्तुं न शक्यते। कृपया अनुप्रयोगं पुनः प्रारभस्व।</x:String>
-  <x:String x:Key="Text.Error.ExtractedFileNotFound" xml:space="preserve">निष्कृतसञ्चिका न प्राप्ता।</x:String>
 
   <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">मार्गप्रमाणीकरणं विफलम्: {0}</x:String>
