@@ -1,8 +1,6 @@
 name: Dependabot auto-merge
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_run:
     workflows: [".NET ビルド","CodeQL 解析"]
     types: [completed]
@@ -22,7 +20,6 @@ jobs:
   verify:
     if: >-
       github.repository_owner == '1llum1n4t1s' &&
-      (github.event_name != 'pull_request_target' || github.event.pull_request.user.id == 49699333) &&
       (github.event_name != 'status' || github.event.state == 'success') &&
       (github.event_name != 'check_run' || github.event.check_run.app.slug != 'github-actions')
     runs-on: ubuntu-latest
@@ -136,13 +133,7 @@ jobs:
               }
             }
 
-            let prs;
-            if (context.eventName === 'pull_request_target') {
-              prs = [context.payload.pull_request];
-            } else {
-              prs = await github.paginate(github.rest.pulls.list, {owner, repo, state: 'open', base: branch, per_page: 100});
-            }
-            prs = prs.filter(pr => pr.user?.login === 'dependabot[bot]' && pr.user.id === botId && !pr.draft
+            const prs = (await github.paginate(github.rest.pulls.list, {owner, repo, state: 'open', base: branch, per_page: 100})).filter(pr => pr.user?.login === 'dependabot[bot]' && pr.user.id === botId && !pr.draft
               && pr.base.ref === branch && pr.head.repo?.id === repository.id);
             if (!required.length) {
               core.warning('検証 workflow が未設定のためマージを保留します。');
