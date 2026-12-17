@@ -109,11 +109,12 @@ jobs:
               }
             }
             
-            // 依存の固定・差し替え定義（overrides / resolutions / patchedDependencies）は人手で確認する。
+            // 依存の固定・差し替え定義（overrides / resolutions / patchedDependencies）と、信頼する依存・workspaces は人手で確認する。
             const canonicalJson = value => JSON.stringify(value, (key, item) => item && typeof item === 'object' && !Array.isArray(item)
               ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
             const protectedSection = manifest => canonicalJson({
               overrides: manifest.overrides, resolutions: manifest.resolutions, patchedDependencies: manifest.patchedDependencies,
+              trustedDependencies: manifest.trustedDependencies, workspaces: manifest.workspaces,
               pnpmOverrides: manifest.pnpm?.overrides, pnpmPatchedDependencies: manifest.pnpm?.patchedDependencies,
               pnpmPackageExtensions: manifest.pnpm?.packageExtensions,
             });
@@ -161,7 +162,7 @@ jobs:
                 if (await changesProtectedDependencies(file, baseSha, sha)) { protectedChange = true; break; }
               }
               if (protectedChange) {
-                held(pr, 'overrides・resolutions・patchedDependencies・patchesの変更を含むため手動で確認');
+                held(pr, 'overrides・resolutions・patchedDependencies・trustedDependencies・workspaces・patchesの変更を含むため手動で確認');
                 continue;
               }
               let dependencyOnly = true;
