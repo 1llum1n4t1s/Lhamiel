@@ -71,7 +71,7 @@ Lhamiel の Setup.exe / Update.exe / 同梱バイナリに Authenticode 署名�
    | 生年月日 | YYYY-MM-DD |
    | 住所 (英訳) | 例: `Apt 101, 1-2-3 Shibuya, Shibuya-ku, Tokyo, 150-0002, Japan` |
    | 電話 | `+81-90-XXXX-XXXX` |
-   | メール | `1llum1n4t1@duck.com` (公開用エイリアス) |
+   | メール | `dev@kagayoi.com` |
    | OSS プロジェクト URL | `https://github.com/1llum1n4t1s/Lhamiel` |
    | プロジェクト説明 (英) | Lhamiel - A Windows archive compression/decompression desktop app built with Avalonia UI. MIT licensed, available on GitHub. |
    | ライセンス | MIT (LICENSE ファイルへの直リンク併記) |
