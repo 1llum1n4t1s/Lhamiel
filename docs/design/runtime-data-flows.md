@@ -13,6 +13,8 @@
 
 Output is fully validated in staging before the final move and MotW propagation. See [extraction safety](security.md).
 
+For compressed TAR names (`.tar.gz`, `.tgz` and the like), only the outer stream is first expanded into a temporary directory; if it holds a TAR, that TAR becomes the extraction input, so one operation yields the files. It is renamed after the original archive to keep output-folder naming unchanged, at the cost of temporary space for the intermediate TAR.
+
 ## Compression
 
 One filtered scan feeds capacity checks and creation; private staging is then committed. See [compression flow](compression-flow.md).

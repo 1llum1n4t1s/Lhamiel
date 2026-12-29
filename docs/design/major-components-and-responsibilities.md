@@ -7,6 +7,8 @@
 | `MainWindowViewModel` | UI state, settings projection, drag-and-drop and debounced persistence; delegates archive requests. |
 | `ArchiveProcessor` | Orchestrates operations, passwords, capacity, conflict UI, batching and completion. |
 | `ArchiveExtractor` / `ArchiveCompressor` | SevenZip/UnLhaRe filesystem operations: safe paths, staging, scanning, format options, progress and cleanup. |
+| `ArchiveReaderFactory` | Common entry for opening SevenZip readers: tries the inner archive formats of self-extracting `.exe` files (rejecting other executables instead of dumping PE sections) and supplies formats for `.tlz` / `.tz` that detection misses. Callers hold `NativeArchiveGate`. |
+| `ConflictNameResolver` | Numbered names and placement plans for keep-both conflicts in compression and extraction. |
 | `LzhArchiveBackendProvider` | Synchronous [UnLhaRe API](api-reference.md) boundary, limits and progress/cancellation adapters. |
 | `NativeArchiveGate` | Process-wide slot for each SevenZip reader/writer lifecycle. |
 | `ArchiveOperationGate` | Serializes work within each worker; requests bypass the resident queue. |
@@ -20,5 +22,6 @@
 | `ShellContextMenu` / `Lhamiel.ShellExtension` | File associations and Explorer commands; enabled state is in `HKCU\Software\Classes\Lhamiel.ContextMenu`. Build 19041+ uses sparse MSIX COM; Windows 11 also uses `IExplorerCommand`. See [shell commands](commands.md). |
 | `MessageService` / `MessageDialog` | Modal dispatch, owner resolution and completion ordering. |
 | `UpdateChecker` / `App.Check4Update` | Silent and interactive updates via fixed-domain `SimpleWebSource`. |
+| `UpdateApplyGate` | Cross-process exclusion between [applying an update](runtime-data-flows.md#update-application) and starting compression or extraction. |
 | `SupportDialog` | Email-verified `Kagayoi.Support.Client` submission for `lhamiel`; no access to others' tickets. |
 | `Logger`, `CrashHandler` | Masked logs and bounded dumps; user-identifying path segments and secrets are masked in logs. |
