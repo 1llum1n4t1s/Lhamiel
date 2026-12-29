@@ -1024,12 +1024,8 @@ public static class ArchiveExtractor
         string archivePath, ArchiveStructureInfo outer, string baseDirectory,
         IProgress<ProgressInfo>? progress, View.ProgressWindow? progressWindow, CancellationToken cancellationToken)
     {
-        if (!ArchiveFormatConstants.IsCompoundTar(archivePath)
-            || !IsSingleStreamFormat(outer.DetectedFormat)
-            || outer.SingleRootItemName is null)
-        {
+        if (!MayHoldInnerTar(archivePath, outer))
             return null;
-        }
 
         var directory = CreateExtractionTempDirectory(baseDirectory);
         var output = Path.Combine(directory, "outer");
@@ -1063,6 +1059,12 @@ public static class ArchiveExtractor
                 DeleteTempDirectory(directory);
         }
     }
+
+    /// <summary>名前と形式から、外側を展開して中の TAR を調べる対象か。対象なら中身が TAR でなくても2段階で進む。</summary>
+    internal static bool MayHoldInnerTar(string archivePath, ArchiveStructureInfo outer) =>
+        ArchiveFormatConstants.IsCompoundTar(archivePath)
+        && IsSingleStreamFormat(outer.DetectedFormat)
+        && outer.SingleRootItemName is not null;
 
     /// <summary>
     /// 1ファイルだけを圧縮する形式は展開後のサイズを持たないことがあり、その場合ライブラリは0を返す。これを不明（-1）に直す。

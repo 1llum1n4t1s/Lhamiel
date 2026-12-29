@@ -380,6 +380,7 @@ public static class ArchiveProcessor
                     throw new IOException(App.Text("ErrorHandler.IOError"));
                 }
 
+                var hasTwoStages = ArchiveExtractor.MayHoldInnerTar(filePath, rawStructureInfo);
                 using var stagedTar = await ArchiveExtractor.StageInnerTarAsync(
                     filePath, rawStructureInfo, baseDirectory, progress, progressWindow, cancellationToken);
                 var extractionPath = filePath;
@@ -387,8 +388,9 @@ public static class ArchiveProcessor
                 {
                     extractionPath = stagedTar.TarPath;
                     rawStructureInfo = stagedTar.Structure;
-                    progress = ArchiveExtractor.ScaleProgress(progress, 50);
                 }
+                if (hasTwoStages)
+                    progress = ArchiveExtractor.ScaleProgress(progress, 50);
 
                 knownPasswordRedaction = Logger.RegisterRedactionToken(knownPassword);
                 var snapshot = settingsSnapshot ?? SettingsManager.Instance.CreateSnapshot();
@@ -1126,18 +1128,12 @@ public static class ArchiveProcessor
     private static void EnsureOutputDoesNotReplaceSources(
         string outputPath, IReadOnlyList<string> archivedPaths, IReadOnlyList<string> allSourcePaths)
     {
-        static bool Contains(string parent, string path) =>
-            path.StartsWith(
-                Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar,
-                StringComparison.OrdinalIgnoreCase);
-
         var replacesFolder = Directory.Exists(outputPath);
-        var output = OutputPathIdentity.GetCanonicalPath(outputPath);
         foreach (var sourcePath in replacesFolder ? allSourcePaths : allSourcePaths.Except(archivedPaths))
         {
-            var source = OutputPathIdentity.GetCanonicalPath(sourcePath);
-            if (string.Equals(source, output, StringComparison.OrdinalIgnoreCase)
-                || (replacesFolder && (Contains(output, source) || Contains(source, output))))
+            if (replacesFolder
+                    ? OutputPathIdentity.IsSameOrInside(outputPath, sourcePath) || OutputPathIdentity.IsSameOrInside(sourcePath, outputPath)
+                    : OutputPathIdentity.IsSameLocation(outputPath, sourcePath))
             {
                 Logger.Log($"圧縮上書き: 圧縮する対象と重なる出力の置き換えを拒否: {outputPath}", LogLevel.Warning);
                 throw new InvalidOperationException(App.Text("Error.OutputReplacesSource", outputPath));
@@ -1155,11 +1151,21 @@ public static class ArchiveProcessor
     private static void EnsureSourceAtOutputIsArchived(
         string outputPath, string[] sourcePaths, List<(string fullPath, string relativePath)> resolvedFiles, int skippedCount = 0)
     {
-        var output = OutputPathIdentity.GetCanonicalPath(outputPath);
-        var source = sourcePaths.FirstOrDefault(path => string.Equals(
-            OutputPathIdentity.GetCanonicalPath(path), output, StringComparison.OrdinalIgnoreCase));
-        if (source is null || (skippedCount == 0 && resolvedFiles.Exists(file => string.Equals(
-                Path.GetFullPath(file.fullPath), Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase))))
+        // フォルダー番号は複製したディスクどうしで一致しうる。置き換えを許すのは、実パスかサイズと更新日時も一致するときだけにする。
+        bool IsOutputItself(string path)
+        {
+            if (string.Equals(OutputPathIdentity.GetCanonicalPath(path), OutputPathIdentity.GetCanonicalPath(outputPath),
+                    StringComparison.OrdinalIgnoreCase))
+                return true;
+            var (file, output) = (new FileInfo(path), new FileInfo(outputPath));
+            return file.Exists && output.Exists && file.Length == output.Length && file.LastWriteTimeUtc == output.LastWriteTimeUtc;
+        }
+
+        var sources = sourcePaths.Where(path => OutputPathIdentity.IsSameLocation(path, outputPath))
+            .Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (sources.Count == 0
+            || (skippedCount == 0 && resolvedFiles.Exists(file =>
+                sources.Contains(Path.GetFullPath(file.fullPath)) && IsOutputItself(file.fullPath))))
             return;
         Logger.Log($"まとめ圧縮上書き: 書庫に入らない対象の置き換えを拒否: {outputPath}", LogLevel.Warning);
         throw new InvalidOperationException(App.Text("Error.OutputReplacesSource", outputPath));

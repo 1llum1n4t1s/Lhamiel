@@ -579,6 +579,91 @@ public sealed class ArchiveProcessorOverwriteTests : IDisposable
         Assert.Equal("original", File.ReadAllText(archive));
     }
 
+    /// <summary>同じフォルダーを、この PC の管理共有を経由した表記へ変える。管理共有へ届かない環境では飛ばす。</summary>
+    private static string ThroughShare(string path)
+    {
+        var share = $@"\\localhost\{path[0]}$\{path[3..]}";
+        Assert.SkipUnless(File.Exists(share) || Directory.Exists(share), "この PC の管理共有へ届かない");
+        return share;
+    }
+
+    [Theory]
+    [InlineData("file")]
+    [InlineData("same")]
+    [InlineData("inside")]
+    [InlineData("outer")]
+    public async Task ASourceNamedThroughAShare_IsRecognizedAsTheOutput(string layout)
+    {
+        var first = WriteSource(layout == "file" ? "other/foo.zip" : "work/foo.txt", "text");
+        var kept = WriteSource(layout == "file" ? "work/foo.zip" : "work/foo.zip/important.txt", "important");
+        var output = Path.Combine(_temp.Path, "work", "foo.zip");
+        var source = ThroughShare(layout switch
+        {
+            "inside" => kept,
+            "outer" => Path.GetDirectoryName(output)!,
+            _ => output,
+        });
+        ArchiveProcessor.ConflictDialogImpl = new SelectAllDialog(skipPath: source);
+
+        await ArchiveProcessor.CompressMergedAsync(
+            [first, source], Path.GetDirectoryName(output)!, outputToSameDirectory: false, format: "zip", progressWindow: null,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("important", File.ReadAllText(kept));
+        Assert.Equal([App.Text("Error.DuringCompression", App.Text("Error.OutputReplacesSource", output))], _messages.Errors);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheOutputNamedInTwoWays_IsReplacedWhenOneOfThemIsArchived(bool archiveAlias)
+    {
+        var output = WriteSource("work/foo.zip", "original");
+        var alias = ThroughShare(output);
+        ArchiveProcessor.ConflictDialogImpl = new SelectAllDialog(skipPath: archiveAlias ? output : alias);
+
+        Assert.True(await ArchiveProcessor.CompressMergedAsync(
+            [alias, output], Path.GetDirectoryName(output)!, outputToSameDirectory: true, format: "zip", progressWindow: null,
+            cancellationToken: TestContext.Current.CancellationToken));
+
+        using var archive = System.IO.Compression.ZipFile.OpenRead(output);
+        using var reader = new StreamReader(Assert.Single(archive.Entries).Open());
+        Assert.Equal("original", reader.ReadToEnd());
+    }
+
+    /// <summary>共有のルート（ADMIN$ は Windows フォルダー）より上の階層で重なる組み合わせ。</summary>
+    [Fact]
+    public void AFolderAboveTheShareRoot_ContainsTheSharedPath()
+    {
+        const string share = @"\\localhost\ADMIN$";
+        Assert.SkipUnless(Directory.Exists(share + @"\System32"), "この PC の管理共有へ届かない");
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var drive = Path.GetPathRoot(windows)!;
+
+        Assert.True(OutputPathIdentity.IsSameOrInside(drive, share + @"\System32"));
+        Assert.True(OutputPathIdentity.IsSameOrInside(drive, share + @"\System32\missing\a.txt"));
+        Assert.True(OutputPathIdentity.IsSameOrInside($@"\\localhost\{drive[0]}$", share + @"\System32"));
+        Assert.True(OutputPathIdentity.IsSameLocation(Path.Combine(windows, "missing.zip"), share + @"\missing.zip"));
+        Assert.False(OutputPathIdentity.IsSameOrInside(Path.Combine(windows, "System32"), share + @"\Fonts"));
+        Assert.False(OutputPathIdentity.IsSameOrInside(share + @"\System32", drive));
+    }
+
+    [Fact]
+    public async Task AnUnrelatedSourceOnAShare_DoesNotBlockTheOverwrite()
+    {
+        var text = WriteSource("work/foo.txt", "text");
+        var output = WriteSource("work/foo.zip", "old");
+        var source = ThroughShare(WriteSource("other/foo.zip", "other"));
+        ArchiveProcessor.ConflictDialogImpl = new OverwriteDialog(allow: true);
+
+        Assert.True(await ArchiveProcessor.CompressMergedAsync(
+            [text, source], Path.GetDirectoryName(text)!, outputToSameDirectory: true, format: "zip", progressWindow: null,
+            cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.NotEqual("old", File.ReadAllText(output));
+        Assert.Equal("other", File.ReadAllText(source));
+    }
+
     private Task<bool> CompressFolderAsync(string folder, DirectoryStructureMode mode) =>
         ArchiveProcessor.CompressItemAsync(
             folder, OutputDirectory, outputToSameDirectory: false, format: "zip", progressWindow: null,

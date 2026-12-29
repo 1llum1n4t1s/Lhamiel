@@ -1362,15 +1362,10 @@ public partial class App : Application
                     }
 
                     VelopackUpdateDialog.UpdateDialogResult result;
-                    bool timedOut;
                     try
                     {
-                        var startedAt = Environment.TickCount64;
                         result = await VelopackUpdateDialog.UpdateDialogWindow.ShowAsync(
                             owner, mgr, options, manualCheck: manually, cancelToken);
-                        timedOut = result.Outcome == VelopackUpdateDialog.UpdateOutcome.Cancelled
-                            && cancelToken.IsCancellationRequested
-                            && Environment.TickCount64 - startedAt < AutomaticUpdateCheckTimeout.TotalMilliseconds + 5000;
                     }
                     finally
                     {
@@ -1378,16 +1373,8 @@ public partial class App : Application
                         (mgr as IDisposable)?.Dispose();
                     }
 
-                    if (timedOut)
-                    {
-                        Logger.Log(
-                            $"自動更新チェックがタイムアウトしました（{AutomaticUpdateCheckTimeout.TotalSeconds:F0} 秒）: baseUrl={baseUrl}, channel={(isPrerelease ? "prerelease" : "release")}",
-                            LogLevel.Warning);
-                        return;
-                    }
-
                     Logger.Log(
-                        $"Velopack 自動更新チェック完了: manually={manually}, outcome={result.Outcome}",
+                        $"Velopack 自動更新チェック完了: manually={manually}, outcome={result.Outcome}, 自動確認の制限時間（{AutomaticUpdateCheckTimeout.TotalSeconds:F0} 秒）を超過={cancelToken.IsCancellationRequested}",
                         LogLevel.Warning);
                 }
                 catch (Exception e)

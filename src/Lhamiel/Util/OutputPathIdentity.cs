@@ -36,6 +36,97 @@ internal static partial class OutputPathIdentity
         }
     }
 
+    /// <summary>
+    /// 2つのパスが同じ場所を指すか。共有フォルダー経由とローカルのパスのように、実パスの表記が揃わない組み合わせも見分ける。
+    /// </summary>
+    internal static bool IsSameLocation(string first, string second)
+    {
+        var a = GetCanonicalPath(first);
+        var b = GetCanonicalPath(second);
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!MayBeAliases(a, b)) return false;
+        if (string.Equals(ToLocalPath(a, b), ToLocalPath(b, a), StringComparison.OrdinalIgnoreCase)) return true;
+        if (Directory.Exists(a) && Directory.Exists(b)) return IsSameDirectory(a, b);
+        return string.Equals(Path.GetFileName(a), Path.GetFileName(b), StringComparison.OrdinalIgnoreCase)
+            && Path.GetDirectoryName(a) is { } parentA && Path.GetDirectoryName(b) is { } parentB
+            && IsSameDirectory(parentA, parentB);
+    }
+
+    /// <summary><paramref name="path"/> がフォルダー <paramref name="directory"/> 自身またはその配下を指すか。</summary>
+    internal static bool IsSameOrInside(string directory, string path)
+    {
+        var parent = GetCanonicalPath(directory);
+        var target = GetCanonicalPath(path);
+        if (Contains(parent, target)) return true;
+        if (!MayBeAliases(parent, target)) return false;
+        if (Contains(ToLocalPath(parent, target), ToLocalPath(target, parent))) return true;
+        for (var current = target; current is not null; current = Path.GetDirectoryName(current))
+        {
+            if (Directory.Exists(current) && IsSameDirectory(parent, current)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 文字列の比較だけでは別の場所と言い切れない組み合わせか。ローカルのパスどうしは実パスで決まる。
+    /// 共有の実パスは、同じ共有の中でも別ボリュームへのジャンクションが解決されずに残る。
+    /// </summary>
+    private static bool MayBeAliases(string first, string second)
+        => IsShare(first) || IsShare(second);
+
+    private static bool IsShare(string path) =>
+        path.StartsWith(@"\\", StringComparison.Ordinal) && !path.StartsWith(@"\\?\", StringComparison.Ordinal);
+
+    private static bool Contains(string parent, string path) =>
+        string.Equals(parent, path, StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith(
+            Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// この PC のフォルダーを指す共有のパスを、ローカルの実パスへ直す。共有のルートより上の階層まで比べるために使う。
+    /// 共有でないとき、別の PC の共有のとき、直せないときは <paramref name="path"/> をそのまま返す。
+    /// </summary>
+    /// <param name="path">直す実パス。</param>
+    /// <param name="other">比べる相手の実パス。ドライブ文字のないボリュームは、ここから探す。</param>
+    private static string ToLocalPath(string path, string other)
+    {
+        if (!IsShare(path)) return path;
+
+        var existing = path;
+        while (!Directory.Exists(existing))
+        {
+            if (Path.GetDirectoryName(existing) is not { } parent) return path;
+            existing = parent;
+        }
+        if (TryGetDirectoryId(existing) is not { } id) return path;
+
+        var volumes = DriveInfo.GetDrives().Where(drive => drive.DriveType != DriveType.Network && drive.IsReady).Select(drive => drive.Name);
+        foreach (var volume in IsShare(other) ? volumes : volumes.Append(Directory.Exists(other) ? other : Path.GetDirectoryName(other)!))
+        {
+            using var hint = OpenDirectory(volume);
+            if (hint.IsInvalid || !GetFileInformationByHandle(hint, out var info) || info.VolumeSerialNumber != id.Volume) continue;
+            var descriptor = new FileIdDescriptor { Size = (uint)Marshal.SizeOf<FileIdDescriptor>(), FileId = id.Index };
+            using var handle = OpenFileById(hint, in descriptor, 0, 7, IntPtr.Zero, 0x02000000);
+            if (handle.IsInvalid || (ReadFinalPath(handle, 0) ?? ReadFinalPath(handle, 1)) is not { } local) continue;
+            var suffix = Path.GetRelativePath(existing, path);
+            return GetCanonicalPath(suffix == "." ? local : Path.Combine(local, suffix));
+        }
+        return path;
+    }
+
+    private static bool IsSameDirectory(string first, string second)
+        => TryGetDirectoryId(first) is { } a && TryGetDirectoryId(second) is { } b && a == b;
+
+    /// <summary>フォルダーのボリューム番号とファイル番号。取得できないか、番号を持たないファイルシステムなら null。</summary>
+    private static (uint Volume, ulong Index)? TryGetDirectoryId(string path)
+    {
+        using var handle = OpenDirectory(path);
+        if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info)) return null;
+        var index = ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow;
+        return index is 0 or ulong.MaxValue ? null : (info.VolumeSerialNumber, index);
+    }
+
     internal static Resolver CreateResolver(IEnumerable<string> sourcePaths) => new(sourcePaths);
 
     internal sealed class Resolver
@@ -76,12 +167,17 @@ internal static partial class OutputPathIdentity
         return Path.TrimEndingDirectorySeparator(fullPath);
     }
 
-    private static string ResolveDirectory(string path)
+    private static SafeFileHandle OpenDirectory(string path)
     {
         var nativePath = path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path
             : path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..]
             : @"\\?\" + path;
-        using var handle = CreateFileW(nativePath, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        return CreateFileW(nativePath, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+    }
+
+    private static string ResolveDirectory(string path)
+    {
+        using var handle = OpenDirectory(path);
         if (handle.IsInvalid) throw NativeError("出力ディレクトリを開けませんでした。");
 
         var canonical = ReadFinalPath(handle, 1);
@@ -114,4 +210,37 @@ internal static partial class OutputPathIdentity
 
     [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     private static partial uint GetFinalPathNameByHandleW(SafeFileHandle handle, [Out] char[] path, uint length, uint flags);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetFileInformationByHandle(SafeFileHandle handle, out ByHandleFileInformation information);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial SafeFileHandle OpenFileById(SafeFileHandle volumeHint, in FileIdDescriptor fileId, uint access,
+        uint share, IntPtr security, uint flags);
+
+    /// <summary>FILE_ID_DESCRIPTOR。種別0（64ビットのファイル番号）だけを使う。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileIdDescriptor
+    {
+        public uint Size;
+        public uint Type;
+        public ulong FileId;
+        public ulong Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct ByHandleFileInformation
+    {
+        public uint FileAttributes;
+        public long CreationTime;
+        public long LastAccessTime;
+        public long LastWriteTime;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
 }

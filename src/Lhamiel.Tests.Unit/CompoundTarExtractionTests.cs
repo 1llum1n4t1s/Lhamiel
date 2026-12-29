@@ -178,6 +178,33 @@ public class CompoundTarExtractionTests : IDisposable
     }
 
     [Fact]
+    public async Task 中身がTARでなくても進捗は戻らない()
+    {
+        var archive = GZip("pkg.tgz", Enumerable.Repeat((byte)'x', 20_000_000).ToArray());
+        var progress = new RecordingProgress();
+
+        await ArchiveProcessor.ExtractArchiveAsync(
+            archive, Output, outputToSameDirectory: false, progressWindow: null,
+            cancellationToken: TestContext.Current.CancellationToken, individualProgress: progress,
+            settingsSnapshot: new Settings());
+
+        Assert.Empty(_messages.Errors);
+        Assert.Contains(progress.Percentages, percentage => percentage > 50);
+        Assert.Equal(progress.Percentages.Order(), progress.Percentages);
+    }
+
+    private sealed class RecordingProgress : IProgress<ProgressInfo>
+    {
+        public List<double> Percentages { get; } = [];
+
+        public void Report(ProgressInfo value)
+        {
+            if (!value.IsIndeterminate)
+                lock (Percentages) Percentages.Add(value.Percentage);
+        }
+    }
+
+    [Fact]
     public async Task 名前だけTGZの非圧縮TARも展開する()
     {
         var path = Path.Combine(_temp.Path, "pkg.tgz");
