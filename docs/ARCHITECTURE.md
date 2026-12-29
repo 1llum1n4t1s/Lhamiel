@@ -8,7 +8,7 @@ LhamielはWindows向けのアーカイブ圧縮・展開デスクトップアプ
 
 - **フレームワーク**: .NET 11.0
 - **UIフレームワーク**: Avalonia 12（AXAML、compiled bindings）
-- **圧縮ライブラリ**: 1llum1n4t1s.Sevenzip（7z.dll ラッパー）
+- **圧縮ライブラリ**: 1llum1n4t1s.Sevenzip（7z.dll ラッパー）。LHA/LZH は Kagayoi.UnLhaRe（unlhare.dll）
 - **MVVM**: CommunityToolkit.Mvvm（`[ObservableProperty]` ソースジェネレーター）
 - **自動更新**: Velopack（2 系統運用: `Program.cs --update-check` サイレント CLI 経路 + `App.Check4Update` UI 経路（VelopackUpdateDialog.Avalonia ダイアログ））
 - **テーマ**: FluentTheme
@@ -103,8 +103,11 @@ LhamielはWindows向けのアーカイブ圧縮・展開デスクトップアプ
 
 ```
 D&D → MainWindowViewModel.ProcessDroppedPathsAsync
-  → ArchiveProcessor.ExtractArchiveAsync
-    → GetArchiveStructureInfo（構造解析）
+  → CompressionWorkerLauncher.RunExtractionAsync（書庫ごとに展開 worker プロセスを起動）
+  → worker 内: ArchiveProcessor（LZH は UnLhaRe、他は 7z.dll）
+    → GetArchiveStructureInfo（構造解析。書庫を含まない EXE は非対応として失敗）
+    → 圧縮済み TAR（.tar.gz・.tgz 等）: StageInnerTarAsync で外側を一時フォルダーへ展開し、以降は中の TAR を対象にする
+      （中身が TAR でなければ元のファイルのまま続ける）
     → 出力先決定:
         CreateArchiveNameFolder=ON:
           ルートフォルダがアーカイブ名と一致 → フォルダ作成スキップ（baseDir直接展開）
@@ -127,22 +130,27 @@ D&D → MainWindowViewModel.ProcessDroppedPathsAsync
 
 ```
 D&D → MainWindowViewModel.ProcessDroppedPathsAsync
-  → CompressMultipleAsOne?
+  → CompressionWorkerLauncher.RunAsync（圧縮 worker プロセスを起動）
+  → worker 内: CompressMultipleAsOne かつ複数入力?
     YES → ArchiveProcessor.CompressMergedAsync
       → ScanSourceFiles（DirectoryStructureMode適用）
       → DetectConflicts → 衝突あり？ → FileConflictDialog
-      → CompressFilesAsync
+      → ArchiveCompressor.CompressFilesCoreAsync
     NO → ArchiveProcessor.CompressItemsAsync
-      → 各ファイルに CompressItemAsync
+      → 各ファイルに CompressItemAsync（ScanSourceFiles → DetectConflicts → 衝突あり？ → FileConflictDialog）→ ArchiveCompressor.CompressFilesCoreAsync
 ```
+
+圧縮・展開は受付ごとに別プロセス（worker）で行い、起動元は受付時の設定スナップショットを渡す。`CompressFilesCoreAsync` は LZH なら UnLhaRe、それ以外は 7z.dll で書き出す。
+
+展開は出力先と同じボリュームの一時フォルダーへ書き出してから展開先へ移す。置き場所は出力先の親、出力先の中（出力先のボリュームを GUID で特定できないネットワーク共有などでは親より先）、同じボリュームの `%TEMP%` の順に選び、`%TEMP%` が別ボリュームなら失敗にする。展開先に既存ファイルがあるときは、その手前でもう一段の一時フォルダーへ展開し、衝突を選んでから移す。
 
 ## ファイル衝突解決
 
 `FileConflictDialog` が展開・圧縮両方の衝突を統合処理:
 
 - **展開時（2ペイン）**: 左「現在の場所」右「宛先の場所」でファイル比較。ヘッダーチェックで一括選択
-- **圧縮時（グリッド）**: 同名ファイルをグループ表示。グループヘッダーチェックで一括選択
-- **スキップ機能**: 日付とサイズが同じファイルをフィルタリング
+- **圧縮時（グリッド）**: 同名ファイルをグループ表示。グループヘッダーチェックで一括選択。「すべて残す」はスキップの状態に関係なく全件を選んで確定し、2件目以降に番号を付ける
+- **スキップ機能**: 日付とサイズが同じファイルを飛ばす。展開では既存のファイルを残し、圧縮では先頭の1件をアーカイブに入れる（フォルダーは同じとみなさない）
 
 出力アーカイブが既に存在する圧縮の上書き確認は `ArchiveOverwriteDialog`（`CanOverwriteFromBackgroundAsync(sourcePaths, outputPath, owner)`）が担当する。既存ファイルと新しく圧縮する内容（名前・更新日時・圧縮前の合計サイズとファイル数。合計は背景で列挙しリパースポイントを辿らない）を示し、「上書き」だけが true、Esc・×・キャンセルは false を返す。
 
@@ -153,7 +161,7 @@ D&D → MainWindowViewModel.ProcessDroppedPathsAsync
 
 ## CI/CD
 
-リリース手順（ローカル署名・R2 配信・再開）は [DESIGN.md の Local signed releases to R2](../DESIGN.md#local-signed-releases-to-r2) と [Update and release](../DESIGN.md#update-and-release) を正本とする。ここには DESIGN.md にない補足だけを置く。
+リリースは版タグで起動する CI の `.github/workflows/release.yml` が行う。署名・R2 配信・再開の手順は [DESIGN.md の Local signed releases to R2](../DESIGN.md#local-signed-releases-to-r2) と [Update and release](../DESIGN.md#update-and-release) を正本とする。ここには DESIGN.md にない補足だけを置く。
 
 - **PRビルド**: `.github/workflows/dotnet-build.yml`
 - **バージョン**: `Directory.Build.props` の `<Version>` タグで一元管理
@@ -164,5 +172,5 @@ D&D → MainWindowViewModel.ProcessDroppedPathsAsync
 
 - **配信バケット**: Cloudflare R2 の `lhamiel-updates` バケットを `https://lhamiel.kagayoi.com` で公開している。
 - **旧ドメインからの移行理由**: 旧 `lhamiel.1llum1n4t1.com` はクラウド/企業 egress の SNI フィルタで false positive を起こすため、中立ドメイン `kagayoi.com` に移行した。旧 GithubSource クライアントは v1.0.167 以下。
-- **2 系統経路**: (1) `Program.cs --update-check` サイレント CLI 経路（`StartupRegistration` HKCU\Run から発火、UI 無し）、(2) `App.Check4Update` UI 経路（`VelopackUpdateDialog.Avalonia` 経由、`Check4UpdatesOnStartup=true` で起動時自動 + メニューから手動）。
+- **2 系統経路**: (1) `Program.cs --update-check` サイレント CLI 経路（`StartupRegistration` HKCU\Run から発火、UI 無し）、(2) `App.Check4Update` UI 経路（`VelopackUpdateDialog.Avalonia` 経由、`Check4UpdatesOnStartup=true` で起動時自動 + メニューから手動）。適用はインストール先の全プロセスを強制終了するため、(1) は他のプロセスが動作中なら見送り、(2) はダウンロード後に圧縮・展開が終わるまで待ってから適用する（待つ間は画面を閉じて取り消せる）。適用の判定から差し替えの完了までは `UpdateApplyGate` が新しい圧縮・展開の開始を止めるので、処理が途中で終了されることはない。
 - **配信元固定の根拠**: `Settings.UpdateBaseUrl` は `[JsonIgnore]` + getter-only でハードコード固定 (`CanonicalUpdateBaseUrl`)、settings.json 改竄経由の悪意ある第三者ホスト誘導を防ぐ。

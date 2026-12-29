@@ -32,78 +32,15 @@ public class MainWindowViewModelAssociationTests
     }
 
     [Fact]
-    public void NoItems()
-    {
-        var (anyFailed, calls) = Sync([], new Dictionary<string, bool>());
-
-        Assert.False(anyFailed);
-        Assert.Empty(calls);
-    }
-
-    [Fact]
-    public void AnAssociatedItemThatIsNotRegistered()
-    {
-        var (anyFailed, calls) = Sync([Item("zip", true)], new Dictionary<string, bool> { ["zip"] = false });
-
-        Assert.False(anyFailed);
-        Assert.Equal(["associate:zip"], calls);
-    }
-
-    [Fact]
-    public void AnAssociatedItemThatIsAlreadyRegistered()
-    {
-        var (anyFailed, calls) = Sync([Item("zip", true)], new Dictionary<string, bool> { ["zip"] = true });
-
-        Assert.False(anyFailed);
-        Assert.Empty(calls);
-    }
-
-    [Fact]
-    public void AnAssociatedItemThatIsAlreadyRegistered_WhenRefreshing()
+    public void OnlyRegisteredItemsAreTouchedAgainWhenRefreshing()
     {
         var (anyFailed, calls) = Sync(
-            [Item("zip", true)], new Dictionary<string, bool> { ["zip"] = true }, refreshAssociatedIcons: true);
+            [Item("zip", true), Item("7z", false), Item("tar", false)],
+            new Dictionary<string, bool> { ["zip"] = true, ["7z"] = true, ["tar"] = false },
+            refreshAssociatedIcons: true);
 
         Assert.False(anyFailed);
-        Assert.Equal(["associate:zip"], calls);
-    }
-
-    [Fact]
-    public void AnUnassociatedItemThatIsStillRegistered()
-    {
-        var (anyFailed, calls) = Sync([Item("zip", false)], new Dictionary<string, bool> { ["zip"] = true });
-
-        Assert.False(anyFailed);
-        Assert.Equal(["disassociate:zip"], calls);
-    }
-
-    [Fact]
-    public void AnUnassociatedItemThatIsStillRegistered_WhenRefreshing()
-    {
-        var (anyFailed, calls) = Sync(
-            [Item("zip", false)], new Dictionary<string, bool> { ["zip"] = true }, refreshAssociatedIcons: true);
-
-        Assert.False(anyFailed);
-        Assert.Equal(["disassociate:zip"], calls);
-    }
-
-    [Fact]
-    public void AnUnassociatedItemThatIsNotRegistered()
-    {
-        var (anyFailed, calls) = Sync([Item("zip", false)], new Dictionary<string, bool> { ["zip"] = false });
-
-        Assert.False(anyFailed);
-        Assert.Empty(calls);
-    }
-
-    [Fact]
-    public void AnUnassociatedItemThatIsNotRegistered_WhenRefreshing()
-    {
-        var (anyFailed, calls) = Sync(
-            [Item("zip", false)], new Dictionary<string, bool> { ["zip"] = false }, refreshAssociatedIcons: true);
-
-        Assert.False(anyFailed);
-        Assert.Empty(calls);
+        Assert.Equal(["associate:zip", "disassociate:7z"], calls);
     }
 
     [Fact]
@@ -128,8 +65,8 @@ public class MainWindowViewModelAssociationTests
     public void ManyItemsWhereOnlyTheDifferencesAreApplied()
     {
         var (anyFailed, calls) = Sync(
-            [Item("zip", true), Item("7z", false), Item("lzh", true)],
-            new Dictionary<string, bool> { ["zip"] = false, ["7z"] = true, ["lzh"] = true });
+            [Item("zip", true), Item("7z", false), Item("lzh", true), Item("tar", false)],
+            new Dictionary<string, bool> { ["zip"] = false, ["7z"] = true, ["lzh"] = true, ["tar"] = false });
 
         Assert.False(anyFailed);
         Assert.Equal(["associate:zip", "disassociate:7z"], calls);

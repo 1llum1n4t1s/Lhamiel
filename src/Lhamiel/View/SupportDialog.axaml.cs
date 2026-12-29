@@ -38,7 +38,6 @@ public partial class SupportDialog : Window
         MinHeight = CompactMinHeight;
         Height = CompactHeight;
         Title = App.Text("Support.Title");
-        // アクリル代替背景 → 共通枠 → アイコンの順で初期化する（順序は DialogChrome.InitializeDialog が固定）。
         DialogChrome.InitializeDialog(this);
         Opened += (_, _) => NameBox.Focus();
         Closed += (_, _) => _cancellation.Cancel();
@@ -108,11 +107,11 @@ public partial class SupportDialog : Window
         }
         catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
         {
-            // ダイアログを閉じた後はUIを更新しない。
         }
         finally
         {
             SetBusy(false);
+            FocusCodeBox();
         }
     }
 
@@ -131,12 +130,19 @@ public partial class SupportDialog : Window
         }
         catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
         {
-            // ダイアログを閉じた後はUIを更新しない。
         }
         finally
         {
             SetBusy(false);
+            FocusCodeBox();
         }
+    }
+
+    /// <summary>確認コードの入力待ちなら入力欄へ移る。無効な間はフォーカスを受け取れないので、有効へ戻した後に呼ぶ。</summary>
+    private void FocusCodeBox()
+    {
+        if (CodePanel.IsVisible)
+            CodeBox.Focus();
     }
 
     private void ChangeEmailButton_Click(object? sender, RoutedEventArgs e)
@@ -165,7 +171,6 @@ public partial class SupportDialog : Window
                 SetVerificationPanelVisible(true);
                 SendButton.Content = App.Text("Support.VerifyAndSend");
                 SetMessage("Support.CodeSent");
-                CodeBox.Focus();
                 break;
             case SupportRequestCodeStatus.InvalidEmail:
                 SetMessage("Support.InvalidEmail");

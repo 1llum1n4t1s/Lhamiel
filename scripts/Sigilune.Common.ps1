@@ -1,16 +1,3 @@
-# Sigilune.Common.ps1 — Certum SimplySign のクラウド署名を Sigilune で行う共通関数。
-#
-# Sigilune (https://github.com/1llum1n4t1s/Sigilune) は signtool の /dlib として
-# クラウド鍵で署名するため、SimplySign Desktop の接続やワンタイムコードの手入力が要らない。
-# 事前に `sigilune setup` で Certum アカウントと TOTP 登録情報を資格情報マネージャーへ登録しておく。
-#
-# GitHub Actions では `uses: 1llum1n4t1s/Sigilune@v1` が PATH へ導入し、資格情報は
-# Environment "release" の Secrets を環境変数 SIGILUNE_EMAIL / SIGILUNE_TOTP_URI で渡す。
-#
-# 実行ファイルの場所は 環境変数 SIGILUNE_EXE → PATH 上の sigilune.exe → %USERPROFILE%\.local\Sigilune\bin\sigilune.exe の順。
-# 同じフォルダーに sigilune_dlib.dll が必要。
-
-# Sigilune の実行ファイルを解決する（見つからなければ導入手順を示して停止する）。
 function Resolve-SigiluneExe {
     $onPath = Get-Command 'sigilune.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $candidate = if ($env:SIGILUNE_EXE) { $env:SIGILUNE_EXE }
@@ -25,14 +12,12 @@ function Resolve-SigiluneExe {
     return $candidate
 }
 
-# Certum クラウドのセッションを用意する（キャッシュが有効ならログインしない）。署名前に呼び、失敗を早く検出する。
 function Connect-Sigilune {
     param([Parameter(Mandatory)][string]$SigiluneExe)
     & $SigiluneExe login
     if ($LASTEXITCODE -ne 0) { throw "Sigilune のログインに失敗しました (exit $LASTEXITCODE)。sigilune status で登録を確認してください。自動再試行はしません。" }
 }
 
-# ファイルへ署名し、Sigilune の検証（有効・署名者一致・タイムスタンプ）に加えて署名者の CN を照合する。
 function Invoke-SigiluneSign {
     param(
         [Parameter(Mandatory)][string]$SigiluneExe,

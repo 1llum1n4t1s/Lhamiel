@@ -4,17 +4,15 @@
     <ResourceInclude Source="avares://Lhamiel/Resources/Locales/en_US.axaml"/>
   </ResourceDictionary.MergedDictionaries>
 
-  <!-- Window Titles -->
   <x:String x:Key="Text.Error.DirectoryLinkCompressionOutput" xml:space="preserve">Ang patutunguhan ng compression ay isang link sa folder at hindi maaaring patungan: {0}</x:String>
+  <x:String x:Key="Text.Error.OutputReplacesSource" xml:space="preserve">Ang output ay nagsasapawan sa mga item na iko-compress at hindi maaaring patungan. Pumili ng ibang patutunguhan: {0}</x:String>
   <x:String x:Key="Text.Progress.TargetCount" xml:space="preserve">{0} item</x:String>
   <x:String x:Key="Text.Progress.CancelAll" xml:space="preserve">Kanselahin lahat</x:String>
   <x:String x:Key="Text.Progress.Title" xml:space="preserve">Pinoproseso...</x:String>
 
-  <!-- Drop Zone -->
   <x:String x:Key="Text.DropZone.Message" xml:space="preserve">I-drop dito ang mga file para i-compress o i-extract</x:String>
   <x:String x:Key="Text.DropZone.Footer" xml:space="preserve">I-drag &amp; drop ang mga file sa window na ito para i-compress o i-extract</x:String>
 
-  <!-- Settings Tabs -->
   <x:String x:Key="Text.Settings.Tab.General" xml:space="preserve">Pangkalahatan</x:String>
   <x:String x:Key="Text.Settings.Tab.Extraction" xml:space="preserve">Pag-extract</x:String>
   <x:String x:Key="Text.Settings.Tab.Compression" xml:space="preserve">Pag-compress</x:String>
@@ -27,7 +25,6 @@
   <x:String x:Key="Text.Sidebar.Association" xml:space="preserve">Associations</x:String>
   <x:String x:Key="Text.Sidebar.Version" xml:space="preserve">Version</x:String>
 
-  <!-- General Settings -->
   <x:String x:Key="Text.Settings.Theme.Header" xml:space="preserve">Tema</x:String>
   <x:String x:Key="Text.Settings.Theme.Tooltip" xml:space="preserve">Palitan ang tema ng application</x:String>
   <x:String x:Key="Text.Settings.Theme.System" xml:space="preserve">System (Sundin ang OS)</x:String>
@@ -50,7 +47,6 @@
   <x:String x:Key="Text.Settings.ContextMenu.EnableCompression" xml:space="preserve">Ipakita ang “I-compress gamit ang Lhamiel”</x:String>
   <x:String x:Key="Text.Settings.Language.Header" xml:space="preserve">Wika</x:String>
 
-  <!-- Output Settings (shared) -->
   <x:String x:Key="Text.Settings.Output.Header" xml:space="preserve">Output na Direktoryo</x:String>
   <x:String x:Key="Text.Settings.Output.SameDirectory" xml:space="preserve">I-output sa parehong direktoryo ng source file</x:String>
   <x:String x:Key="Text.Settings.Output.SpecifyDirectory" xml:space="preserve">Tumukoy ng direktoryo</x:String>
@@ -58,12 +54,10 @@
   <x:String x:Key="Text.Settings.Output.BrowseExtraction" xml:space="preserve">Pumili ng folder para sa extraction</x:String>
   <x:String x:Key="Text.Settings.Output.BrowseCompression" xml:space="preserve">Pumili ng folder para sa compression</x:String>
 
-  <!-- Extraction Settings -->
   <x:String x:Key="Text.Settings.Extraction.OpenFolder" xml:space="preserve">Buksan ang destinasyon na folder pagkatapos mag-extract</x:String>
   <x:String x:Key="Text.Settings.Extraction.OptionHeader" xml:space="preserve">Mga Opsyon sa Extraction</x:String>
   <x:String x:Key="Text.Settings.Extraction.CreateFolder" xml:space="preserve">Gumawa ng folder gamit ang pangalan ng archive</x:String>
 
-  <!-- Compression Settings -->
   <x:String x:Key="Text.Settings.Compression.OpenFolder" xml:space="preserve">Buksan ang destinasyon na folder pagkatapos mag-compress</x:String>
   <x:String x:Key="Text.Settings.Compression.OptionHeader" xml:space="preserve">Mga Opsyon sa Compression</x:String>
   <x:String x:Key="Text.Settings.Compression.MergeOption" xml:space="preserve">I-compress ang maraming file sa isang archive</x:String>
@@ -97,7 +91,6 @@
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Invalid" xml:space="preserve">Maglagay ng simpleng file name bawat linya. Hindi pinapayagan ang path, wildcard, at reserved name.</x:String>
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Notice" xml:space="preserve">Global na setting ng Lhamiel ang listahang ito. Tinutukoy nito ang mga file na hahanapin, hindi ang exclusion rules mismo.</x:String>
 
-  <!-- Compression Level Names -->
   <x:String x:Key="Text.CompressionLevel.None" xml:space="preserve">Walang Compression</x:String>
   <x:String x:Key="Text.CompressionLevel.Fastest" xml:space="preserve">Pinakamabilis</x:String>
   <x:String x:Key="Text.CompressionLevel.Fast" xml:space="preserve">Mabilis</x:String>
@@ -105,7 +98,6 @@
   <x:String x:Key="Text.CompressionLevel.Maximum" xml:space="preserve">Pinakamataas</x:String>
   <x:String x:Key="Text.CompressionLevel.Ultra" xml:space="preserve">Ultra</x:String>
 
-  <!-- Association Settings -->
   <x:String x:Key="Text.Settings.Association.SelectAll" xml:space="preserve">Piliin Lahat</x:String>
   <x:String x:Key="Text.Settings.Association.DeselectAll" xml:space="preserve">Alisin Lahat ng Pagpili</x:String>
   <x:String x:Key="Text.Settings.Association.IconHeader" xml:space="preserve">Icon ng file</x:String>
@@ -116,7 +108,6 @@
   <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">Folder sa ice cube</x:String>
   <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">Pink na leather folder</x:String>
 
-  <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">Tool sa Pag-compress &amp; Pag-extract ng Archive</x:String>
   <x:String x:Key="Text.Version.Label" xml:space="preserve">Bersyon</x:String>
   <x:String x:Key="Text.Version.SevenZipLabel" xml:space="preserve">7-Zip</x:String>
@@ -151,13 +142,11 @@
   <x:String x:Key="Text.Support.CodeSent" xml:space="preserve">Ipinadala ang verification code sa iyong email.</x:String>
   <x:String x:Key="Text.Support.ServerUnreachable" xml:space="preserve">Hindi maabot ang support service. Subukan muli mamaya.</x:String>
 
-  <!-- Buttons -->
   <x:String x:Key="Text.Button.Cancel" xml:space="preserve">Kanselahin</x:String>
   <x:String x:Key="Text.Button.OK" xml:space="preserve">OK</x:String>
   <x:String x:Key="Text.Button.Yes" xml:space="preserve">Oo</x:String>
   <x:String x:Key="Text.Button.No" xml:space="preserve">Hindi</x:String>
 
-  <!-- Progress Window -->
   <x:String x:Key="Text.Progress.Processing" xml:space="preserve">Pinoproseso</x:String>
   <x:String x:Key="Text.Progress.Cancelled" xml:space="preserve">Kinansela.</x:String>
   <x:String x:Key="Text.Progress.PreparingFiles" xml:space="preserve">Inihahanda ang mga file...</x:String>
@@ -170,15 +159,11 @@
   <x:String x:Key="Text.Progress.Finalizing" xml:space="preserve">Tinatapos...</x:String>
   <x:String x:Key="Text.Progress.CheckingDiskSpace" xml:space="preserve">Sinusuri ang libreng espasyo...</x:String>
 
-  <!-- Overwrite Dialog -->
-
-  <!-- Dialog Titles (MessageService) -->
   <x:String x:Key="Text.Dialog.Error" xml:space="preserve">Error</x:String>
   <x:String x:Key="Text.Dialog.Info" xml:space="preserve">Impormasyon</x:String>
   <x:String x:Key="Text.Dialog.Completed" xml:space="preserve">Tapos Na</x:String>
   <x:String x:Key="Text.Dialog.Details" xml:space="preserve">Mga Detalye: </x:String>
 
-  <!-- Error Messages -->
   <x:String x:Key="Text.Error.FileNotFound" xml:space="preserve">Hindi natagpuan ang tinukoy na file.\n{0}</x:String>
   <x:String x:Key="Text.Error.FolderNotFound" xml:space="preserve">Hindi natagpuan ang tinukoy na file o folder.\n{0}</x:String>
   <x:String x:Key="Text.Error.IpcForwardFailed">Hindi makausap ang tumatakbong Lhamiel instance. Maaaring nag-a-update ito. Hindi naproseso ang iyong kahilingan; pakisubukang muli maya-maya.</x:String>
@@ -195,12 +180,10 @@
   <x:String x:Key="Text.Error.DeselectAll" xml:space="preserve">May naganap na error sa alisin lahat ng pagpili.</x:String>
   <x:String x:Key="Text.Error.ExtractionTitle" xml:space="preserve">Error sa Pag-extract</x:String>
 
-  <!-- Shortcut Messages -->
   <x:String x:Key="Text.Shortcut.Created" xml:space="preserve">Nagawa na ang shortcut sa desktop.</x:String>
   <x:String x:Key="Text.Shortcut.Failed" xml:space="preserve">Nabigong gumawa ng shortcut.</x:String>
   <x:String x:Key="Text.Shortcut.Error" xml:space="preserve">May naganap na error habang gumagawa ng shortcut.</x:String>
 
-  <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ May naganap na error habang tinitingnan ang mga update.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Nag-timeout ang pag-check ng update.</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Na-download na ang update. Ina-apply...</x:String>
@@ -210,10 +193,10 @@
   <x:String x:Key="Text.Update.RepoNotConfigured" xml:space="preserve">Hindi naka-configure ang update repository.</x:String>
   <x:String x:Key="Text.Update.DevSkip" xml:space="preserve">Hindi makapag-check ng mga update sa development environment.</x:String>
 
-  <!-- Self Update Dialog (VelopackUpdateDialog.Avalonia) -->
   <x:String x:Key="Text.Close" xml:space="preserve">Isara</x:String>
   <x:String x:Key="Text.SelfUpdate.Title" xml:space="preserve">Update ng Software</x:String>
   <x:String x:Key="Text.SelfUpdate.Available" xml:space="preserve">May bagong bersyon ng software na ito: </x:String>
+  <x:String x:Key="Text.SelfUpdate.WaitingForOperations" xml:space="preserve">Hinihintay matapos ang pag-compress o pag-extract bago mag-install: </x:String>
   <x:String x:Key="Text.SelfUpdate.Checking" xml:space="preserve">Naghahanap ng mga update…</x:String>
   <x:String x:Key="Text.SelfUpdate.Error" xml:space="preserve">Nabigo ang pagsuri ng mga update!</x:String>
   <x:String x:Key="Text.SelfUpdate.DownloadAndInstall" xml:space="preserve">I-download &amp; I-install</x:String>
@@ -224,7 +207,6 @@
   <x:String x:Key="Text.Settings.Version.SkippedVersion" xml:space="preserve">Nilalaktawan ang mga abiso ng update para sa {0}</x:String>
   <x:String x:Key="Text.Settings.Version.ClearSkippedVersion" xml:space="preserve">Tanggalin ang paglaktaw</x:String>
 
-  <!-- Error Handler -->
   <x:String x:Key="Text.ErrorHandler.FileNotFound" xml:space="preserve">Hindi natagpuan ang archive file</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundDetail" xml:space="preserve">Hindi umiiral ang tinukoy na file: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundAction" xml:space="preserve">Pakitingnan ang file path at tiyaking umiiral ang file.</x:String>
@@ -259,13 +241,10 @@
   <x:String x:Key="Text.ErrorHandler.LastModified" xml:space="preserve">Huling binago: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileInfoFailed" xml:space="preserve">Nabigong kunin ang impormasyon ng file</x:String>
 
-  <!-- Partial Extraction -->
-
   <x:String x:Key="Text.Conflict.ColumnLeft" xml:space="preserve">Kasalukuyang lokasyon {0}</x:String>
   <x:String x:Key="Text.Conflict.ColumnRight" xml:space="preserve">Destinasyon {0}</x:String>
 
 
-  <!-- Disk Space Dialog -->
   <x:String x:Key="Text.DiskSpace.Title" xml:space="preserve">Hindi sapat ang espasyo sa disk</x:String>
   <x:String x:Key="Text.DiskSpace.Required" xml:space="preserve">Kailangan:</x:String>
   <x:String x:Key="Text.DiskSpace.Available" xml:space="preserve">Magagamit:</x:String>
@@ -275,10 +254,8 @@
   <x:String x:Key="Text.DiskSpace.Retry" xml:space="preserve">Subukan muli</x:String>
   <x:String x:Key="Text.DiskSpace.Cancel" xml:space="preserve">Kanselahin</x:String>
 
-  <!-- Progress Notice -->
   <x:String x:Key="Text.Progress.ConflictNotice" xml:space="preserve">Kung may mga duplicate na file, isang confirmation dialog ang lalabas pagkatapos ng extraction</x:String>
 
-  <!-- File Conflict Dialog -->
   <x:String x:Key="Text.Conflict.Header" xml:space="preserve">{0} na file conflict</x:String>
   <x:String x:Key="Text.Conflict.Description.Compress" xml:space="preserve">Piliin kung aling mga file ang isasama sa archive. Kung marami ang pinili, magdadagdag ng numero sa mga pangalan.</x:String>
   <x:String x:Key="Text.Conflict.Description.Extract" xml:space="preserve">Aling mga file ang gusto mong panatilihin?</x:String>
@@ -286,6 +263,7 @@
   <x:String x:Key="Text.Conflict.Continue" xml:space="preserve">Magpatuloy</x:String>
   <x:String x:Key="Text.Conflict.Cancel" xml:space="preserve">Kanselahin</x:String>
   <x:String x:Key="Text.Conflict.OverwriteAll" xml:space="preserve">Patungan lahat</x:String>
+  <x:String x:Key="Text.Conflict.KeepAll" xml:space="preserve">Panatilihin Lahat</x:String>
   <x:String x:Key="Text.Overwrite.ConfirmTitle" xml:space="preserve">Kumpirmahin ang Pagpapatong</x:String>
   <x:String x:Key="Text.Overwrite.Header" xml:space="preserve">May file nang may parehong pangalan</x:String>
   <x:String x:Key="Text.Overwrite.Description" xml:space="preserve">Kapag pinatungan, papalitan ng bagong archive ang kasalukuyang file.</x:String>
@@ -300,16 +278,15 @@
   <x:String x:Key="Text.Overwrite.SourceMore" xml:space="preserve">{0} pa</x:String>
   <x:String x:Key="Text.Overwrite.Overwrite" xml:space="preserve">Patungan</x:String>
 
-  <!-- Info display -->
   <x:String x:Key="Text.Info.Unknown" xml:space="preserve">Hindi alam</x:String>
   <x:String x:Key="Text.Info.LicenseLoadFailed" xml:space="preserve">Nabigong i-load ang impormasyon ng lisensya.</x:String>
 
-  <!-- Error messages (exceptions) -->
   <x:String x:Key="Text.Error.DiskSpaceCancelled" xml:space="preserve">Kinansela dahil sa hindi sapat na espasyo sa disk.</x:String>
   <x:String x:Key="Text.Error.UserCancelledExtraction" xml:space="preserve">Kinansela ng user ang extraction.</x:String>
   <x:String x:Key="Text.Error.ArchiveNotFound" xml:space="preserve">Hindi natagpuan ang archive file: {0}</x:String>
   <x:String x:Key="Text.Error.PreparationFailed" xml:space="preserve">Nagkaroon ng error habang inihahanda ang destinasyon. Maaaring ginagamit ang file o wala kang pahintulot na mag-delete.</x:String>
-  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">Nabigong ilipat ang mga nilalaman sa destinasyon. Ang orihinal na nilalaman ay nananatili sa backup na lokasyon.</x:String>
+  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">Nabigong ilipat ang mga nilalaman sa destinasyon.</x:String>
+  <x:String x:Key="Text.Error.OriginalKeptAt" xml:space="preserve">Ang orihinal na nilalaman ay nananatili sa:</x:String>
   <x:String x:Key="Text.Error.NoFilesToCompress" xml:space="preserve">Walang tinukoy na mga file para i-compress.</x:String>
   <x:String x:Key="Text.Error.PathNotFound" xml:space="preserve">Hindi natagpuan ang tinukoy na path: {0}</x:String>
   <x:String x:Key="Text.Error.SaveSettingsFailed" xml:space="preserve">Nabigong i-save ang mga setting: {0}</x:String>
@@ -318,19 +295,16 @@
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Hindi nabasa ng Lhamiel ang settings.json at nagsimula ito gamit ang mga default na setting. Hindi mase-save ang mga pagbabago sa sesyong ito. Hindi rin nabasa ang naka-save na password sa compression at ang proteksyon ng password, kaya maaaring magawa ang mga archive nang walang proteksyon ng password. Tingnan kung may ibang Lhamiel o app na may bukas na settings.json, saka simulan muli ang Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Dahil hindi nabasa ang settings.json, hindi maisasagawa ang pagbabagong ito (context menu, mga file association, mga icon o mga shortcut). Pakisimulang muli ang app.</x:String>
 
-  <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">Nabigo ang path validation: {0}</x:String>
   <x:String x:Key="Text.Error.ProtectedDirectory" xml:space="preserve">Ang '{0}' ay protektado ng sistema at hindi maaaring i-overwrite. Mangyaring pumili ng ibang lokasyon.</x:String>
   <x:String x:Key="Text.Compressor.Processing" xml:space="preserve">Nagko-compress...</x:String>
   <x:String x:Key="Text.Error.ZipSlipDetected" xml:space="preserve">Ang archive ay naglalaman ng hindi ligtas na entry na tumuturo sa labas ng target ng extraction: {0}</x:String>
 
-  <!-- Password Dialog -->
   <x:String x:Key="Text.Password.Title" xml:space="preserve">Kailangan ng Password</x:String>
   <x:String x:Key="Text.Password.Message" xml:space="preserve">Ang archive na ito ay protektado ng password. Ipasok ang password upang i-extract ito.</x:String>
   <x:String x:Key="Text.Password.Placeholder" xml:space="preserve">Password</x:String>
   <x:String x:Key="Text.Password.WrongPasswordRetry" xml:space="preserve">Mali ang dating password. Pakisubukang muli.</x:String>
 
-  <!-- Encryption-related error -->
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPassword" xml:space="preserve">Kailangan ng password o mali ang password</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordDetail" xml:space="preserve">Ang archive na ito ay protektado ng password. Walang ibinigay na password o hindi tumugma: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordAction" xml:space="preserve">Subukang muli ang extraction at ipasok ang tamang password.</x:String>

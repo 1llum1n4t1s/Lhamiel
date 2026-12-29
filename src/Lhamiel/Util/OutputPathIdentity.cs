@@ -26,8 +26,6 @@ internal static partial class OutputPathIdentity
                 while (suffix.TryPop(out var name)) canonical = Path.Combine(canonical, name);
                 return Normalize(canonical);
             }
-            // ファイル本体の hardlink/symlink は置換で変わるので、親 + leaf をキーにする。
-            // 途中の祖先がファイルなら、有効な出力境界を解決できない。
             if (attributes is not null && suffix.Count != 0)
                 throw new IOException("出力パスの祖先がディレクトリではありません。");
             var parent = Path.GetDirectoryName(current);
@@ -57,8 +55,6 @@ internal static partial class OutputPathIdentity
         internal string GetKey(string path)
         {
             var fullPath = Normalize(path);
-            // DFS は root 配下の reparse point を除外する。各ファイルの handle を開かず、
-            // 最も近い明示 source root の解決結果を辞書で O(depth) で再利用する。
             for (string? current = fullPath; current is not null; current = Path.GetDirectoryName(current))
             {
                 if (_roots.TryGetValue(current, out var canonical))
@@ -73,7 +69,6 @@ internal static partial class OutputPathIdentity
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var fullPath = Path.GetFullPath(path);
-        // 通常パスと long-path prefix の同じ root を resolver でも同一視する。
         if (fullPath.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
             fullPath = @"\\" + fullPath[8..];
         else if (fullPath.StartsWith(@"\\?\", StringComparison.Ordinal) && fullPath.Length > 5 && fullPath[5] == ':')
@@ -89,8 +84,6 @@ internal static partial class OutputPathIdentity
         using var handle = CreateFileW(nativePath, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
         if (handle.IsInvalid) throw NativeError("出力ディレクトリを開けませんでした。");
 
-        // GUID は drive letter / SUBST / mount point を統一する。SMB は volume GUID を
-        // 持たないため DOS/UNC に限って fallback し、それも失敗したら処理を止める。
         var canonical = ReadFinalPath(handle, 1);
         if (canonical is null && Marshal.GetLastWin32Error() is 2 or 3 or 87)
             canonical = ReadFinalPath(handle, 0);
@@ -115,14 +108,10 @@ internal static partial class OutputPathIdentity
         return new IOException(message, new Win32Exception(error));
     }
 
-    // LibraryImport はエントリポイント名を補完しない（旧 ExactSpelling = true と同じ）ため W 版の名前をそのまま使う。
-    // 文字列は UTF-16（旧 CharSet.Unicode）、SetLastError も維持し、NativeError の GetLastWin32Error が引き続き有効。
     [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     private static partial SafeFileHandle CreateFileW(string fileName, uint access, uint share, IntPtr security,
         uint creation, uint flags, IntPtr template);
 
-    // path は出力バッファ。旧定義と同じく [Out] で書き戻す。char 配列は StringMarshalling.Utf16 の指定で
-    // UTF-16 のまま（旧 CharSet.Unicode と同じ）受け渡す（指定しないと SYSLIB1051 で char を扱えない）。
     [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     private static partial uint GetFinalPathNameByHandleW(SafeFileHandle handle, [Out] char[] path, uint length, uint flags);
 }

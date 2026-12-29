@@ -18,7 +18,6 @@ using System.Threading;
 
 namespace Kagayoi.R2
 {
-    // pwsh 同梱の .NET API のみを使う。Add-Type は assembly をメモリ内へ出力する。
     public static class Transfer
     {
         public const string EmptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -228,7 +227,6 @@ namespace Kagayoi.R2
                 if (cacheControl.IndexOfAny(new[] { '\r', '\n' }) >= 0 || contentType.IndexOfAny(new[] { '\r', '\n' }) >= 0) throw Failure(phase, "invalid-input");
                 var mediaType = MediaTypeHeaderValue.Parse(contentType);
                 if (expectedETagBound && (string.IsNullOrEmpty(expectedETag) || immutable || expectedETag == "*" || EntityTagHeaderValue.Parse(expectedETag).IsWeak)) throw Failure(phase, "invalid-input");
-                // 同じ読取handleをhash・upload・最終照合まで保持し、書込みと削除を許さない。
                 using (var file = File.Open(resolved, FileMode.Open, FileAccess.Read, FileShare.Read))
                 using (var client = (clientFactory ?? NewClient)())
                 {
@@ -327,7 +325,6 @@ namespace Kagayoi.R2
         }
         public static string ArtifactBaseDirectory(string provider, string fileSystemProviderPath, string[] paths)
         {
-            // 非FS providerの現在地から、過去のFS位置へ相対入力を暗黙転送しない。
             if (!string.Equals(provider, "FileSystem", StringComparison.OrdinalIgnoreCase)
                 && paths.Any(path => !System.IO.Path.IsPathFullyQualified(path)))
                 throw Failure("artifact", "non-filesystem-location");
@@ -521,7 +518,6 @@ namespace Kagayoi.R2
                             if (!seen.Add(relative) || key.GetString() != prefix + "/files/" + relative) throw Failure("artifact", "invalid-manifest");
                             entries.Add(new ManifestFile { Path = relative, Key = key.GetString()!, Size = sizeValue, Hash = hash.GetString()! });
                         }
-                        // 全項目を検査してから新規destinationを作る。既存checkoutを上書きしない。
                         Directory.CreateDirectory(target);
                         foreach (ManifestFile entry in entries)
                         {

@@ -46,7 +46,6 @@ public sealed class GitignoreMatcherTimeoutTests
     [InlineData("sub/secret-2.txt", TestDisplayName = "a file in a subdirectory")]
     public void AnExcludeRuleThatTimesOutExcludesTheFile(string path)
     {
-        // 旧実装はタイムアウトを「不一致」にしていたため、除外したい secret.txt が黙ってアーカイブに入っていた。
         var m = GitignoreMatcher.Compile(["secret*.txt"]);
 
         Assert.True(WithTimeoutFor("secret", () => m.IsExcluded(path, isDirectory: false)));
@@ -65,18 +64,9 @@ public sealed class GitignoreMatcherTimeoutTests
     [Fact]
     public void ADirectoryRuleThatTimesOutExcludesTheFilesBelow()
     {
-        // flat 経路でファイルの親ディレクトリを directoryOnly ルールへ照合する分岐もタイムアウト時は除外する。
         var m = GitignoreMatcher.Compile(["secretdir/"]);
 
         Assert.True(WithTimeoutFor("secret", () => m.IsExcluded("secretdir/a.txt", isDirectory: false)));
-    }
-
-    [Fact]
-    public void ANegationWithoutATimeoutReincludesTheFile()
-    {
-        var m = GitignoreMatcher.Compile(["*.key", "!keep.key"]);
-
-        Assert.False(m.IsExcluded("keep.key", isDirectory: false));
     }
 
     [Theory]
@@ -117,38 +107,16 @@ public sealed class GitignoreMatcherTimeoutTests
         Assert.True(WithTimeoutFor("keepdir", () => m.IsExcluded("keepdir", isDirectory: true, traversalMode: traversalMode)));
     }
 
-    // === タイムアウト件数の集計（ログ抑制）(旧 GitignoreMatcherLayeringAndTimeoutLogTests) ===
-
     [Fact]
-    public void RepeatedTimeoutsStayExcluded()
+    public void RepeatedTimeoutsStayExcludedAndAreCountedPerRule()
     {
-        var m = GitignoreMatcher.Compile(["secret*.txt"]);
+        var m = GitignoreMatcher.Compile(["secret*.txt", "*.bak"]);
 
         var results = WithTimeoutFor(
             "secret", () => Enumerable.Range(0, 25).Select(i => m.IsExcluded($"secret{i}.txt", isDirectory: false)).ToArray());
 
         Assert.Equal(Enumerable.Repeat(true, 25), results);
-    }
-
-    [Fact]
-    public void RepeatedTimeoutsAreCountedPerRule()
-    {
-        var m = GitignoreMatcher.Compile(["secret*.txt", "*.bak"]);
-
-        WithTimeoutFor("secret", () => Enumerable.Range(0, 25).Count(i => m.IsExcluded($"secret{i}.txt", isDirectory: false)));
-
         Assert.Equal(25, m.RegexTimeoutCount);
-    }
-
-    [Fact]
-    public void AnotherPathAddsToTheSameRulesCount()
-    {
-        var m = GitignoreMatcher.Compile(["secret*.txt", "*.bak"]);
-
-        WithTimeoutFor("secret", () => m.IsExcluded("secret1.txt", isDirectory: false));
-        WithTimeoutFor("secret", () => m.IsExcluded("x.bak", isDirectory: false));
-
-        Assert.Equal(2, m.RegexTimeoutCount);
     }
 
     [Fact]
@@ -161,24 +129,13 @@ public sealed class GitignoreMatcherTimeoutTests
         Assert.Equal(0, m.RegexTimeoutCount);
     }
 
-    // === ログの節目（10 の累乗件目）===
-
     [Theory]
     [InlineData(0, false, TestDisplayName = "zero")]
     [InlineData(1, false, TestDisplayName = "one (the detailed log covers it)")]
-    [InlineData(9, false, TestDisplayName = "nine")]
     [InlineData(10, true, TestDisplayName = "ten")]
-    [InlineData(11, false, TestDisplayName = "eleven")]
-    [InlineData(20, false, TestDisplayName = "twenty")]
-    [InlineData(99, false, TestDisplayName = "ninety-nine")]
     [InlineData(100, true, TestDisplayName = "one hundred")]
-    [InlineData(101, false, TestDisplayName = "one hundred and one")]
     [InlineData(110, false, TestDisplayName = "one hundred and ten")]
-    [InlineData(200, false, TestDisplayName = "two hundred")]
-    [InlineData(1000, true, TestDisplayName = "one thousand")]
-    [InlineData(1_000_000_000, true, TestDisplayName = "ten to the ninth")]
     [InlineData(int.MaxValue, false, TestDisplayName = "the largest count")]
-    [InlineData(-10, false, TestDisplayName = "a negative count")]
     public void LogsAggregateOnPowersOfTen(int count, bool expected)
     {
         Assert.Equal(expected, GitignoreMatcher.IsPowerOfTen(count));

@@ -19,7 +19,7 @@ public class ArchiveCompressionTests
             settingsOverride: IncludeRootSettings());
 
     private static Task ExtractAsync(string archivePath, string extractDir) =>
-        ArchiveExtractor.ExtractArchive(archivePath, extractDir, null, null, false, TestContext.Current.CancellationToken);
+        ArchiveExtractor.ExtractArchive(archivePath, extractDir, null, null, TestContext.Current.CancellationToken);
 
     private static string[] FilesUnder(string directory) =>
         [.. Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
@@ -118,7 +118,7 @@ public class ArchiveCompressionTests
         var dirB = Path.Combine(sourceDir, "EmptyB");
         Directory.CreateDirectory(dirA);
         Directory.CreateDirectory(dirB);
-        WriteFiles(sourceDir, "root.txt"); // 空ディレクトリ以外も混在させる
+        WriteFiles(sourceDir, "root.txt");
         var timeA = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         var timeB = new DateTime(2021, 6, 7, 8, 9, 10, DateTimeKind.Utc);
         Directory.SetLastWriteTimeUtc(dirA, timeA);

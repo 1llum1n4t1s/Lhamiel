@@ -16,7 +16,6 @@ if (-not $VerifyOnly) { Assert-NoActiveProduct }
 if ((Test-Path -LiteralPath $ArtifactDirectory) -and -not $VerifyOnly) { throw '未使用の成果物ディレクトリを指定してください。' }
 if (-not $VerifyOnly) { New-Item -ItemType Directory -Path $ArtifactDirectory | Out-Null }
 $env:LHAMIEL_EXTRACTION_TEST_ROOT = $ArtifactDirectory
-# このスクリプトが起動した Process だけを記録し、終了時 (タイムアウト・失敗を含む) に残っていれば止める。
 $ownedProcesses = [Collections.Generic.List[Diagnostics.Process]]::new()
 function Start-Probe([string[]]$Arguments) {
     $info = [Diagnostics.ProcessStartInfo]::new($ProbePath)
@@ -76,7 +75,6 @@ else {
     $launches += Start-Route $first
     $firstStarted = $false
     while ((Get-Date) -lt $until) {
-        # settings フォルダーはプローブの起動後に作られるため、未作成の間は空として待つ。
         foreach ($log in @(Get-ChildItem (Join-Path $ArtifactDirectory 'settings') -Filter '*extraction*.log' -ErrorAction SilentlyContinue)) {
             if ((Read-Shared $log.FullName).Contains('一時ディレクトリへの展開処理開始')) { $firstStarted = $true; break }
         }

@@ -39,8 +39,6 @@ internal static class LegacyExtractionDestinationGate
             entry = Entries.GetOrAdd(key, static _ => new Entry());
             lock (entry.SyncRoot)
             {
-                // 参照数 0 の解放処理が辞書から削除する直前のエントリを取得した場合は、
-                // 削除完了後に新しいエントリを取り直す。
                 if (entry.Removed)
                     continue;
 
@@ -79,7 +77,6 @@ internal static class LegacyExtractionDestinationGate
         List<FileStream> handles,
         CancellationToken cancellationToken)
     {
-        // TEMP の上書きに左右されず、同じユーザーの全 worker が同じ場所を使う。
         var lockDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Temp", "Lhamiel-extraction-locks");
@@ -89,7 +86,6 @@ internal static class LegacyExtractionDestinationGate
         for (string? path = destinationPath; path is not null; path = Path.GetDirectoryName(path))
             hierarchy.Push(Path.TrimEndingDirectorySeparator(path));
 
-        // 全取得をルート→末端に統一して、親子間の循環待ちを防ぐ。
         while (hierarchy.TryPop(out var path))
         {
             var isDestination = hierarchy.Count == 0;
@@ -109,7 +105,6 @@ internal static class LegacyExtractionDestinationGate
                 }
                 catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
                 {
-                    // 共有/ロック違反だけを待つ。アクセス拒否や容量不足は隠さない。
                     await Task.Delay(50, cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -134,8 +129,6 @@ internal static class LegacyExtractionDestinationGate
                 return;
 
             entry.Removed = true;
-            // Removed=true を見た取得側はこのエントリを使用しないため、キーだけの TryRemove でも
-            // 新しいエントリを誤って消す競合は起きない（新規追加は本エントリの削除後のみ）。
             Entries.TryRemove(key, out _);
         }
     }

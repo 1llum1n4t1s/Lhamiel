@@ -47,6 +47,21 @@ public sealed class FileAssociationCleanupTests : IDisposable
         Assert.False(KeyExists($@"{_testRootPath}\Lhamiel.zip"));
     }
 
+    [Theory]
+    [InlineData(1, TestDisplayName = "one failure")]
+    [InlineData(2, TestDisplayName = "two failures")]
+    public void DisassociateFileTypes_ContinuesPastFailuresAndThenThrows(int failureCount)
+    {
+        Registry.CurrentUser.CreateSubKey($@"{_testRootPath}\Lhamiel.zip").Dispose();
+        var invalid = Enumerable.Repeat(new string('x', 250), failureCount);
+
+        var exception = Record.Exception(() => FileAssociation.DisassociateFileTypes(
+            Registry.CurrentUser, _testRootPath, [.. invalid, ".zip"]));
+
+        Assert.False(KeyExists($@"{_testRootPath}\Lhamiel.zip"));
+        Assert.IsType(failureCount == 1 ? typeof(ArgumentException) : typeof(AggregateException), exception);
+    }
+
     [Fact]
     public void DisassociateFileType_PreservesAnotherApplicationsDefault()
     {

@@ -39,7 +39,6 @@ public sealed class LoggerConfig
 /// </summary>
 public static class Logger
 {
-    // volatile: Dispose（終了処理のスレッド）で null に戻した値を、他スレッドの書込み側が確実に観測するため。
     private static volatile ILog? _logger;
     private static bool _isConfigured;
 
@@ -52,22 +51,7 @@ public static class Logger
     private static readonly Lock _initLock = new();
     private static string _appName = "App";
 
-    // 一時的なログマスク対象トークンの集合 (defense-in-depth、v1.0.181+)。
-    // 圧縮パスワードなど機密性の高い文字列を <see cref="RegisterRedactionToken"/> で登録すると、
-    // <see cref="Log"/> / <see cref="LogException"/> の出力時に "***" に置換される。
-    // 通常 Lhamiel のコードはパスワードを直接ログに流さない設計だが、ライブラリ例外の
-    // <c>ex.Message</c> 等で偶発的に混入するリスクへの保険として用意する。
-    // value は refcount: バッチで同じパスワードを複数回登録するケースに対応し、
-    // 各 RedactionScope.Dispose が refcount を 1 ずつ減らして 0 で remove する
-    // (codex P2 #3381085196 対応、同一 token を共有する別 scope を巻き添えにしない)。
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _redactionTokens = new();
-
-    /// <summary>
-    /// 現在の処理ジョブを識別する相関 ID。<see cref="BeginScope(string)"/> で
-    /// 並列圧縮/展開ジョブのログを後追跡可能にするための AsyncLocal スコープ。
-    /// RTK レビュー #F-001 対応。
-    /// </summary>
-    private static readonly System.Threading.AsyncLocal<string?> _correlationId = new();
 
     /// <summary>
     /// 最小ログレベル（これ以上のレベルのログのみ出力）。
@@ -81,39 +65,6 @@ public static class Logger
 #else
         LogLevel.Info;
 #endif
-
-    /// <summary>
-    /// 現在のスレッドの相関 ID を設定し、Dispose 時に元の値に戻す scope ハンドル。
-    /// 並列ジョブごとに <c>using (Logger.BeginScope("Extract-" + Guid.NewGuid().ToString("N").Substring(0, 8))) {...}</c>
-    /// で囲むことで、ログ末尾に <c>[id:XXXX]</c> が付き、grep で 1 ジョブのログだけを抽出できる。
-    /// </summary>
-    public static IDisposable BeginScope(string correlationId)
-    {
-        var previous = _correlationId.Value;
-        _correlationId.Value = correlationId;
-        return new ScopeHandle(previous);
-    }
-
-    private sealed class ScopeHandle(string? previous) : IDisposable
-    {
-        private bool _disposed;
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            _correlationId.Value = previous;
-        }
-    }
-
-    /// <summary>
-    /// 現在の相関 ID を <c>[id:XXXX]</c> 形式で取得する（無ければ空文字）。
-    /// 各 <c>WriteToLogger</c> 呼び出しでメッセージ末尾に付加する。
-    /// </summary>
-    private static string GetCorrelationSuffix()
-    {
-        var id = _correlationId.Value;
-        return string.IsNullOrEmpty(id) ? string.Empty : $" [id:{id}]";
-    }
 
     /// <summary>
     /// ユーザー名マスク用の事前コンパイル済みパターン。プロセス起動後の初回参照で 1 回だけ構築する。
@@ -145,7 +96,6 @@ public static class Logger
         }
         catch
         {
-            // 候補が取得できなくてもログ機能自体は止めない (マスクなしで続行)
         }
 
         return BuildUserNameMaskPatterns(candidates);
@@ -156,17 +106,10 @@ public static class Logger
     /// </summary>
     internal static System.Text.RegularExpressions.Regex[] BuildUserNameMaskPatterns(IEnumerable<string?> candidateNames)
     {
-        // ユーザー名候補は最小長ガード (MinRedactionTokenLength=4) を満たすものだけ採用する。
-        // 置換は裸のユーザー名を IgnoreCase で全行から探す部分一致なので、短い語
-        // ("PC" / "Dev" / "D" 等の短いユーザー名) を候補にすると、無関係な単語の一部
-        // (例: "development" → "<USER>elopment") まで <USER> に潰れ、ログ・サポート ZIP の
-        // 診断性が壊滅する。redaction token 側の CanRedactToken と同じ 4 文字フロアで
-        // 対称化し、過剰マスクを防ぐ (4 文字未満のユーザー名はマスクせず字面のまま残すが、
-        // 短語の過剰マスクの害の方が大きいため許容)。
         var candidates = new List<string>(2);
         foreach (var name in candidateNames)
         {
-            if (!string.IsNullOrEmpty(name) && name.Length >= MinRedactionTokenLength &&
+            if (!string.IsNullOrEmpty(name) &&
                 !candidates.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
                 candidates.Add(name);
@@ -176,11 +119,13 @@ public static class Logger
         var patterns = new System.Text.RegularExpressions.Regex[candidates.Count];
         for (var i = 0; i < candidates.Count; i++)
         {
-            // case-insensitive 置換（Windows のパスは大小区別なし）。毎行呼ばれるので事前コンパイル
-            patterns[i] = new System.Text.RegularExpressions.Regex(
-                System.Text.RegularExpressions.Regex.Escape(candidates[i]),
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase |
-                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            var name = candidates[i];
+            patterns[i] = name.Length < MinRedactionTokenLength
+                ? BuildPathElementPattern(name, colonEndsElement: name.Length > 1)
+                : new System.Text.RegularExpressions.Regex(
+                    System.Text.RegularExpressions.Regex.Escape(name),
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+                    System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         }
         return patterns;
     }
@@ -212,7 +157,6 @@ public static class Logger
 
         lock (_initLock)
         {
-            // ダブルチェックロッキング: 別スレッドが先に初期化を完了した場合を防止
             if (_isConfigured) return;
 
             _appName = config.FilePrefix;
@@ -222,7 +166,6 @@ public static class Logger
                 ? $"{config.FilePrefix}_extraction_{Environment.ProcessId}"
                 : Program.IsCompressionWorker ? $"{config.FilePrefix}_compression_{Environment.ProcessId}" : config.FilePrefix;
 
-            // 文字列ベース API を使用（Lhamiel.Util.LogLevel と MEL の LogLevel の名前衝突を回避）
             LogManager.Configure(builder =>
             {
                 builder.AddSuperLightFile(opt =>
@@ -247,9 +190,6 @@ public static class Logger
 
         Log("Logger initialized with SuperLightLogger (File Target)", LogLevel.Debug);
 
-        // ファイル I/O を含むクリーンアップ処理は起動クリティカルパスから外す。
-        // Task.Run で非同期化して、%LocalAppData% が OneDrive 同期や
-        // Defender スキャンで遅い環境でも起動を止めない。
         var logDirectory = config.LogDirectory;
         var filePrefix = config.FilePrefix;
         var retentionDays = config.RetentionDays;
@@ -257,15 +197,12 @@ public static class Logger
         {
             try
             {
-                // 過去のバグで作成された不要な "0" ファイルを削除
                 CleanupStaleFile(Path.Combine(logDirectory, "0"));
 
-                // 保持期間を超えた古いログファイルを削除
                 CleanupOldLogFiles(logDirectory, filePrefix, retentionDays);
             }
             catch
             {
-                // ベストエフォート: 起動パスを絶対に止めない
             }
         });
     }
@@ -283,7 +220,6 @@ public static class Logger
         }
         catch
         {
-            // ファイルが存在しない or 削除できない場合は無視
         }
     }
 
@@ -314,7 +250,6 @@ public static class Logger
                 }
                 catch (Exception ex)
                 {
-                    // 個別ファイルの削除失敗はログに記録して続行
                     Log($"ログファイルの削除に失敗しました: {Path.GetFileName(file)} - {ex.Message}", LogLevel.Warning);
                 }
             }
@@ -352,7 +287,6 @@ public static class Logger
             return false;
         }
 
-        // ローテート番号は数値だけを許可し、任意の suffix を持つ別ファイルを巻き込まない。
         if (parts.Length == dateIndex + 2 &&
             (parts[^1].Length == 0 || !parts[^1].All(char.IsAsciiDigit)))
             return false;
@@ -401,7 +335,6 @@ public static class Logger
     {
         if (!CanRedactToken(token))
             return NoopDisposable.Instance;
-        // Refcount を 1 増やす (同一 token を別 scope が共有しても安全)。
         _redactionTokens.AddOrUpdate(token!, 1, (_, current) => current + 1);
         return new RedactionScope(token!);
     }
@@ -444,7 +377,6 @@ public static class Logger
         }
         catch
         {
-            // 取得できなくても表示は止めない
         }
         return names;
     }
@@ -455,14 +387,17 @@ public static class Logger
         foreach (var name in names)
         {
             if (string.IsNullOrEmpty(name)) continue;
-            patterns.Add(new System.Text.RegularExpressions.Regex(
-                "(?<=[\\\\/])" + System.Text.RegularExpressions.Regex.Escape(name) +
-                "(?=[\\\\/'\"」』”’,;:)\\]}>、。\\s]|$)",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase |
-                System.Text.RegularExpressions.RegexOptions.CultureInvariant));
+            patterns.Add(BuildPathElementPattern(name, colonEndsElement: true));
         }
         return [.. patterns];
     }
+
+    private static System.Text.RegularExpressions.Regex BuildPathElementPattern(string name, bool colonEndsElement) =>
+        new(
+            "(?<=[\\\\/])" + System.Text.RegularExpressions.Regex.Escape(name) +
+            "(?=[\\\\/'\"」』”’,;" + (colonEndsElement ? ":" : "") + ")\\]}>、。\\s]|$)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
     /// 利用者向けエラー表示用のマスク。登録済み秘密値 (<c>***</c>) を伏せた後、
@@ -494,11 +429,6 @@ public static class Logger
     {
         if (_redactionTokens.IsEmpty || string.IsNullOrEmpty(message)) return message;
 
-        // Adversarial review (round 6): 単純な順次 Replace は、たとえ降順 length でソートしても
-        // 「同長の overlapping token」(e.g. `abcd` + `cdef` が同時アクティブで message=`abcdef`) で
-        // tie-breaking が不定。`abcd` を先に Replace すると "***ef" となり ef が平文で残る。
-        // 解決策: 全 token の出現位置を非破壊的に bool 配列にマークし、最後にまとめて連続区間を "***" に圧縮する。
-        // これにより token 順序・長さ・重複に関わらず「マッチした 1 文字でも残らない」ことを保証する。
         var tokens = new List<string>();
         foreach (var t in _redactionTokens.Keys)
         {
@@ -517,9 +447,6 @@ public static class Logger
                 if (hit < 0) break;
                 anyHit = true;
                 for (var i = hit; i < hit + t.Length; i++) maskBits[i] = true;
-                // codex #3382276697: 自己 overlap する token (e.g. `aaa` in `aaaa`) を取りこぼさないよう
-                // `hit + t.Length` ではなく `hit + 1` で次の検索位置を 1 文字だけ進める。
-                // 既に hit 範囲は maskBits=true なので、その内側で再 hit しても結果は冪等。
                 idx = hit + 1;
             }
         }
@@ -549,11 +476,6 @@ public static class Logger
         public void Dispose()
         {
             if (System.Threading.Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            // Refcount を 1 減らす。0 になったら entry を削除する。
-            // ConcurrentDictionary の TryUpdate(new, current) と
-            // TryRemove(KeyValuePair) を CAS ループで使うことで refcount 更新 + remove を
-            // atomic に行い、別 thread の RegisterRedactionToken と race しても安全
-            // (codex P2 #3381085196)。
             while (true)
             {
                 if (!_redactionTokens.TryGetValue(token, out var current)) return;
@@ -567,7 +489,6 @@ public static class Logger
                 {
                     if (_redactionTokens.TryUpdate(token, next, current)) return;
                 }
-                // CAS 失敗 → retry
             }
         }
     }
@@ -585,24 +506,9 @@ public static class Logger
     /// <param name="exception">例外オブジェクト</param>
     public static void LogException(string message, Exception exception)
     {
-        // 平文 redaction → ユーザーパス mask → 相関 ID suffix の順で常に適用する。
-        // CodeRabbit #3381597792: 通常経路でも redaction 経路でも MaskUserPath / GetCorrelationSuffix を
-        // 統一的に通す。WriteToLogger は exception 引数を取らないので LogException 専用に同じ前処理を直接呼ぶ。
-        // Dispose と並走しても null 判定後に別の値を読まないよう、1 回だけ読む。
         var logger = _logger;
         if (logger != null)
         {
-            // 例外オブジェクトをそのまま構造化ログ (_logger.Error(msg, exception)) に渡すと、
-            // SuperLightLogger のレイアウト (${exception:format=tostring}) が内部で exception.ToString() を
-            // MaskUserPath を通さずにレンダリングし、Message / StackTrace 経由でユーザー名 (PII) や
-            // 圧縮パスワード平文が生ログ・サポート ZIP に残る (#7 / codex P2 #3381085189)。
-            // redaction token の有無にかかわらず、平文化してから ApplyRedaction → MaskUserPath を通して
-            // 1 行 Error で出す (構造化ログとのトレードオフだが安全側に倒す)。ToString は Message と
-            // StackTrace を両方含むため、構造化経路と比べて診断情報は失われない。
-            // exception=null は契約違反だが、呼び出し側の typo (`LogException(msg, null!)`) や
-            // 将来のリファクタで通る可能性があるため fail-safe する。NullReferenceException で
-            // ロガー自体が落ちるとログ機能全体が機能停止するため、message だけは必ず吐く
-            // (gemini レビュー指摘)。
             var text = BuildExceptionLogText(message, exception, _userNameMaskPatterns);
             try
             {
@@ -610,31 +516,24 @@ public static class Logger
             }
             catch (ObjectDisposedException)
             {
-                // Dispose（LogManager.Shutdown）と競合した終了間際の書込みは捨てる。
             }
             return;
         }
 
-        // 終了処理で Dispose 済みなら、遅れて届いたログは捨てる（緊急ログを終了時のノイズで汚さない）。
         if (_isShutDown)
             return;
 
-        // Logger 初期化前 / 初期化失敗時の緊急フォールバック。
-        // Avalonia 起動失敗・LogManager.Configure 例外などでロガーが
-        // 立ち上がらないケースでも例外情報を失わないよう、直接ファイルに追記する。
-        // 緊急ログ側でも MaskUserPath / Redaction を再度適用するので二重マスクになるが
-        // 冪等 (regex の no-op マッチ) なので問題ない。
         WriteEmergencyLog(message, exception);
     }
 
     /// <summary>
-    /// 例外付きログの 1 エントリ分の本文を組み立てる。平文 redaction → ユーザーパス mask → 相関 ID suffix の順で、
+    /// 例外付きログの 1 エントリ分の本文を組み立てる。平文 redaction → ユーザーパス mask の順で、
     /// メッセージと <c>exception.ToString()</c> の両方へ適用する。<paramref name="exception"/> が null ならメッセージだけを返す。
     /// </summary>
     internal static string BuildExceptionLogText(
         string message, Exception? exception, System.Text.RegularExpressions.Regex[] userNamePatterns)
     {
-        var maskedMessage = MaskUserPath(ApplyRedaction(message), userNamePatterns) + GetCorrelationSuffix();
+        var maskedMessage = MaskUserPath(ApplyRedaction(message), userNamePatterns);
         var maskedException = exception is not null
             ? MaskUserPath(ApplyRedaction(exception.ToString()), userNamePatterns)
             : string.Empty;
@@ -666,17 +565,10 @@ public static class Logger
                 _appName);
             Directory.CreateDirectory(logDir);
             var path = Path.Combine(logDir, $"{_appName}_emergency.log");
-            // CodeRabbit 指摘対応 (Outside diff): 緊急ログ経路でも MaskUserPath を適用する。
-            // 設定破損・起動失敗時のログには StackTrace 経由でユーザー実名フォルダパスが含まれやすく、
-            // 通常ロガー経路と同じ <USER> マスクを通すことでサポート ZIP の PII 露出を防ぐ。
-            // ApplyRedaction を MaskUserPath より先に通す: Logger 経路と同じく
-            // 圧縮パスワード等の token を "***" に置換してから PII マスクをかける
-            // (codex P2 #3381085189 の緊急ログ経路も同様に保護)。
             File.AppendAllText(path, FormatEmergencyLogLine(message, exception, DateTime.Now, _userNameMaskPatterns));
         }
         catch
         {
-            // 最終フォールバック失敗時はもう諦める（ディスク満杯・権限不足など）。
         }
     }
 
@@ -686,11 +578,8 @@ public static class Logger
     /// <param name="args">コマンドライン引数</param>
     public static void LogStartup(string[] args)
     {
-        // 文字列組立て（引数の列挙）を避けるための早期 return。判定は Log と同じ条件。
         if (LogLevel.Debug < MinLogLevel) return;
 
-        // Log 経由にして、通常ログと同じ redaction・ユーザーパスのマスク・相関 ID 付加・
-        // Dispose 競合時の握り潰しを通す（引数や実行ファイルパスにユーザー名が含まれ得るため）。
         Log(
             $"""
             === {_appName} 起動ログ ===
@@ -725,16 +614,14 @@ public static class Logger
 
     /// <summary>
     /// SuperLightLogger の ILog にレベル別メソッドでメッセージを書き出す。
-    /// 相関 ID とユーザー名マスクを自動付加する。
+    /// ユーザー名マスクを自動で適用する。
     /// </summary>
     private static void WriteToLogger(string message, LogLevel level)
     {
-        // Dispose と並走しても null 判定後に別の値を読まないよう、1 回だけ読む。
         var logger = _logger;
         if (logger == null) return;
 
-        // ユーザー名マスク + 相関 ID 付加
-        var augmented = MaskUserPath(message) + GetCorrelationSuffix();
+        var augmented = MaskUserPath(message);
 
         try
         {
@@ -756,7 +643,6 @@ public static class Logger
         }
         catch (ObjectDisposedException)
         {
-            // Dispose（LogManager.Shutdown）と競合した終了間際の書込みは捨てる。
         }
     }
 

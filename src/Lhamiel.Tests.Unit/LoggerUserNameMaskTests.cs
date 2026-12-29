@@ -6,7 +6,7 @@ namespace Lhamiel.Tests.Unit;
 /// <summary>
 /// ログ用のユーザー名マスク（<see cref="Logger.BuildUserNameMaskPatterns(IEnumerable{string?})"/> と
 /// <see cref="Logger.MaskUserPath(string, System.Text.RegularExpressions.Regex[])"/>）のテスト。
-/// 表示用と違い、パス要素に限らず名前の出現をすべて <c>&lt;USER&gt;</c> にする。環境変数には依存しない。
+/// 4文字以上は名前の出現をすべて、3文字以下はパス要素の完全一致だけを <c>&lt;USER&gt;</c> にする。環境変数には依存しない。
 /// </summary>
 public sealed class LoggerUserNameMaskTests
 {
@@ -38,8 +38,14 @@ public sealed class LoggerUserNameMaskTests
         Assert.Equal(@"C:\Users\<USER>\x", Mask(@"C:\Users\Dave\x", "Dave"));
 
     [Fact]
-    public void ANameOfThreeCharacters_IsLeftAsItIs() =>
-        Assert.Equal(@"C:\Users\Bob\x", Mask(@"C:\Users\Bob\x", "Bob"));
+    public void ANameOfThreeCharacters_IsMaskedOnlyAsAPathElement() =>
+        Assert.Equal(
+            @"C:\Users\<USER>\x Bob Bobby C:\Bobby\x",
+            Mask(@"C:\Users\Bob\x Bob Bobby C:\Bobby\x", "Bob"));
+
+    [Fact]
+    public void AOneCharacterNameEqualToTheDriveLetter_DoesNotMaskTheDrive() =>
+        Assert.Equal(@"\\?\C:\Users\<USER>\x", Mask(@"\\?\C:\Users\c\x", "c"));
 
     [Fact]
     public void ANameWithARegexDot_IsMatchedLiterally() =>
@@ -58,8 +64,8 @@ public sealed class LoggerUserNameMaskTests
         Assert.Single(Logger.BuildUserNameMaskPatterns(["alice", "ALICE"]));
 
     [Fact]
-    public void NullEmptyAndShortCandidates_MakeNoPattern() =>
-        Assert.Empty(Logger.BuildUserNameMaskPatterns([null, "", "abc"]));
+    public void NullAndEmptyCandidates_MakeNoPattern() =>
+        Assert.Empty(Logger.BuildUserNameMaskPatterns([null, ""]));
 
     [Fact]
     public void AnEmptyInput_IsReturnedAsIs() =>

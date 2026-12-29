@@ -13,10 +13,12 @@ public partial class MessageDialog : Window
 {
     private TaskCompletionSource<bool>? _standaloneCompletion;
 
+    /// <summary>退避先の案内。展開の全体取消でも閉じない。</summary>
+    internal bool KeepsOpenOnGroupCancellation { get; init; }
+
     public MessageDialog()
     {
         InitializeComponent();
-        // アクリル代替背景 → 共通枠 → アイコンの順で初期化する（順序は DialogChrome.InitializeDialog が固定）。
         DialogChrome.InitializeDialog(this);
     }
 

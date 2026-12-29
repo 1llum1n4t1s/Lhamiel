@@ -56,6 +56,9 @@ public sealed class LocaleResourceFiles : IAsyncLifetime
     internal IReadOnlyDictionary<string, SortedSet<string>> XamlReferences { get; private set; }
         = new Dictionary<string, SortedSet<string>>();
 
+    /// <summary>製品プロジェクトのソースディレクトリ（src/Lhamiel）。</summary>
+    internal string ProductDirectory { get; private set; } = "";
+
     /// <summary>ロケールファイルのディレクトリ。テスト出力へコピーした製品のファイルを読む。</summary>
     internal static string LocalesDirectory
     {
@@ -81,6 +84,7 @@ public sealed class LocaleResourceFiles : IAsyncLifetime
         AllKeys = locales.Values.SelectMany(l => l.Entries.Select(e => e.Key)).ToHashSet(StringComparer.Ordinal);
 
         var productDir = Path.Combine(GetRepositoryRoot(), "src", "Lhamiel");
+        ProductDirectory = productDir;
         var localesSourceDir = Path.Combine(productDir, "Resources", "Locales") + Path.DirectorySeparatorChar;
         CSharpReferences = CollectReferences(productDir, "*.cs", _appTextLiteralPattern, keyPrefix: "Text.", excludedDir: null);
         XamlReferences = CollectReferences(productDir, "*.axaml", _xamlDynamicTextPattern, keyPrefix: "", excludedDir: localesSourceDir);
@@ -95,7 +99,6 @@ public sealed class LocaleResourceFiles : IAsyncLifetime
         var references = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         foreach (var file in EnumerateProductSources(productDir, searchPattern))
         {
-            // ロケール定義そのものは参照元ではないので除外
             if (excludedDir != null && file.StartsWith(excludedDir, StringComparison.OrdinalIgnoreCase))
                 continue;
             foreach (Match m in pattern.Matches(File.ReadAllText(file)))

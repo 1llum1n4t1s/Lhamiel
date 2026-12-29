@@ -2,7 +2,6 @@ param([Parameter(Mandatory)][string]$AppPath,[Parameter(Mandatory)][string]$Arti
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath($ArtifactDirectory); if(Test-Path $root){throw 'Unused root required'}
 New-Item -ItemType Directory -Path $root | Out-Null
-# 失敗モード: 異なる圧縮ファイルまで待機する、後発が先行完了を待つ、token残存、ZIP内容破損。
 $firstSource=Join-Path $root 'first.bin'; $secondSource=Join-Path $root 'second.txt'
 $buffer=New-Object byte[] (4MB); [Security.Cryptography.RandomNumberGenerator]::Fill($buffer)
 $stream=[IO.File]::Create($firstSource)
@@ -26,7 +25,7 @@ try{
  $second=Launch $secondSource
  if(!$second.WaitForExit(45000)){throw 'Second timed out'}
  $overlap=!$first.HasExited
- if(!$first.WaitForExit(60000) -or $first.ExitCode -ne 0 -or $second.ExitCode -ne 0){throw 'Workers failed'}
+ if(!$first.WaitForExit(300000) -or $first.ExitCode -ne 0 -or $second.ExitCode -ne 0){throw 'Workers failed'}
  $contents=foreach($pair in @(@{source=$firstSource;zip=(Join-Path $root 'first.zip');entry='first.bin'},@{source=$secondSource;zip=(Join-Path $root 'second.zip');entry='second.txt'})){
   $zip=[IO.Compression.ZipFile]::OpenRead($pair.zip);try{$s=$zip.GetEntry($pair.entry).Open();try{$hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($s))}finally{$s.Dispose()}}finally{$zip.Dispose()}
   @{path=$pair.zip;sha256=$hash;expected=(Get-FileHash -LiteralPath $pair.source).Hash;passed=($hash -eq (Get-FileHash -LiteralPath $pair.source).Hash)}

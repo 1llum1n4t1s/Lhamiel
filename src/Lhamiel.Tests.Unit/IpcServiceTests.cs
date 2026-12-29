@@ -72,8 +72,6 @@ public class IpcServiceTests
         await client.WriteAsync(payload, cancellationToken);
     }
 
-    // === SendArgsToExistingInstanceAsync / StartServerAsync の往復 ===
-
     [Fact]
     public async Task SendAndReceive_ASelectionTokenIsExpandedToTheWholeBatch()
     {
@@ -137,12 +135,9 @@ public class IpcServiceTests
             new[] { await server.NextAsync(), await server.NextAsync(), await server.NextAsync() });
     }
 
-    // === SendArgsToExistingInstanceAsync ===
-
     [Fact]
     public async Task SendArgs_NoServerAndACancellationWhileConnecting()
     {
-        // 本番の接続総タイムアウト（2 秒）は待たず、接続待ちの最中にキャンセルして false になることを確かめる。
         using var cts = new CancellationTokenSource(50);
 
         var sent = await SendAsync(["test.zip"], cts.Token);
@@ -164,7 +159,6 @@ public class IpcServiceTests
     [Fact]
     public async Task SendArgs_APayloadOverTheLimit_IsNotSentAndTheServerKeepsServing()
     {
-        // クライアントは 1 MiB を超える JSON を送らず false を返す（サーバー側で破棄される送信を成功扱いにしない）。
         await using var server = new TestServer(_pipeName);
         var oversized = new string('a', 1024 * 1024);
 
@@ -186,8 +180,6 @@ public class IpcServiceTests
         Assert.Equal((uint)Environment.ProcessId, reportedPid);
     }
 
-    // === StartServerAsync ===
-
     [Fact]
     public async Task StartServer_MalformedJson_IsDiscardedAndTheServerKeepsServing()
     {
@@ -202,8 +194,6 @@ public class IpcServiceTests
     [Fact]
     public async Task StartServer_ARequestOneByteOverTheLimit_IsDiscardedAndTheServerKeepsServing()
     {
-        // 先頭の 1 MiB は完全な JSON 配列。上限を 1 バイト超える末尾の空白があるときだけ、サーバーは破棄する。
-        // 破棄しなければ、先頭の 1 MiB が読み取り済みの引数として受信ハンドラーに届く。
         await using var server = new TestServer(_pipeName);
         var json = RequestJson(MaxRequestJsonBytes) + " ";
         await SendRawAsync(System.Text.Encoding.UTF8.GetBytes(json), server.Token);
@@ -217,7 +207,6 @@ public class IpcServiceTests
     public async Task SendAndReceive_ARequestExactlyAtTheLimit()
     {
         await using var server = new TestServer(_pipeName);
-        // 送信側は整形付き JSON にするため、空文字列 1 つの JSON の長さを引いて、ちょうど上限のバイト数にする。
         var emptyArgumentBytes = System.Text.Encoding.UTF8.GetByteCount(
             System.Text.Json.JsonSerializer.Serialize([""], AppJsonContext.Default.StringArray));
         var argument = new string('a', MaxRequestJsonBytes - emptyArgumentBytes);
@@ -231,7 +220,6 @@ public class IpcServiceTests
     [Fact]
     public async Task StartServer_ANullElement_IsDiscardedAndTheServerKeepsServing()
     {
-        // JSON の配列要素は null を許すが、CLI 引数の契約では受け付けない。
         await using var server = new TestServer(_pipeName);
         await SendRawAsync("[\"a.zip\",null]"u8.ToArray(), server.Token);
 

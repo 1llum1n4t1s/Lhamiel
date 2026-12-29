@@ -119,14 +119,12 @@ public sealed class SettingsManager
                 _settings = requestSettings;
             else
             {
-                // 他の圧縮 worker が Remember を保存している途中の設定を読まない。
                 using var gate = CrossProcessResourceGate.EnterMetadata(Path.Combine(Settings.AppDataDirectory, "settings.json"));
                 var loaded = _loadLatest();
                 _settings = loaded.Settings;
                 _startedWithUnreadableSettings = loaded.Status == SettingsLoadStatus.Unreadable;
             }
             _savedCompressionPassword = _settings.EncryptedCompressionPassword;
-            // Logger が未初期化の場合は設定を渡して初期化（循環参照防止）
             Logger.Initialize(new LoggerConfig
             {
                 LogDirectory = Settings.AppDataDirectory,
@@ -141,10 +139,6 @@ public sealed class SettingsManager
         }
         catch (Exception ex)
         {
-            // 重要: Settings.Load 失敗時、Logger.Initialize がまだ実行されていない可能性があるため
-            // Logger.LogException がサイレントに握りつぶされる経路がある。
-            // 起動失敗の詳細をどこにも残せず再現困難になる事態を避けるため、
-            // 緊急 Logger 初期化（デフォルト構成）を試みてからログ出力する。
             try
             {
                 Logger.Initialize(new LoggerConfig
@@ -158,10 +152,8 @@ public sealed class SettingsManager
                 System.Diagnostics.Debug.WriteLine($"緊急 Logger 初期化にも失敗: {initEx.Message}");
             }
             Logger.LogException("設定の読み込みに失敗しました。デフォルト設定を使用します", ex);
-            // Logger も使えない最終フォールバック: Debug.WriteLine だけは残す
             System.Diagnostics.Debug.WriteLine($"Settings.Load 失敗: {ex}");
             _settings = new Settings();
-            // 実際の設定内容を確認できていないので、既定値を書き戻して既存設定を潰さない。
             _startedWithUnreadableSettings = true;
         }
     }
@@ -207,7 +199,6 @@ public sealed class SettingsManager
 
     private void SaveWithProcessLock(Action<Settings>? mutator = null)
     {
-        // 起動時に読めなかった間のメモリは既定値なので、書き出すと既存の全設定・パスワードを失う。
         if (_startedWithUnreadableSettings)
             throw CreateSaveAbortedException("Error.SaveAbortedStartupUnreadable");
 
@@ -215,29 +206,25 @@ public sealed class SettingsManager
         var loaded = _loadLatest();
         if (loaded.Status == SettingsLoadStatus.Unreadable)
         {
-            // ファイルの現在の内容が不明（他プロセスが排他中など）。変更を適用せず、何も書かずに失敗を返す。
             throw CreateSaveAbortedException("Error.SaveAbortedFileUnreadable", loaded.Error);
         }
 
         var latest = loaded.Settings;
         if (_isArchiveWorker)
         {
-            // worker の変更は Remember パスワードだけ。古い UI 設定全体を再保存しない。
             mutator?.Invoke(latest);
             _saveSettings(latest);
             _settings.EncryptedCompressionPassword = latest.EncryptedCompressionPassword;
         }
         else
         {
-            // mutator が付く保存（MutateAndSave）は、書込みの失敗・中止でメモリを変更前へ戻す（ロック内で完結させ、
-            // 呼び出し側の巻き戻しとの間に他スレッドの変更が割り込まないようにする）。mutator なしの Save は
-            // AutoSave が先に Mutate で反映した UI の未保存の変更を持つため、巻き戻さない。
+            if (loaded.Status == SettingsLoadStatus.Loaded
+                && ReferenceEquals(_settings.EncryptedCompressionPassword, _savedCompressionPassword))
+                _settings.EncryptedCompressionPassword = _savedCompressionPassword = latest.EncryptedCompressionPassword;
+
             var before = mutator is null ? null : _settings.Snapshot();
             try
             {
-                // UI でパスワードを変更・消去していない場合は、worker が保存した最新値を維持する。
-                if (ReferenceEquals(_settings.EncryptedCompressionPassword, _savedCompressionPassword))
-                    _settings.EncryptedCompressionPassword = latest.EncryptedCompressionPassword;
                 mutator?.Invoke(_settings);
                 _saveSettings(_settings);
             }
@@ -259,10 +246,11 @@ public sealed class SettingsManager
             var loaded = _loadLatest();
             if (loaded.Status == SettingsLoadStatus.Unreadable)
             {
-                // 読めないときは既定値（パスワードなし）で旧値を消さず、現在の値を保つ。
                 Logger.Log($"settings.json を読めないため保存済みパスワードの再読込を見送りました: {loaded.Error?.Message}", LogLevel.Warning);
                 return;
             }
+            if (loaded.Status != SettingsLoadStatus.Loaded)
+                return;
             _settings.EncryptedCompressionPassword = loaded.Settings.EncryptedCompressionPassword;
             _savedCompressionPassword = _settings.EncryptedCompressionPassword;
         }

@@ -8,7 +8,6 @@ if (Directory.Exists(artifactDirectory))
     throw new ArgumentException("成果物の上書きを防ぐため、未使用のディレクトリを指定してください。");
 Directory.CreateDirectory(artifactDirectory);
 
-// 失敗モード: dump 失敗で要約消失、メッセージ漏洩、通常ログが終了まで未保存。
 var failures = new List<string>();
 var order = new List<string>();
 Exception exception;
@@ -27,14 +26,12 @@ try
         _ =>
         {
             order.Add("dump");
-            // 実際のクラッシュ・MiniDumpWriteDump は起こさず、失敗を注入する。
             throw new IOException("simulated-dump-failure");
         });
     failures.Add("注入した dump 失敗が観測されませんでした。");
 }
 catch (IOException caught) when (caught.Message == "simulated-dump-failure") { }
 
-// Dispose 前にファイルを読むことで、終端時の同期保存を確認する。
 var logText = string.Join("\n", Directory.GetFiles(artifactDirectory, "Lhamiel_*.log").Select(path => { using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); using var reader = new StreamReader(stream); return reader.ReadToEnd(); }));
 if (!order.SequenceEqual(new[] { "log", "dump" })) failures.Add("要約と dump の順序が不正です。");
 if (!logText.Contains(nameof(InvalidOperationException)) || !logText.Contains(nameof(IOException))

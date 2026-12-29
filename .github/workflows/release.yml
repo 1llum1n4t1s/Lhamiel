@@ -1,15 +1,5 @@
 name: Release
 
-# 署名付き Velopack リリースを GitHub Actions で作り、R2 (lhamiel.kagayoi.com) へ配信する。
-# - 署名: Sigilune (https://github.com/1llum1n4t1s/Sigilune) が Certum SimplySign のクラウド鍵で行う。
-#   本人の PC や SimplySign Desktop は不要。
-# - 起動: main のコミットに付けた軽量タグ v<x.y.z> の push (/vava が版を上げた main へタグを付けて push すると始まる)。
-#   手動実行 (workflow_dispatch) は、同じタグを指定した再実行にだけ使う (gh workflow run release.yml --ref v<x.y.z>)。
-#   guard ジョブが、タグであること・厳密な版タグの形・軽量タグで同じ commit・既定ブランチの祖先・版ファイルとの一致を確かめる。
-#   Environment "release" は tag ポリシー v[0-9]*.[0-9]*.[0-9]* だけを許可する。GitHub Release は作らない。
-# - 秘密情報: Environment "release" の Secrets だけを使う
-#   (SIGILUNE_EMAIL / SIGILUNE_TOTP_URI / CLOUDFLARE_API_TOKEN)。
-# 手順の本体は scripts/release-local.ps1 で、ローカル実行と同じ処理を通す。
 on:
   push:
     tags:
@@ -25,12 +15,10 @@ permissions:
   contents: read
 
 concurrency:
-  # 同じリポジトリのリリースは同時に走らせない (R2 の固定名ファイルを取り合わないように)。
   group: release
   cancel-in-progress: false
 
 jobs:
-  # 配信の入口検査。Environment も Secrets も持たない。タグ以外・版が合わないタグ・main の祖先でないタグはここで止める。
   guard:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -48,19 +36,15 @@ jobs:
           [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::版タグの形ではない: $GITHUB_REF_NAME"; exit 1; }
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           version="${GITHUB_REF_NAME#v}"
-          # 軽量タグで、いまもこの commit を指すこと
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.type+" "+.object.sha')" == "commit $GITHUB_SHA" ]] \
             || { echo "::error::タグが $GITHUB_SHA を指す軽量タグではない"; exit 1; }
-          # 既定ブランチの祖先であること (depth=1 の checkout では判定できないので compare API を使う)
           default="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
           cmp="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$default?per_page=1" --jq '.status+" "+(.behind_by|tostring)')"
           [[ "$cmp" == "ahead 0" || "$cmp" == "identical 0" ]] || { echo "::error::$default の祖先ではない ($cmp)"; exit 1; }
-          # 版ファイルとの一致
           file="$(gh api "repos/$GITHUB_REPOSITORY/contents/Directory.Build.props?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' | sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' | head -1)"
           [[ "$file" == "$version" ]] || { echo "::error::版ファイルの版 $file とタグの版 $version が違う"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # 署名・R2 配信より前に回帰テストを通す。失敗したら release job は動かない。
   test:
     name: テスト実行
     needs: guard
@@ -85,7 +69,6 @@ jobs:
         # actions/setup-dotnet@v6.1.0
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          # SDK はリポジトリ直下の global.json で固定し、ローカルと CI の暗黙 ILCompiler 版を揃える。
           global-json-file: global.json
 
       - name: Sigilune を導入
@@ -105,7 +88,6 @@ jobs:
           try {
             & ./scripts/release-local.ps1 @arguments
           } finally {
-            # ランナー上の Certum セッションを残さない。
             sigilune logout | Out-Null
           }
 

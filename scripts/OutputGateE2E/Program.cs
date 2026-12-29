@@ -3,9 +3,6 @@ using System.Reflection;
 using System.Text.Json;
 using Lhamiel.Util;
 
-// 失敗モード: 異種ゲートのすり抜けで rollback が別処理の成功出力を失う、
-// 親を排他にして兄弟圧縮を直列化する、取消・例外で途中取得ハンドルが残る。
-// 実ゲートをリンクした独立プロセスを barrier で制御し、ダミー出力だけで検証する。
 if (args.Length > 0 && args[0] == "worker")
 {
     var mode = args[1];
@@ -25,7 +22,6 @@ if (args.Length > 0 && args[0] == "worker")
     catch (OperationCanceledException) when (mode == "cancel")
     {
         File.WriteAllText(marker + ".canceled", mode);
-        // 取消後もプロセスを生かし、OS の終了時解放に頼らないことを親が確認する。
         using var releaseDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         while (!File.Exists(marker + ".release")) await Task.Delay(25, releaseDeadline.Token);
     }
@@ -40,7 +36,6 @@ var results = new List<string>();
 var children = new List<Process>();
 try
 {
-    // 旧 mutex は展開の退避中でも確定でき、その後の dummy rollback に上書きされる。
     var oldDir = MakeCase("legacy-rollback");
     var oldOutput = Path.Combine(oldDir, "output.zip");
     using (await ExtractionDestinationGate.EnterAsync(oldDir))

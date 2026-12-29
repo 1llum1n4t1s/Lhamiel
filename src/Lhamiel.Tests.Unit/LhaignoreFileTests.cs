@@ -1,5 +1,6 @@
 using System.Text;
 using Lhamiel.Util;
+using Lhamiel.ViewModels;
 using Xunit;
 
 namespace Lhamiel.Tests.Unit;
@@ -195,6 +196,99 @@ public class LinesWithPatternRemovedTests
     }
 }
 
+/// <summary>.lhaignore の読み書きに失敗した場合の扱い。実ファイルのロックで確かめる。</summary>
+public class LhaignoreFileAccessTests
+{
+    private static FileStream Lock(string path) => new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+    [Fact]
+    public void ReadLinesAt_MissingFile_IsEmpty()
+    {
+        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
+
+        Assert.Empty(LhaignoreFile.ReadLinesAt(Path.Combine(temp.Path, "sub", ".lhaignore")));
+    }
+
+    [Fact]
+    public void ReadLinesAt_LockedFile_Throws()
+    {
+        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
+        var path = Path.Combine(temp.Path, ".lhaignore");
+        File.WriteAllText(path, "a");
+        using var held = Lock(path);
+
+        Assert.Throws<IOException>(() => LhaignoreFile.ReadLinesAt(path, maxAttempts: 1));
+    }
+
+    [Fact]
+    public void TryReadExcludedPatterns_LockedFile_IsNull()
+    {
+        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
+        var path = Path.Combine(temp.Path, ".lhaignore");
+        File.WriteAllText(path, "a");
+        using var held = Lock(path);
+
+        Assert.Null(MainWindowViewModel.TryReadExcludedPatterns(path));
+    }
+
+    [Fact]
+    public void TryReadExcludedPatterns_MissingFile_IsEmpty()
+    {
+        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
+
+        Assert.Equal([], MainWindowViewModel.TryReadExcludedPatterns(Path.Combine(temp.Path, ".lhaignore")));
+    }
+
+    [Theory]
+    [InlineData("append")]
+    [InlineData("remove")]
+    [InlineData("reset")]
+    public void TryUpdateLhaignore_LockedFile_ReturnsTheFailureAndKeepsTheContent(string operation)
+    {
+        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
+        var path = Path.Combine(temp.Path, ".lhaignore");
+        File.WriteAllText(path, "a");
+
+        Exception? failure;
+        using (Lock(path))
+        {
+            failure = MainWindowViewModel.TryUpdateLhaignore(() =>
+            {
+                if (operation == "append") LhaignoreFile.AppendPatternAt(path, "b");
+                else if (operation == "remove") LhaignoreFile.RemovePatternAt(path, "a");
+                else LhaignoreFile.ResetToDefaultsAt(path);
+            });
+        }
+
+        Assert.NotNull(failure);
+        Assert.Equal("a", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void AppendPatternAt_WhenTheFileCannotBeCreated_Fails()
+    {
+        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
+        var blocker = Path.Combine(temp.Path, "blocker");
+        File.WriteAllText(blocker, "x");
+
+        var failure = MainWindowViewModel.TryUpdateLhaignore(
+            () => LhaignoreFile.AppendPatternAt(Path.Combine(blocker, ".lhaignore"), "b"));
+
+        Assert.NotNull(failure);
+    }
+
+    [Fact]
+    public void RemovePatternAt_MissingFile_SucceedsWithoutCreatingIt()
+    {
+        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
+        var path = Path.Combine(temp.Path, ".lhaignore");
+
+        LhaignoreFile.RemovePatternAt(path, "a");
+
+        Assert.False(File.Exists(path));
+    }
+}
+
 /// <summary>
 /// <see cref="LhaignoreFile.EnsureExistsAt"/>（原子的な初回作成）。
 /// 実ユーザーの %LocalAppData%\Lhamiel\.lhaignore に触れないよう、必ず一時ディレクトリのパスを渡す。
@@ -208,7 +302,7 @@ public class LhaignoreFileEnsureExistsAtTests
         $"{LhaignoreFile.HeaderComment}desktop.ini\r\nThumbs.db\r\n.DS_Store\r\n__MACOSX/\r\n";
 
     [Fact]
-    public void WhenMissing_CreatesTheDefaultContent()
+    public void WhenMissing_CreatesTheDefaultContentWithBomAndNoTemporaryFile()
     {
         using var temp = TestDirectory.Create("Lhamiel_lhaignore");
         var path = Path.Combine(temp.Path, "sub", ".lhaignore");
@@ -217,28 +311,8 @@ public class LhaignoreFileEnsureExistsAtTests
 
         Assert.True(created);
         Assert.Equal(DefaultContent, File.ReadAllText(path, Encoding.UTF8));
-    }
-
-    [Fact]
-    public void WhenMissing_WritesUtf8WithBom()
-    {
-        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
-        var path = Path.Combine(temp.Path, ".lhaignore");
-
-        LhaignoreFile.EnsureExistsAt(path, legacyPatterns: null);
-
         Assert.Equal(Encoding.UTF8.GetPreamble(), File.ReadAllBytes(path)[..3]);
-    }
-
-    [Fact]
-    public void WhenMissing_LeavesNoTemporaryFile()
-    {
-        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
-        var path = Path.Combine(temp.Path, ".lhaignore");
-
-        LhaignoreFile.EnsureExistsAt(path, legacyPatterns: null);
-
-        Assert.Equal([path], Directory.GetFiles(temp.Path));
+        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
     }
 
     [Fact]
@@ -256,34 +330,12 @@ public class LhaignoreFileEnsureExistsAtTests
     }
 
     [Fact]
-    public void WithLegacyPatterns_SkipsBlankEntries()
+    public void WithLegacyPatterns_SkipsBlankAndNullEntriesAndTrims()
     {
         using var temp = TestDirectory.Create("Lhamiel_lhaignore");
         var path = Path.Combine(temp.Path, ".lhaignore");
 
-        LhaignoreFile.EnsureExistsAt(path, ["  ", "", "a"]);
-
-        Assert.Equal($"{LhaignoreFile.HeaderComment}a\r\n", File.ReadAllText(path, Encoding.UTF8));
-    }
-
-    [Fact]
-    public void WithLegacyPatterns_SkipsNullEntries()
-    {
-        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
-        var path = Path.Combine(temp.Path, ".lhaignore");
-
-        LhaignoreFile.EnsureExistsAt(path, [null!, "a"]);
-
-        Assert.Equal($"{LhaignoreFile.HeaderComment}a\r\n", File.ReadAllText(path, Encoding.UTF8));
-    }
-
-    [Fact]
-    public void WithLegacyPatterns_TrimsSurroundingWhitespace()
-    {
-        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
-        var path = Path.Combine(temp.Path, ".lhaignore");
-
-        LhaignoreFile.EnsureExistsAt(path, ["  a.log\t"]);
+        LhaignoreFile.EnsureExistsAt(path, ["  ", "", null!, "  a.log\t"]);
 
         Assert.Equal($"{LhaignoreFile.HeaderComment}a.log\r\n", File.ReadAllText(path, Encoding.UTF8));
     }
@@ -301,58 +353,25 @@ public class LhaignoreFileEnsureExistsAtTests
     }
 
     [Fact]
-    public void WhenTheFileExists_ReturnsFalse()
+    public void WhenTheFileExists_ReturnsFalseAndKeepsItWithoutATemporaryFile()
     {
         using var temp = TestDirectory.Create("Lhamiel_lhaignore");
         var path = Path.Combine(temp.Path, ".lhaignore");
         File.WriteAllText(path, "user-rule/");
 
         Assert.False(LhaignoreFile.EnsureExistsAt(path, ["legacy"]));
-    }
-
-    [Fact]
-    public void WhenTheFileExists_KeepsItsContent()
-    {
-        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
-        var path = Path.Combine(temp.Path, ".lhaignore");
-        File.WriteAllText(path, "user-rule/");
-
-        LhaignoreFile.EnsureExistsAt(path, ["legacy"]);
-
         Assert.Equal("user-rule/", File.ReadAllText(path));
-    }
-
-    [Fact]
-    public void WhenTheFileExists_LeavesNoTemporaryFile()
-    {
-        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
-        var path = Path.Combine(temp.Path, ".lhaignore");
-        File.WriteAllText(path, "user-rule/");
-
-        LhaignoreFile.EnsureExistsAt(path, ["legacy"]);
-
         Assert.Equal([path], Directory.GetFiles(temp.Path));
     }
 
     [Fact]
-    public void WhenTheParentIsAFile_ReturnsFalse()
+    public void WhenTheParentIsAFile_ReturnsFalseAndCreatesNothing()
     {
         using var temp = TestDirectory.Create("Lhamiel_lhaignore");
         var blocker = Path.Combine(temp.Path, "blocker");
         File.WriteAllText(blocker, "x");
 
         Assert.False(LhaignoreFile.EnsureExistsAt(Path.Combine(blocker, ".lhaignore"), legacyPatterns: null));
-    }
-
-    [Fact]
-    public void WhenTheParentIsAFile_CreatesNothing()
-    {
-        using var temp = TestDirectory.Create("Lhamiel_lhaignore");
-        var blocker = Path.Combine(temp.Path, "blocker");
-        File.WriteAllText(blocker, "x");
-
-        LhaignoreFile.EnsureExistsAt(Path.Combine(blocker, ".lhaignore"), legacyPatterns: null);
-
         Assert.Equal([blocker], Directory.GetFileSystemEntries(temp.Path));
     }
 }

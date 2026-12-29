@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Cube.FileSystem.SevenZip;
+using System.Runtime.ExceptionServices;
 using System.Security;
 using LzhArchiveEntry = Kagayoi.UnLhaRe.ArchiveEntry;
 using LzhArchiveNativeException = Kagayoi.UnLhaRe.ArchiveNativeException;
@@ -54,10 +55,8 @@ public static class ArchiveExtractor
             && (SupportedExtensions.Contains(ext)
                 || string.Equals(ext, SelfExtractingExecutableExtension, StringComparison.OrdinalIgnoreCase)))
         {
-            // 最外の拡張子を除去
             name = Path.GetFileNameWithoutExtension(name);
 
-            // 圧縮のみの拡張子だった場合、内側が .tar なら追加除去（.tar.gz → foo）
             if (CompressionOnlyExtensions.Contains(ext))
             {
                 var innerExt = Path.GetExtension(name);
@@ -68,9 +67,6 @@ public static class ArchiveExtractor
             }
         }
 
-        // 出力フォルダ名は必ず安全な単一セグメントにする。
-        // 空 / . / .. は基準ディレクトリ自身または親へ正規化され、予約デバイス名や
-        // 末尾のドット・空白は Windows で作成不能または別名へ正規化されるため使用しない。
         if (string.IsNullOrWhiteSpace(name)
             || name is "." or ".."
             || name.EndsWith('.')
@@ -157,7 +153,6 @@ public static class ArchiveExtractor
 
         if (string.IsNullOrWhiteSpace(baseDirectory))
         {
-            // outputToSameDirectory=true でもディレクトリ部が空なら defaultOutputDir にフォールバック
             baseDirectory = string.IsNullOrWhiteSpace(defaultOutputDir) ? directory : defaultOutputDir;
         }
         return baseDirectory;
@@ -208,6 +203,15 @@ public static class ArchiveExtractor
         /// 呼び出し側 (ArchiveProcessor) はこのフラグ + 拡張子 (7z/rar) でパスワード再試行を判断する。
         /// </summary>
         public bool OpenFailed { get; init; }
+
+        /// <summary><see cref="OpenFailed"/> の原因となった形式・暗号由来の例外。</summary>
+        internal ExceptionDispatchInfo? OpenError { get; init; }
+
+        /// <summary>自己展開 EXE の構造解析で決まった形式。同じ操作の展開で使う。それ以外は null。</summary>
+        public Format? ContainerFormat { get; init; }
+
+        /// <summary>実際に開いた形式。LZH と解析できなかったものは null。</summary>
+        internal Format? DetectedFormat { get; init; }
     }
 
     /// <summary>
@@ -232,7 +236,6 @@ public static class ArchiveExtractor
             if (IsLzhArchivePath(archivePath))
                 return GetLzhArchiveStructureInfo(archivePath, cancellationToken);
 
-            // ネイティブ 7z.dll 直列化ゲート（reader より外側で取得して生成→使用→Dispose を覆う）
             using var nativeGate = NativeArchiveGate.Enter(cancellationToken);
             using var reader = OpenArchiveReaderWithRetry(archivePath, password);
             var structure = ParseArchiveRootLevel(reader);
@@ -247,7 +250,6 @@ public static class ArchiveExtractor
 
             var archiveName = GetArchiveBaseName(archivePath);
 
-            // ルートフォルダのみ（ファイルなし）でアーカイブ名と一致 → フォルダ作成すると二重ネストになるのでスキップ
             var shouldSkipFolderCreation = rootFolders.Count == 1 && rootFiles.Count == 0 &&
                 string.Equals(rootFolders.First(), archiveName, StringComparison.OrdinalIgnoreCase);
 
@@ -258,8 +260,10 @@ public static class ArchiveExtractor
             {
                 ShouldSkipFolderCreation = shouldSkipFolderCreation,
                 SingleRootItemName = singleRootItemName,
-                TotalUncompressedSize = structure.TotalUncompressedSize,
-                RootItemNames = [.. allRootItems]
+                TotalUncompressedSize = ResolveTotalSize(reader.Format, structure.TotalUncompressedSize),
+                RootItemNames = [.. allRootItems],
+                ContainerFormat = IsSupportedArchiveType(archivePath) ? null : reader.Format,
+                DetectedFormat = reader.Format
             };
         }
         catch (OperationCanceledException)
@@ -268,21 +272,35 @@ public static class ArchiveExtractor
         }
         catch (LzhArchiveNativeException) when (IsLzhArchivePath(archivePath))
         {
-            // UnLhaRe の安定した Kind を上位の ArchiveErrorHandler で分類するため、そのまま伝播する。
-            // OpenFailed へ畳み込むと Processor 側で汎用 IOException に置き換わり、原因が失われる。
             throw;
         }
         catch (Exception ex)
         {
-            // パスワード付き再解析の失敗時は例外メッセージをログへ出さない (codex P2 #3385301557)。
-            // ライブラリ例外のテキストに入力パスワードが混入する可能性があり、Extract は既存書庫
-            // 互換のため 1〜3 文字パスワードも受理する = Logger redaction (4 文字下限) では守れない。
-            // パスワード無し (通常経路) は従来どおりメッセージを残して破損診断に使う。
             Logger.Log(password is null
                 ? $"アーカイブ構造解析エラー: {ex.Message}"
                 : $"アーカイブ構造解析エラー (パスワード付き再解析): {ex.GetType().Name} (HResult=0x{ex.HResult:X8})");
-            return new ArchiveStructureInfo { OpenFailed = true };
+
+            if (FindIoFailure(ex) is { } ioFailure)
+                ExceptionDispatchInfo.Throw(ioFailure);
+
+            return new ArchiveStructureInfo { OpenFailed = true, OpenError = ExceptionDispatchInfo.Capture(ex) };
         }
+    }
+
+    /// <summary>
+    /// 形式・暗号ではなく I/O に起因する失敗なら、その例外を返す。
+    /// <see cref="SevenZipException"/> と <see cref="EncryptionException"/> も IOException の派生なので除いて判定する。
+    /// </summary>
+    private static Exception? FindIoFailure(Exception ex)
+    {
+        static bool IsIo(Exception e) =>
+            e.HResult is WindowsHResults.ErrorSharingViolation or WindowsHResults.ErrorLockViolation
+            || e is UnauthorizedAccessException
+            || e is IOException and not (SevenZipException or EncryptionException);
+
+        if (ex.InnerException is { } inner && IsIo(inner))
+            return inner;
+        return IsIo(ex) ? ex : null;
     }
 
     /// <summary>
@@ -311,69 +329,150 @@ public static class ArchiveExtractor
     /// <summary>
     /// 一時ディレクトリを作成する。suffixで用途を区別する。
     /// </summary>
-    private static string CreateTempDirectory(string suffix, string? basePath = null)
+    internal static string CreateTempDirectory(string suffix, string? basePath = null)
     {
         var dir = Path.Combine(basePath ?? Path.GetTempPath(), $"{TempDirPrefix}{suffix}_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(dir);
-        if (!TempCleanup.RegisterTrackedDirectory(dir))
-            throw new IOException("Extraction temporary directory could not be protected.");
+        if (!RegisterTempDirectoryImpl(dir))
+            throw new InvalidOperationException(App.Text("Error.PreparationFailed"));
+        var missingParents = new List<string>();
+        for (var parent = Path.GetDirectoryName(dir);
+             !string.IsNullOrEmpty(parent) && !Directory.Exists(parent);
+             parent = Path.GetDirectoryName(parent))
+            missingParents.Add(parent);
+        var createdParents = new List<string>();
+        try
+        {
+            for (var index = missingParents.Count - 1; index >= 0; index--)
+            {
+                if (NativeMethods.CreateDirectoryW(PathValidator.EnsureLongPathPrefix(missingParents[index]), 0))
+                    createdParents.Insert(0, missingParents[index]);
+            }
+            Directory.CreateDirectory(dir);
+        }
+        catch
+        {
+            foreach (var parent in createdParents)
+            {
+                try { Directory.Delete(parent); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            TempCleanup.UnregisterTrackedDirectory(dir);
+            throw;
+        }
         return dir;
     }
 
+    /// <summary>一時ディレクトリの追跡登録。テストで登録の失敗を再現するための差し替え口。</summary>
+    internal static Func<string, bool> RegisterTempDirectoryImpl { get; set; }
+        = path => TempCleanup.RegisterTrackedDirectory(path);
+
+    /// <summary>一時ディレクトリの置き場所を決めるときのボリューム判定。テスト用の差し替え口。</summary>
+    internal static Func<string, string?> ExtractionVolumeKeyImpl { get; set; } = DiskSpaceChecker.GetVolumeKey;
+
     /// <summary>
-    /// 展開用の一時ディレクトリを、可能なら <paramref name="outputPath"/> と同一ボリューム
-    /// （その親ディレクトリ）に作成する。
+    /// 一時ディレクトリを置く場所の候補を、優先順に返す（どれも使えなければ %TEMP%）。
     /// </summary>
     /// <remarks>
-    /// 一時ディレクトリの中身は最終的に <see cref="MoveDirectoryContents"/> で
-    /// <paramref name="outputPath"/> へ移動される。<see cref="Directory.Move"/> は<b>同一ボリューム内
-    /// でのみ</b>機能し、別ボリュームだと <c>ERROR_NOT_SAME_DEVICE</c> (IOException) を投げる。
-    /// さらに別ボリュームではコピーになり 2 倍の空き容量と時間を要する。出力ボリュームに
-    /// 一時ディレクトリを置くことで、移動を高速・確実なリネームにする。
-    /// 出力ボリュームへの作成に失敗した場合のみ %TEMP% にフォールバックする
-    /// （その場合はサブディレクトリを含む書庫で移動が失敗しうるが、従来挙動を踏襲）。
+    /// 展開先のボリュームを GUID で特定できない（ネットワーク共有など）ときは、展開先の中を先にする。
+    /// 共有内のマウントは親と同じに見えても別ボリュームのことがある。
+    /// </remarks>
+    /// <param name="outputPath">最終展開先</param>
+    /// <param name="canUseOutput">展開先が実在のフォルダーか</param>
+    /// <param name="volumeKey">パスが書き込まれるボリュームの識別子</param>
+    internal static IReadOnlyList<string> GetExtractionTempBaseCandidates(
+        string outputPath, bool canUseOutput, Func<string, string?> volumeKey)
+    {
+        var candidates = new List<string>(2);
+        var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(outputPath));
+        if (!string.IsNullOrEmpty(parent)
+            && (!canUseOutput || DiskSpaceChecker.IsSameVolume(volumeKey(parent), volumeKey(outputPath))))
+            candidates.Add(parent);
+        if (canUseOutput)
+        {
+            var identified = volumeKey(outputPath)?.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase) == true;
+            candidates.Insert(identified ? candidates.Count : 0, outputPath);
+        }
+        return candidates;
+    }
+
+    /// <summary>
+    /// 展開用の一時ディレクトリを、最終展開先と同じボリュームに作成する。
+    /// </summary>
+    /// <remarks>
+    /// 中身は <see cref="MoveDirectoryContents"/> で展開先へ移動する。<see cref="Directory.Move"/> は
+    /// 別ボリュームへは移動できないため、%TEMP% が別ボリュームになる場合は展開を始める前に失敗させる。
     /// </remarks>
     private static string CreateExtractionTempDirectory(string outputPath)
     {
-        var baseDir = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(outputPath));
-        if (!string.IsNullOrEmpty(baseDir))
+        var canUseOutput = Directory.Exists(outputPath);
+        foreach (var baseDir in GetExtractionTempBaseCandidates(outputPath, canUseOutput, ExtractionVolumeKeyImpl))
         {
             try
             {
-                if (!Directory.Exists(baseDir)) Directory.CreateDirectory(baseDir);
                 return CreateTempDirectory("Extract", baseDir);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
             {
-                Logger.Log($"出力ボリュームへの一時ディレクトリ作成に失敗、%TEMP% にフォールバック: {baseDir}, {ex.Message}", LogLevel.Warning);
+                Logger.Log($"出力ボリュームへの一時ディレクトリ作成に失敗: {baseDir}, {ex.Message}", LogLevel.Warning);
             }
         }
-        return CreateTempDirectory("Extract");
+
+        var fallback = CreateTempDirectory("Extract");
+        if (DiskSpaceChecker.IsSameVolume(ExtractionVolumeKeyImpl(fallback), ExtractionVolumeKeyImpl(outputPath)))
+            return fallback;
+
+        Directory.Delete(fallback);
+        TempCleanup.UnregisterTrackedDirectory(fallback);
+        Logger.Log($"展開先と同じボリュームに一時ディレクトリを作成できません: {outputPath}", LogLevel.Warning);
+        throw new InvalidOperationException(App.Text("Error.PreparationFailed"));
     }
 
     /// <summary>
     /// ディレクトリの直下の全アイテム（サブディレクトリ・ファイル）を宛先に移動する
     /// </summary>
-    private static void MoveDirectoryContents(string sourceDir, string destDir)
+    /// <remarks><c>directories</c>（親が先）と <c>files</c> は、検査済みの <c>sourceDir</c> 配下の全項目。</remarks>
+    private static void MoveDirectoryContents(
+        string sourceDir, string destDir, IReadOnlyList<string> directories, IReadOnlyList<string> files,
+        List<string> placed, List<string> createdDirectories)
     {
-        // ライブ列挙だと親ディレクトリのハンドルを保持したまま子を移動するため、
-        // AV/EDR フィルタドライバが過敏な環境で稀に AccessDenied を誘発する。
-        // 先に配列化して列挙ハンドルを閉じてから移動する。
-        var dirs = Directory.GetDirectories(sourceDir);
-        var files = Directory.GetFiles(sourceDir);
-        foreach (var dir in dirs)
+        string RootOf(string path)
         {
-            var destination = Path.Combine(destDir, Path.GetFileName(dir));
+            var relative = Path.GetRelativePath(sourceDir, path);
+            var separator = relative.IndexOf(Path.DirectorySeparatorChar);
+            return separator < 0 ? relative : relative[..separator];
+        }
+        string Moved(string path) => Path.Combine(destDir, Path.GetRelativePath(sourceDir, path));
+
+        var directoriesByRoot = directories.ToLookup(RootOf, StringComparer.OrdinalIgnoreCase);
+        var filesByRoot = files.ToLookup(RootOf, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in directoriesByRoot)
+        {
+            var dir = Path.Combine(sourceDir, group.Key);
+            var destination = Path.Combine(destDir, group.Key);
             ValidateExtractionDestinationPath(destDir, destination);
             MoveWithRetry(() => Directory.Move(dir, destination), dir);
+            createdDirectories.AddRange(group.Select(Moved));
+            placed.AddRange(filesByRoot[group.Key].Select(Moved));
+            AfterDirectoryMovedForTest?.Invoke(destination);
         }
-        foreach (var file in files)
+        foreach (var file in files.Where(file => !directoriesByRoot.Contains(RootOf(file))))
         {
             var destination = Path.Combine(destDir, Path.GetFileName(file));
             ValidateExtractionDestinationPath(destDir, destination);
-            MoveWithRetry(() => File.Move(file, destination, overwrite: true), file);
+            MoveWithRetry(() => File.Move(file, destination, overwrite: false), file);
+            placed.Add(destination);
         }
     }
+
+    /// <summary>展開先への移動の直前に割り込むテスト用の差し替え口。引数は展開先。</summary>
+    internal static Action<string>? BeforePublishForTest { get; set; }
+
+    /// <summary>既存の項目を退避した直後に割り込むテスト用の差し替え口。引数は退避元。</summary>
+    internal static Action<string>? AfterBackupForTest { get; set; }
+
+    /// <summary>フォルダーを丸ごと移動した直後に割り込むテスト用の差し替え口。引数は移動先。</summary>
+    internal static Action<string>? AfterDirectoryMovedForTest { get; set; }
 
     private static void MoveWithRetry(Action moveAction, string sourcePath)
         => LockedFileRetryPolicy.Execute(moveAction, sourcePath);
@@ -409,14 +508,11 @@ public static class ArchiveExtractor
 
         foreach (var item in reader.Items)
         {
-            // 非圧縮サイズの集計はディレクトリエントリを除外して 1 度のループで完結させる。
-            // (long) キャストで item.Length が int の場合のオーバーフローも防ぐ。
             if (!item.IsDirectory)
                 structure.TotalUncompressedSize += (long)item.Length;
 
             var path = item.FullName.AsSpan();
 
-            // 最初のセグメント（ルート名）を切り出す（配列アロケーション不要）
             var firstSep = path.IndexOfAny('/', '\\');
             var rootName = (firstSep < 0 ? path : path[..firstSep]).ToString();
             var hasSubPath = firstSep >= 0 && firstSep < path.Length - 1;
@@ -424,7 +520,6 @@ public static class ArchiveExtractor
             if (rootName.Length == 0) continue;
             if (IgnoredSystemDirectories.Contains(rootName)) continue;
 
-            // ファイル名（最後のセグメント）のシステムファイルチェック
             if (!item.IsDirectory)
             {
                 var lastSep = path.LastIndexOfAny('/', '\\');
@@ -478,7 +573,6 @@ public static class ArchiveExtractor
         if (relative == ".")
             return;
 
-        // root から順に検査し、リンク配下へ入る前に拒否する。
         var current = root;
         foreach (var segment in relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
         {
@@ -496,28 +590,6 @@ public static class ArchiveExtractor
     }
 
     /// <summary>
-    /// アーカイブ内のエントリ名を展開先の相対パスとして安全に解決する（呼び出しごとに basePath を正規化する版）。
-    /// 単発呼び出し用。ループ内からの呼び出しには <see cref="TryResolveSafeEntryPathFromNormalized"/> を使い、
-    /// <see cref="NormalizeBaseDirectory"/> でループ外に正規化コストを追い出すこと。
-    /// </summary>
-    /// <param name="basePath">展開先のベースディレクトリ（未正規化可）</param>
-    /// <param name="entryName">アーカイブ内のエントリ名（攻撃者制御）</param>
-    /// <param name="safeFullPath">境界内に収まる結合済み絶対パス</param>
-    /// <returns>境界内なら true、境界を超える場合は false</returns>
-    internal static bool TryResolveSafeEntryPath(string basePath, string entryName, out string safeFullPath)
-    {
-        try
-        {
-            return TryResolveSafeEntryPathFromNormalized(NormalizeBaseDirectory(basePath), entryName, out safeFullPath);
-        }
-        catch
-        {
-            safeFullPath = string.Empty;
-            return false;
-        }
-    }
-
-    /// <summary>
     /// <see cref="NormalizeBaseDirectory"/> で事前正規化したベースディレクトリを使って境界チェックを行う。
     /// アーカイブ内エントリをループ走査する場面では、1 回だけ正規化して本メソッドを繰り返し呼ぶことで
     /// <see cref="Path.GetFullPath(string)"/> の繰り返しコストを避けられる。
@@ -531,49 +603,25 @@ public static class ArchiveExtractor
         safeFullPath = string.Empty;
         if (string.IsNullOrEmpty(entryName)) return false;
 
-        // Zip Slip ガード: パス区切り・絶対パス・UNC・ドライブレター・デバイスパスを拒否
-        // 先頭 `/` `\` チェックでカバーされる攻撃面:
-        //   - UNC パス: `\\server\share`、`\\?\C:\...`、`\\.\COM1` など先頭 `\\` 系は全て弾く
-        //   - 絶対パス先頭の `/`（POSIX 風）も弾く
-        // この後の Path.IsPathRooted で `C:\...` 等のドライブレター付き絶対パスを弾く。
-        // 順序が重要: 先頭文字チェックを先に行うことで、後の正規化で `\` が削られて
-        //            UNC が相対パスに化ける経路をブロックしている。
         if (entryName.StartsWith('/') || entryName.StartsWith('\\')) return false;
         if (Path.IsPathRooted(entryName)) return false;
 
-        // NTFS 代替データストリーム (ADS) 拒否: `file.txt:hidden:$DATA` のように `:` を含むエントリ名は
-        // Windows で ADS として書き込まれ、検索やウイルス対策が見落とす隠しファイルが作成される。
-        // 7z.dll が `:` を含むエントリ名を返すアーカイブが実在しうるため、明示的に拒否する。
-        // ドライブレター（`C:`）は既に Path.IsPathRooted で弾かれているのでここに到達しない。
         if (entryName.Contains(':')) return false;
 
-        // `/` と `\` の両方を Path.DirectorySeparatorChar に統一する。
-        // Linux/macOS では `\` がファイル名として正当なため Path.GetFullPath が
-        // 区切りと認識せず、アーカイブ内の `a\..\b` が traversal として解釈されない
-        // リスクがある。両方を事前置換して Path.GetFullPath の境界判定に確実に乗せる。
         var normalized = entryName
             .Replace('\\', Path.DirectorySeparatorChar)
             .Replace('/', Path.DirectorySeparatorChar);
 
-        // Unicode NFC 正規化: macOS HFS+ は NFD でファイル名を保存するため、
-        // macOS 作成アーカイブの NFD エントリ名を NTFS 向けに NFC 変換する。
         if (normalizeUnicode && !normalized.IsNormalized(System.Text.NormalizationForm.FormC))
             normalized = normalized.Normalize(System.Text.NormalizationForm.FormC);
 
-        // Windows は予約デバイス名をどのディレクトリ階層でも解釈し、末尾の空白・ピリオドを
-        // Win32 パス正規化で除去する。境界内の字面パスでも NUL 等のデバイスへ書き込んだり、
-        // `file` と `file.` が同じ出力へ衝突したりするため、GetFullPath で情報が失われる前に拒否する。
         if (ContainsUnsafeWindowsPathSegment(normalized))
             return false;
 
         try
         {
-            // basePath が相対パスでも CWD に依存しないよう、Path.GetFullPath(path, basePath)
-            // オーバーロード（.NET Core 2.1+）で事前正規化済みベースを使って結合する。
             var combined = Path.GetFullPath(normalized, normalizedBase);
 
-            // 比較は OS 依存。case-sensitive FS で `../output/evil` 形のケース違い traversal が
-            // 通らないよう、実際のファイルシステムの挙動に合わせる。
             if (!combined.StartsWith(normalizedBase, PathComparison) &&
                 !string.Equals(combined, normalizedBase.TrimEnd(Path.DirectorySeparatorChar), PathComparison))
             {
@@ -597,6 +645,7 @@ public static class ArchiveExtractor
         var rootFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long totalUncompressedSize = 0;
 
+        WaitForSharedArchive(archivePath, cancellationToken);
         LzhArchiveBackendProvider.Current.VisitEntries(
             archivePath,
             entry =>
@@ -722,7 +771,7 @@ public static class ArchiveExtractor
         var messageKey = ContainsUnsafeWindowsPathSegment(normalizedEntryName)
             ? "Validation.PathCheckFailed"
             : "Error.ZipSlipDetected";
-        throw new InvalidOperationException(App.Text(messageKey, entryName));
+        throw new UnsafeArchiveEntryException(App.Text(messageKey, entryName));
     }
 
     private static bool ContainsUnsafeWindowsPathSegment(string normalizedPath)
@@ -742,217 +791,41 @@ public static class ArchiveExtractor
         return false;
     }
 
-    /// <summary>
-    /// アーカイブ内のファイルと展開先の既存ファイルを突き合わせて衝突を検出する。
-    /// </summary>
-    /// <param name="archivePath">アーカイブファイルのパス</param>
-    /// <param name="outputPath">展開先ディレクトリのパス</param>
-    /// <param name="normalizeUnicode">ファイル名を Unicode NFC 正規化して突き合わせるか</param>
-    /// <param name="password">ヘッダ暗号化 (he=on) アーカイブの一覧取得に使うパスワード (通常は null)</param>
-    /// <param name="cancellationToken">一覧取得と衝突検出を中止するためのトークン</param>
-    /// <returns>衝突するファイルの競合グループリスト。衝突がなければ空リスト</returns>
-    public static List<Models.FileConflictGroup> DetectExtractionConflicts(
-        string archivePath,
-        string outputPath,
-        bool normalizeUnicode = true,
-        string? password = null,
-        CancellationToken cancellationToken = default)
+    /// <summary>LZH を開く前に、他の形式（OpenArchiveReaderWithRetry）と同じ回数だけ共有違反の解消を待つ。</summary>
+    private static void WaitForSharedArchive(string archivePath, CancellationToken cancellationToken)
     {
-        if (IsLzhArchivePath(archivePath))
-            return DetectLzhExtractionConflicts(archivePath, outputPath, normalizeUnicode, cancellationToken);
-
-        var conflicts = new List<Models.FileConflictGroup>();
-
-        try
+        if (File.Exists(archivePath))
         {
-            // ネイティブ 7z.dll 直列化ゲート（reader より外側で取得して生成→使用→Dispose を覆う）
-            using var nativeGate = NativeArchiveGate.Enter(cancellationToken);
-            using var reader = password is null
-                ? new ArchiveReader(archivePath)
-                : new ArchiveReader(archivePath, password, new ArchiveOption());
-            // outputPath の絶対化はループ外で 1 回だけ行い、ループ内は正規化済み版を使う
-            var normalizedOutputBase = NormalizeBaseDirectory(outputPath);
-
-            foreach (var item in reader.Items)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var relativePath = item.FullName.Replace('\\', '/');
-
-                // システムファイル・ディレクトリの除外（ディレクトリエントリの末尾 '/' を除いて名前判定）
-                var fileName = Path.GetFileName(relativePath.TrimEnd('/'));
-                if (IgnoredSystemFiles.Contains(fileName)) continue;
-                if (ContainsIgnoredDirectory(relativePath)) continue;
-
-                // Zip Slip ガード: outputPath 境界外に出るエントリ（`..` / 絶対パス / UNC）はスキップ
-                if (!TryResolveSafeEntryPathFromNormalized(normalizedOutputBase, relativePath, out var destFilePath, normalizeUnicode))
-                {
-                    Logger.Log($"展開衝突検出で境界外パスを検出しスキップ: {relativePath}", LogLevel.Warning);
-                    continue;
-                }
-                // ディレクトリエントリは Path.GetFullPath が末尾区切りを残すことがあるので、
-                // 実体（ファイル/ディレクトリ）判定の前に除去して既存ファイルと突き合わせられるようにする。
-                destFilePath = TrimTrailingSeparators(destFilePath);
-
-                // 宛先に存在する実体を 1 回の stat で判定する（ファイルかディレクトリか + サイズ/更新日時）。
-                var existing = ProbeExistingEntry(destFilePath);
-
-                // NFC 正規化 ON の場合、destFilePath は NFC 形のパスになる。一方、ライブラリの
-                // reader.Save は生のエントリ名 (macOS 由来は NFD) でファイルを書くため、過去に展開した
-                // 既存ファイルは NFD 形で残っていることがある。NFC 形だけで存在チェックすると、その
-                // NFD 既存ファイルとの衝突を取りこぼし「上書き確認なし」で消えてしまう。生エントリ形でも
-                // 突き合わせて、NFD/NFC のズレで衝突警告が抜けないようにする（MotW 伝播は実体列挙のため影響なし）。
-                if (!existing.Exists && normalizeUnicode &&
-                    TryResolveSafeEntryPathFromNormalized(normalizedOutputBase, relativePath, out var rawDestPath, normalizeUnicode: false) &&
-                    !string.Equals(rawDestPath, destFilePath, StringComparison.Ordinal))
-                {
-                    var rawTrimmed = TrimTrailingSeparators(rawDestPath);
-                    var rawProbe = ProbeExistingEntry(rawTrimmed);
-                    if (rawProbe.Exists)
-                    {
-                        destFilePath = rawTrimmed;
-                        existing = rawProbe;
-                    }
-                }
-
-                if (!existing.Exists) continue;
-
-                // パス型衝突の判定:
-                //  - アーカイブのファイルエントリ × 既存ファイル/ディレクトリ → 衝突（上書き / 型衝突）。
-                //  - アーカイブのディレクトリエントリ × 既存ファイル → 衝突（型衝突）。
-                //  - アーカイブのディレクトリエントリ × 既存ディレクトリ → 衝突にしない（マージされ、
-                //    配下の個別ファイルはそれぞれのエントリで検出される）。
-                // 旧実装は item.IsDirectory を continue で飛ばし、かつ FileInfo.Exists が
-                // ディレクトリに対して false だったため、dir↔file の型衝突を両方向とも取りこぼし、
-                // 直接展開経路（parentWindow==null: CLI / 関連付け / アイコンドロップ）で
-                // 上書き確認なしに既存を破壊していた。temp フォルダ経路の DetectFileSystemConflicts と判定を揃える。
-                if (item.IsDirectory && existing.IsDirectory) continue;
-
-                // 衝突発見: 左=アーカイブ内エントリ（ソース）、右=既存ファイル/ディレクトリ（宛先）
-                var archiveEntry = new Models.FileConflictEntry(
-                    archivePath, relativePath, item.IsDirectory ? 0 : item.Length, item.LastWriteTime);
-                var existingEntry = new Models.FileConflictEntry(
-                    destFilePath, relativePath, existing.Size, existing.LastWrite);
-
-                conflicts.Add(new Models.FileConflictGroup
-                {
-                    ConflictingName = relativePath,
-                    Entries = [archiveEntry, existingEntry]
-                });
-            }
+            LockedFileRetryPolicy.Execute(
+                () => new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete).Dispose(),
+                archivePath,
+                maxAttempts: 3,
+                initialDelayMs: 200,
+                cancellationToken: cancellationToken);
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            // パスワード付きで開いた場合は例外メッセージをログへ出さない (GetArchiveStructureInfo の
-            // 同種対応 codex P2 #3385301557 と同じ契約: 1〜3 文字パスワードは redaction 対象外のため、
-            // ライブラリ例外テキスト経由の平文混入をログ出力側で構造的に防ぐ)。
-            Logger.Log(password is null
-                ? $"展開衝突検出でエラー: {ex.Message}"
-                : $"展開衝突検出でエラー (パスワード付き): {ex.GetType().Name} (HResult=0x{ex.HResult:X8})");
-        }
-
-        return conflicts;
     }
-
-    private static List<Models.FileConflictGroup> DetectLzhExtractionConflicts(
-        string archivePath,
-        string outputPath,
-        bool normalizeUnicode,
-        CancellationToken cancellationToken)
-    {
-        var conflicts = new List<Models.FileConflictGroup>();
-        var normalizedOutputBase = NormalizeBaseDirectory(outputPath);
-
-        LzhArchiveBackendProvider.Current.VisitEntries(
-            archivePath,
-            entry =>
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var relativePath = entry.Name.Replace('\\', '/');
-                var fileName = Path.GetFileName(relativePath.TrimEnd('/'));
-                if (IgnoredSystemFiles.Contains(fileName) || ContainsIgnoredDirectory(relativePath))
-                    return;
-
-                if (!TryResolveSafeEntryPathFromNormalized(
-                        normalizedOutputBase, relativePath, out var destFilePath, normalizeUnicode))
-                {
-                    Logger.Log($"LZH展開衝突検出で境界外パスを検出しスキップ: {relativePath}", LogLevel.Warning);
-                    return;
-                }
-                destFilePath = TrimTrailingSeparators(destFilePath);
-                var existing = ProbeExistingEntry(destFilePath);
-
-                if (!existing.Exists && normalizeUnicode
-                    && TryResolveSafeEntryPathFromNormalized(
-                        normalizedOutputBase, relativePath, out var rawDestPath, normalizeUnicode: false)
-                    && !string.Equals(rawDestPath, destFilePath, StringComparison.Ordinal))
-                {
-                    var rawTrimmed = TrimTrailingSeparators(rawDestPath);
-                    var rawProbe = ProbeExistingEntry(rawTrimmed);
-                    if (rawProbe.Exists)
-                    {
-                        destFilePath = rawTrimmed;
-                        existing = rawProbe;
-                    }
-                }
-
-                if (!existing.Exists || (entry.IsDirectory && existing.IsDirectory))
-                    return;
-
-                var lastWriteTime = entry.ModifiedAt?.LocalDateTime ?? DateTime.MinValue;
-                var archiveSize = entry.IsDirectory
-                    ? 0
-                    : (long)Math.Min(entry.OriginalSize, (ulong)long.MaxValue);
-                conflicts.Add(new Models.FileConflictGroup
-                {
-                    ConflictingName = relativePath,
-                    Entries =
-                    [
-                        new Models.FileConflictEntry(archivePath, relativePath, archiveSize, lastWriteTime),
-                        new Models.FileConflictEntry(destFilePath, relativePath, existing.Size, existing.LastWrite)
-                    ]
-                });
-            },
-            cancellationToken);
-
-        return conflicts;
-    }
-
-    private static string NormalizeLzhEntryKey(string entryName) =>
-        entryName.Replace('\\', '/').TrimEnd('/');
 
     private static void ExtractLzhArchiveToDirectory(
         string archivePath,
         string destination,
-        HashSet<string>? skipRelativePaths,
         bool normalizeUnicode,
         Action<ProgressInfo>? progressCallback,
         CancellationToken cancellationToken)
     {
         Logger.Log($"UnLhaRe展開開始: {archivePath} -> {destination}");
         cancellationToken.ThrowIfCancellationRequested();
-        HashSet<string>? normalizedSkips = null;
-        if (skipRelativePaths is { Count: > 0 })
-        {
-            normalizedSkips = new HashSet<string>(
-                skipRelativePaths.Select(NormalizeLzhEntryKey),
-                StringComparer.OrdinalIgnoreCase);
-        }
 
         var normalizedDestination = NormalizeBaseDirectory(destination);
         var selectedNames = new List<string>();
         var selectedDirectories = new List<LzhArchiveEntry>();
+        WaitForSharedArchive(archivePath, cancellationToken);
         LzhArchiveBackendProvider.Current.VisitEntries(
             archivePath,
             entry =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                // 無視・上書きスキップ対象を含む全エントリを検査し、安全境界を迂回させない。
                 ValidateArchiveEntryPath(entry.Name, normalizedDestination, normalizeUnicode);
-                if (!ShouldExtractLzhEntry(entry, normalizedSkips))
+                if (!ShouldExtractLzhEntry(entry))
                     return;
 
                 selectedNames.Add(entry.Name);
@@ -984,25 +857,11 @@ public static class ArchiveExtractor
         progressCallback?.Invoke(new ProgressInfo(100, ""));
     }
 
-    private static bool ShouldExtractLzhEntry(
-        LzhArchiveEntry entry,
-        HashSet<string>? normalizedSkips)
+    private static bool ShouldExtractLzhEntry(LzhArchiveEntry entry)
     {
         var relativePath = entry.Name.Replace('\\', '/');
         var fileName = Path.GetFileName(relativePath.TrimEnd('/'));
-        if (IgnoredSystemFiles.Contains(fileName) || ContainsIgnoredDirectory(relativePath))
-            return false;
-        if (normalizedSkips is null)
-            return true;
-
-        var key = NormalizeLzhEntryKey(relativePath);
-        foreach (var skipped in normalizedSkips)
-        {
-            if (key.Equals(skipped, StringComparison.OrdinalIgnoreCase)
-                || key.StartsWith(skipped + "/", StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
-        return true;
+        return !IgnoredSystemFiles.Contains(fileName) && !ContainsIgnoredDirectory(relativePath);
     }
 
     private static void ReportLzhExtractionProgress(
@@ -1036,8 +895,6 @@ public static class ArchiveExtractor
     {
         var normalizedBase = NormalizeBaseDirectory(destination);
 
-        // UnLhaRe は通常ファイルの時刻を原子的な公開前に復元する。ディレクトリは子の作成で
-        // mtime が更新されるため、すべての展開後に深い順で復元する。
         var orderedEntries = selectedEntries
             .Where(static entry => entry.IsDirectory && entry.ModifiedAt is not null)
             .OrderByDescending(static entry => entry.Name.Count(c => c is '/' or '\\'));
@@ -1073,33 +930,6 @@ public static class ArchiveExtractor
     }
 
     /// <summary>
-    /// 指定パスに存在する実体を 1 回の stat で判定する（ファイル / ディレクトリ / サイズ / 更新日時）。
-    /// File.Exists + Directory.Exists + FileInfo の多重 stat を避けるため File.GetAttributes を 1 回だけ呼ぶ。
-    /// </summary>
-    private static (bool Exists, bool IsDirectory, long Size, DateTime LastWrite) ProbeExistingEntry(string path)
-    {
-        try
-        {
-            var attrs = File.GetAttributes(path);
-            if ((attrs & FileAttributes.Directory) != 0)
-                return (true, true, 0, Directory.GetLastWriteTime(path));
-            var info = new FileInfo(path);
-            return (true, false, info.Length, info.LastWriteTime);
-        }
-        catch (FileNotFoundException) { return (false, false, 0, default); }
-        catch (DirectoryNotFoundException) { return (false, false, 0, default); }
-        catch (IOException) { return (false, false, 0, default); }
-        catch (UnauthorizedAccessException) { return (false, false, 0, default); }
-        catch (ArgumentException) { return (false, false, 0, default); }
-        // File.GetAttributes / FileInfo は、長すぎるパス・無効文字・CAS / Mark-of-the-Web 拒否
-        // 等で SecurityException や NotSupportedException も投げる。"存在しない扱い" に倒すのは
-        // 「衝突なし=ダイアログを出さない」を意味し、その後の展開で正規エラー経路に流れるので
-        // ここで未捕捉のままアプリを落とすより安全 (gemini レビュー指摘)。
-        catch (System.Security.SecurityException) { return (false, false, 0, default); }
-        catch (NotSupportedException) { return (false, false, 0, default); }
-    }
-
-    /// <summary>
     /// 上書き確認ダイアログを表示すべきかどうかを判定する（親フォルダ直下展開時は実際に上書きされるパスのみで判定）
     /// </summary>
     /// <param name="outputPath">展開先ディレクトリのパス</param>
@@ -1127,83 +957,178 @@ public static class ArchiveExtractor
     /// <param name="knownPassword">構造解析時に検証済みのパスワード (he=on 7z 等)。初回のパスワード要求をダイアログなしでこの値で応答する</param>
     /// <param name="suppressPasswordPrompt">展開中の AsyncPasswordQuery でダイアログを出さずに失敗させるか（構造解析側で既に試行済みの場合の二重プロンプト防止）</param>
     /// <param name="onPasswordPrompted">展開中の AsyncPasswordQuery でユーザーがパスワードを入力するたびに呼ばれるコールバック (7z.dll 由来のスレッドから呼ばれる)。呼び出し側 (ArchiveProcessor) が自身の catch/finally 寿命での redaction 登録と CRC 検証用パスワードの捕捉に使う (codex P2 #3386876537/#3386876542)</param>
-    /// <returns>展開処理の完了を表すTask</returns>
-    public static async Task ExtractArchiveAsync(string archivePath, string outputPath, IProgress<ProgressInfo>? progress = null, Window? parentWindow = null, CancellationToken cancellationToken = default, IReadOnlyList<string>? overwriteCheckPaths = null, View.ProgressWindow? progressWindow = null, long precomputedUncompressedSize = -1, bool normalizeUnicode = true, string? knownPassword = null, bool suppressPasswordPrompt = false, Action<string>? onPasswordPrompted = null)
+    /// <param name="containerFormat">構造解析で決まった自己展開 EXE の形式</param>
+    /// <param name="onDestinationResolved">同名ファイルを残して別名のフォルダーへ置いたとき、その場所を受け取る</param>
+    /// <returns>一時フォルダ方式で実際に配置したファイルの最終パス。直接展開した場合は <c>null</c></returns>
+    public static async Task<IReadOnlyList<string>?> ExtractArchiveAsync(string archivePath, string outputPath, IProgress<ProgressInfo>? progress = null, Window? parentWindow = null, CancellationToken cancellationToken = default, IReadOnlyList<string>? overwriteCheckPaths = null, View.ProgressWindow? progressWindow = null, long precomputedUncompressedSize = -1, bool normalizeUnicode = true, string? knownPassword = null, bool suppressPasswordPrompt = false, Action<string>? onPasswordPrompted = null, Format? containerFormat = null, Action<string>? onDestinationResolved = null)
     {
         Logger.Log($"ExtractArchiveAsync開始: archivePath={archivePath}, outputPath={outputPath}");
         cancellationToken.ThrowIfCancellationRequested();
 
-        // 展開前のディスク容量チェック（アーカイブのメタデータ上の非圧縮サイズ）。
-        // GetArchiveStructureInfo で既に reader.Items を 1 周しており、その時点で集計済みの
-        // サイズを引き回すことで「同じアーカイブを 2 回開いて Items 列挙」を回避する（#10 軽量統合）。
-        // 旧経路や呼び出し元が事前計算していない場合（precomputedUncompressedSize < 0）は
-        // 従来通り DiskSpaceChecker 側で再計算する（後方互換）。
         var requiredSize = precomputedUncompressedSize >= 0
             ? precomputedUncompressedSize
             : DiskSpaceChecker.GetArchiveUncompressedSize(archivePath, cancellationToken);
-        // サイズ不明 (-1) でも最低空き容量を確認する。空アーカイブ (0) とは区別する。
         var hasSpace = await DiskSpaceChecker.EnsureDiskSpaceAsync(
             outputPath, requiredSize, parentWindow, cancellationToken);
         if (!hasSpace)
             throw new OperationCanceledException(App.Text("Error.DiskSpaceCancelled"));
 
-        // 展開中のランタイム容量監視（Zip bomb 対策 / 悪意あるメタデータサイズへの保険）
-        // operationCts と linkedCts で外側のキャンセルとも連携する。
-        // requiredSize <= 0 の場合（メタデータが読めない / 空アーカイブ）は相対的な「必要量の
-        // 10%」基準での判定が意味を持たないため 0 を渡し、DiskSpaceChecker 側で絶対閾値
-        // （MinFreeSpaceThresholdBytes）のみの判定にフォールバックさせる。
-        //
-        // 戻り値の IDisposable は PeriodicCheckDisposable（DiskSpaceChecker 内部の型）で、
-        // Dispose() 内で checkCts.Cancel() を呼ぶ実装になっているため、通常の
-        // CancellationTokenSource のように「Dispose ではキャンセルされない」問題はない。
-        // 内部の linkedCts は Task.Run の using スコープで別途破棄される。
-        // using でスコープを抜けた時点で監視 Task.Run は確実に停止する。
         using var extractCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        using var periodicCheck = DiskSpaceChecker.StartPeriodicCheck(
-            outputPath, requiredSize > 0 ? requiredSize : 0, parentWindow, extractCts);
+        using var periodicCheck = StartPeriodicCheckImpl(
+            outputPath, requiredSize > 0 ? requiredSize : 0, extractCts);
+        var userToken = cancellationToken;
         cancellationToken = extractCts.Token;
 
-        // 展開先に既存ファイルがあるかチェック（一時展開方式の判定）
-        var hasExistingFiles = ShouldShowOverwriteDialog(outputPath, overwriteCheckPaths);
+        try
+        {
+            var hasExistingFiles = ShouldShowOverwriteDialog(outputPath, overwriteCheckPaths);
 
-        if (hasExistingFiles && parentWindow != null)
-        {
-            // 一時フォルダ方式: 一時展開 → 衝突検出 → ダイアログ → 移動
-            await ExtractViaTempFolderAsync(archivePath, outputPath, progress, parentWindow, cancellationToken, progressWindow, normalizeUnicode, knownPassword, suppressPasswordPrompt, onPasswordPrompted);
-        }
-        else
-        {
-            // 衝突なし: 直接展開
+            if (hasExistingFiles && parentWindow != null)
+            {
+                return await ExtractViaTempFolderAsync(archivePath, outputPath, progress, parentWindow, cancellationToken, progressWindow, normalizeUnicode, knownPassword, suppressPasswordPrompt, onPasswordPrompted, containerFormat, onDestinationResolved);
+            }
+
             await Task.Run(async () =>
             {
                 var progressCallback = progress != null ? new Action<ProgressInfo>(p => progress.Report(p)) : null;
                 try
                 {
-                    await ExtractArchive(archivePath, outputPath, progressCallback, parentWindow, false, cancellationToken, overwriteCheckPaths, null, normalizeUnicode, knownPassword, suppressPasswordPrompt, onPasswordPrompted);
+                    await ExtractArchive(archivePath, outputPath, progressCallback, parentWindow, cancellationToken, overwriteCheckPaths, normalizeUnicode, knownPassword, suppressPasswordPrompt, onPasswordPrompted, containerFormat, requiredSize);
                 }
                 finally
                 {
                     NativeInteropHelper.KeepAliveCallbacks(progressCallback, progress);
                 }
             }, cancellationToken);
+            return null;
+        }
+        catch (OperationCanceledException) when (!userToken.IsCancellationRequested && periodicCheck.ShortageDetected)
+        {
+            throw CreateDiskFullException();
+        }
+        catch (RetainedBackupException ex) when (ex.InnerException is OperationCanceledException
+            && !userToken.IsCancellationRequested && periodicCheck.ShortageDetected)
+        {
+            throw new RetainedBackupException(CreateDiskFullException(), ex.RetainedBackups);
         }
     }
+
+    /// <summary>
+    /// 圧縮済み TAR（<c>.tar.gz</c>・<c>.tgz</c> など）の外側だけを一時フォルダーへ展開する。
+    /// 該当しないとき、または中身が TAR でないときは null を返す（呼び出し側は元のファイルをそのまま展開する）。
+    /// </summary>
+    /// <remarks>
+    /// TAR は元のアーカイブ名から付け直すので、展開先のフォルダー名と二重フォルダーの判定は元の名前と同じ結果になる。
+    /// </remarks>
+    internal static async Task<StagedTar?> StageInnerTarAsync(
+        string archivePath, ArchiveStructureInfo outer, string baseDirectory,
+        IProgress<ProgressInfo>? progress, View.ProgressWindow? progressWindow, CancellationToken cancellationToken)
+    {
+        if (!ArchiveFormatConstants.IsCompoundTar(archivePath)
+            || !IsSingleStreamFormat(outer.DetectedFormat)
+            || outer.SingleRootItemName is null)
+        {
+            return null;
+        }
+
+        var directory = CreateExtractionTempDirectory(baseDirectory);
+        var output = Path.Combine(directory, "outer");
+        StagedTar? staged = null;
+        try
+        {
+            await ExtractArchiveAsync(
+                archivePath, output, ScaleProgress(progress, 0), progressWindow, cancellationToken,
+                overwriteCheckPaths: [], progressWindow, outer.TotalUncompressedSize);
+
+            var files = Directory.GetFiles(output, "*", SearchOption.AllDirectories);
+            if (files.Length != 1)
+                return null;
+
+            var tarPath = Path.Combine(directory, GetArchiveBaseName(archivePath) + ".tar");
+            MoveWithRetry(() => File.Move(files[0], tarPath), files[0]);
+
+            var structure = GetArchiveStructureInfo(tarPath, cancellationToken: cancellationToken);
+            if (structure.OpenFailed || structure.DetectedFormat != Format.Tar)
+            {
+                Logger.Log($"中身が TAR ではないため、そのまま展開します: {archivePath}");
+                return null;
+            }
+
+            staged = new StagedTar(directory, tarPath, structure);
+            return staged;
+        }
+        finally
+        {
+            if (staged is null)
+                DeleteTempDirectory(directory);
+        }
+    }
+
+    /// <summary>
+    /// 1ファイルだけを圧縮する形式は展開後のサイズを持たないことがあり、その場合ライブラリは0を返す。これを不明（-1）に直す。
+    /// </summary>
+    internal static long ResolveTotalSize(Format format, long total) =>
+        total == 0 && IsSingleStreamFormat(format) ? -1 : total;
+
+    private static bool IsSingleStreamFormat(Format? format) =>
+        format is Format.GZip or Format.BZip2 or Format.XZ or Format.Lzma or Format.Lzw or Format.Zstd;
+
+    /// <summary>一時フォルダーに置いた TAR。破棄すると一時フォルダーごと消す。</summary>
+    internal sealed class StagedTar(string directory, string tarPath, ArchiveStructureInfo structure) : IDisposable
+    {
+        public string TarPath { get; } = tarPath;
+        public ArchiveStructureInfo Structure { get; } = structure;
+        public void Dispose() => DeleteTempDirectory(directory);
+    }
+
+    /// <summary>2段階の展開のうち片方の進捗を、全体の半分（<paramref name="offset"/> から50%分）へ写す。</summary>
+    internal static IProgress<ProgressInfo>? ScaleProgress(IProgress<ProgressInfo>? progress, int offset)
+        => progress is null ? null : new HalfProgress(progress, offset);
+
+    private sealed class HalfProgress(IProgress<ProgressInfo> inner, int offset) : IProgress<ProgressInfo>
+    {
+        public void Report(ProgressInfo value)
+            => inner.Report(value.IsIndeterminate ? value : value with { Percentage = offset + value.Percentage / 2 });
+    }
+
+    private static void DeleteTempDirectory(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                TempCleanup.DeleteDirectorySafely(directory);
+                Logger.Log($"一時フォルダ削除完了: {directory}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"一時フォルダ削除失敗: {ex.Message}");
+        }
+        if (!Directory.Exists(directory))
+            TempCleanup.UnregisterTrackedDirectory(directory);
+    }
+
+    /// <summary>展開中の容量監視。テストで不足の検出を再現するための差し替え口。</summary>
+    internal static Func<string, long, CancellationTokenSource, DiskSpaceChecker.PeriodicCheck> StartPeriodicCheckImpl { get; set; }
+        = DiskSpaceChecker.StartPeriodicCheck;
+
+    /// <summary>監視による取り消しは利用者の取消ではないので、失敗として通知できる容量不足の例外にする。</summary>
+    private static IOException CreateDiskFullException() =>
+        new(App.Text("ErrorHandler.DiskFull"), WindowsHResults.ErrorDiskFull);
 
     /// <summary>
     /// 一時フォルダ方式で展開する。
     /// ①一時フォルダに全展開 → ②衝突検出 → ③ダイアログ表示 → ④選択結果に基づいて移動
     /// </summary>
-    private static async Task ExtractViaTempFolderAsync(string archivePath, string outputPath, IProgress<ProgressInfo>? progress, Window parentWindow, CancellationToken cancellationToken, View.ProgressWindow? progressWindow, bool normalizeUnicode = true, string? knownPassword = null, bool suppressPasswordPrompt = false, Action<string>? onPasswordPrompted = null)
+    private static async Task<IReadOnlyList<string>> ExtractViaTempFolderAsync(string archivePath, string outputPath, IProgress<ProgressInfo>? progress, Window parentWindow, CancellationToken cancellationToken, View.ProgressWindow? progressWindow, bool normalizeUnicode = true, string? knownPassword = null, bool suppressPasswordPrompt = false, Action<string>? onPasswordPrompted = null, Format? containerFormat = null, Action<string>? onDestinationResolved = null)
     {
-        // 一時フォルダを出力先ディレクトリ直下に作成（同一ドライブでFile.Moveが高速、かつ書き込み権限が確実）
-        // outputPathがファイルの場合は親ディレクトリを使用
         var tempBaseDir = File.Exists(outputPath) ? (Path.GetDirectoryName(outputPath) ?? Path.GetTempPath()) : outputPath;
         var tempDir = CreateTempDirectory("Temp", tempBaseDir);
         Logger.Log($"一時フォルダ方式: tempDir={tempDir}");
 
         try
         {
-            // ① 一時フォルダに展開（注意書き表示）
             progressWindow?.SetNotice(App.Text("Progress.ConflictNotice"));
 
             await Task.Run(async () =>
@@ -1211,7 +1136,7 @@ public static class ArchiveExtractor
                 var progressCallback = progress != null ? new Action<ProgressInfo>(p => progress.Report(p)) : null;
                 try
                 {
-                    await ExtractArchive(archivePath, tempDir, progressCallback, null, false, cancellationToken, [], null, normalizeUnicode, knownPassword, suppressPasswordPrompt, onPasswordPrompted);
+                    await ExtractArchive(archivePath, tempDir, progressCallback, null, cancellationToken, [], normalizeUnicode, knownPassword, suppressPasswordPrompt, onPasswordPrompted, containerFormat);
                 }
                 finally
                 {
@@ -1222,50 +1147,32 @@ public static class ArchiveExtractor
             progressWindow?.ClearNotice();
             cancellationToken.ThrowIfCancellationRequested();
 
-            // ② 一時フォルダ vs 展開先を比較して衝突検出
-            var conflicts = DetectFileSystemConflicts(tempDir, outputPath);
-            HashSet<string>? skipArg = null;
+            var conflicts = DetectFileSystemConflicts(tempDir, outputPath, cancellationToken);
+            Dictionary<string, string?>? placements = null;
 
             if (conflicts.Count > 0)
             {
+                var seenKinds = CaptureExistingKinds(conflicts);
+
                 Logger.Log($"一時展開後のファイル衝突: {conflicts.Count}件");
 
-                // ③ ダイアログ表示（両方実在するのでサムネイル完全対応）
-                var (result, selectedFiles) = await View.FileConflictDialog.ShowFromBackgroundAsync(conflicts, parentWindow);
+                var (result, selectedFiles) = await View.FileConflictDialog.ShowFromBackgroundAsync(conflicts, parentWindow, cancellationToken: cancellationToken);
                 if (result == Models.FileConflictResult.Cancel)
                 {
                     Logger.Log("ユーザーが展開をキャンセル");
                     throw new OperationCanceledException(App.Text("Error.UserCancelledExtraction"));
                 }
 
-                // ④ 選択結果に基づいて移動
-                // 左ペイン（一時フォルダ側=アーカイブから展開済み）が選択されたファイルのみ上書き移動する
-                // fullPath が tempDir 内にあるものが左ペイン（アーカイブ側）の選択
-                var archiveSideSelected = new HashSet<string>(
-                    selectedFiles
-                        .Where(f => f.fullPath.StartsWith(tempDir, StringComparison.OrdinalIgnoreCase))
-                        .Select(f => f.relativePath),
-                    StringComparer.OrdinalIgnoreCase);
-
-                // 衝突ファイルのうちアーカイブ側が選択されなかったもの = スキップ（既存を保持）
-                var skipPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var conflict in conflicts)
-                {
-                    if (!archiveSideSelected.Contains(conflict.ConflictingName))
-                        skipPaths.Add(conflict.ConflictingName);
-                }
-
-                if (skipPaths.Count > 0)
-                    Logger.Log($"ユーザーが {skipPaths.Count} 件のファイルをスキップ指定");
-
-                skipArg = skipPaths.Count > 0 ? skipPaths : null;
+                placements = PlanPlacements(tempDir, outputPath, conflicts, selectedFiles.Select(f => f.fullPath), cancellationToken, seenKinds);
+                var skipCount = placements.Values.Count(name => name is null);
+                if (skipCount > 0)
+                    Logger.Log($"ユーザーが {skipCount} 件のファイルをスキップ指定");
             }
 
-            // ④ ファイル配置（衝突有無共通）
             progressWindow?.SetIndeterminate(App.Text("Progress.MovingFiles"));
             try
             {
-                await MoveExtractedFilesAsync(tempDir, outputPath, skipArg, cancellationToken);
+                return await MoveExtractedFilesAsync(tempDir, outputPath, placements, cancellationToken, onDestinationResolved);
             }
             finally
             {
@@ -1274,36 +1181,21 @@ public static class ArchiveExtractor
         }
         finally
         {
-            // 一時フォルダを削除
-            try
-            {
-                if (Directory.Exists(tempDir))
-                {
-                    TempCleanup.DeleteDirectorySafely(tempDir);
-                    Logger.Log($"一時フォルダ削除完了: {tempDir}");
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"一時フォルダ削除失敗: {ex.Message}");
-            }
-            if (!Directory.Exists(tempDir))
-                TempCleanup.UnregisterTrackedDirectory(tempDir);
+            DeleteTempDirectory(tempDir);
         }
     }
 
     /// <summary>
     /// ファイルシステム上の2つのディレクトリを比較して衝突を検出する。
     /// </summary>
-    private static List<Models.FileConflictGroup> DetectFileSystemConflicts(string sourceDir, string destDir)
+    internal static List<Models.FileConflictGroup> DetectFileSystemConflicts(
+        string sourceDir, string destDir, CancellationToken cancellationToken = default)
     {
         var conflicts = new List<Models.FileConflictGroup>();
 
         if (!Directory.Exists(sourceDir))
             return conflicts;
 
-        // 宛先がファイルの場合（アーカイブ名フォルダと同名のファイルが存在）は
-        // そのファイル自体を衝突として報告し、内部ファイルの個別チェックはスキップ
         if (File.Exists(destDir))
         {
             var fileInfo = new FileInfo(destDir);
@@ -1323,40 +1215,31 @@ public static class ArchiveExtractor
         if (!Directory.Exists(destDir))
             return conflicts;
 
-        // 比較前に全エントリの安全性を検証し、比較に使うファイルだけ保持する。
-        var sourceFiles = new List<string>();
-        foreach (var entry in EnumerateExtractionEntriesSafely(sourceDir, CancellationToken.None))
-            if (!entry.IsDirectory)
-                sourceFiles.Add(entry.Path);
-        foreach (var sourceFile in sourceFiles)
+        var sourceEntries = EnumerateExtractionEntriesSafely(sourceDir, cancellationToken).ToList();
+        foreach (var (sourceFile, isDirectory) in sourceEntries)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var relativePath = Path.GetRelativePath(sourceDir, sourceFile).Replace('\\', '/');
             var destFile = Path.Combine(destDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
 
-            // ファイル同士の衝突、またはファイル↔ディレクトリのパス型衝突を検出。
-            // File.Exists + Directory.Exists + FileInfo で 3〜4 回 stat が走るのを避けるため、
-            // FileInfo.Attributes を 1 回だけ呼んで属性フラグで分岐する（未存在は例外ではなく -1 で返るため、
-            // 非衝突ファイルごとの例外送出を避けられる。リンクは辿らず、無効文字・UNC 不達・アクセス拒否は従来通り例外→スキップ）。
             FileAttributes destAttrs;
             try { destAttrs = new FileInfo(destFile).Attributes; }
             catch (IOException) { continue; }
             catch (UnauthorizedAccessException) { continue; }
             if ((int)destAttrs == -1) continue;
+            if (isDirectory && (destAttrs & FileAttributes.Directory) != 0) continue;
 
-            // システムファイル・ディレクトリをスキップ
             var fileName = Path.GetFileName(relativePath);
             if (IgnoredSystemFiles.Contains(fileName)) continue;
             if (ContainsIgnoredDirectory(relativePath)) continue;
 
-            var sourceInfo = new FileInfo(sourceFile);
+            var sourceSize = isDirectory ? 0 : new FileInfo(sourceFile).Length;
 
-            // 宛先がファイルかディレクトリかを FileAttributes で判定
             long destSize;
             DateTime destLastWrite;
             if ((destAttrs & FileAttributes.Directory) != 0)
             {
                 destSize = 0;
-                // ディレクトリの最終更新日時は Directory.GetLastWriteTime を使うと FileInfo 経由より syscall が軽い
                 destLastWrite = Directory.GetLastWriteTime(destFile);
             }
             else
@@ -1366,9 +1249,8 @@ public static class ArchiveExtractor
                 destLastWrite = destInfo.LastWriteTime;
             }
 
-            // 左=アーカイブから展開されたファイル、右=既存ファイル/ディレクトリ
             var archiveEntry = new Models.FileConflictEntry(
-                sourceFile, relativePath, sourceInfo.Length, sourceInfo.LastWriteTime);
+                sourceFile, relativePath, sourceSize, File.GetLastWriteTime(sourceFile));
             var existingEntry = new Models.FileConflictEntry(
                 destFile, relativePath, destSize, destLastWrite);
 
@@ -1383,81 +1265,232 @@ public static class ArchiveExtractor
     }
 
     /// <summary>
+    /// 競合ダイアログの選択から配置表を作る（キーは相対パス。宛先自体がファイルの競合は空文字）。
+    /// </summary>
+    internal static Dictionary<string, string?> PlanPlacements(
+        string sourceDir,
+        string destDir,
+        IReadOnlyList<Models.FileConflictGroup> conflicts,
+        IEnumerable<string> selectedFullPaths,
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, ExistingKind>? seenKinds = null)
+    {
+        seenKinds ??= CaptureExistingKinds(conflicts);
+        var rootIsFile = File.Exists(destDir);
+        var baseDir = rootIsFile ? Path.GetDirectoryName(destDir) ?? "" : destDir;
+        var (directories, files) = EnumerateExtractionTreeSafely(sourceDir, cancellationToken);
+        var reserved = ConflictNameResolver.CreateReservedSet(
+            rootIsFile ? [] : directories.Concat(files).Select(path => Path.GetRelativePath(sourceDir, path)));
+        string KeyOf(Models.FileConflictGroup conflict) => rootIsFile ? "" : conflict.ConflictingName;
+        var placements = new ExtractionPlacements(ConflictNameResolver.PlanExtraction(
+            conflicts,
+            selectedFullPaths,
+            KeyOf,
+            reserved,
+            name => Path.Exists(Path.Combine(baseDir, name))));
+        foreach (var conflict in conflicts)
+            placements.ExistingKinds[KeyOf(conflict)] = seenKinds[conflict.Entries[1].FullPath];
+        return placements;
+    }
+
+    /// <summary>競合の既存側の種類。</summary>
+    internal enum ExistingKind { Missing, File, Directory, Link }
+
+    /// <summary>配置表と、利用者が判断した時点の既存側の種類。</summary>
+    private sealed class ExtractionPlacements(IDictionary<string, string?> placements)
+        : Dictionary<string, string?>(placements, StringComparer.OrdinalIgnoreCase)
+    {
+        public Dictionary<string, ExistingKind> ExistingKinds { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal static Dictionary<string, ExistingKind> CaptureExistingKinds(
+        IReadOnlyList<Models.FileConflictGroup> conflicts)
+        => conflicts.Select(conflict => conflict.Entries[1].FullPath)
+            .ToDictionary(path => path, ProbeKind, StringComparer.OrdinalIgnoreCase);
+
+    private static ExistingKind ProbeKind(string path)
+    {
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            return attributes.HasFlag(FileAttributes.ReparsePoint) ? ExistingKind.Link
+                : attributes.HasFlag(FileAttributes.Directory) ? ExistingKind.Directory
+                : ExistingKind.File;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return ExistingKind.Missing;
+        }
+    }
+
+    /// <summary>
     /// 一時フォルダの内容を最終展開先へ配置する（既存出力は退避 → 全件成功で破棄 / 失敗で復元）。
     /// 退避・復元の回帰テストから直接呼べるよう internal で公開する。
     /// </summary>
-    internal static Task MoveExtractedFilesAsync(string sourceDir, string destDir, HashSet<string>? skipPaths, CancellationToken cancellationToken)
+    /// <remarks>
+    /// <c>placements</c> は競合した相対パスの配置名（<c>null</c> は置かない、同じ名前は置換）。
+    /// 表にないものは元の名前で置き、宛先が実在すれば失敗にする。
+    /// </remarks>
+    /// <returns>配置したファイルの最終パス。</returns>
+    internal static Task<IReadOnlyList<string>> MoveExtractedFilesAsync(string sourceDir, string destDir, IReadOnlyDictionary<string, string?>? placements, CancellationToken cancellationToken, Action<string>? onDestinationResolved = null)
     {
-        return Task.Run(() =>
+        return Task.Run<IReadOnlyList<string>>(() =>
         {
-            // DESIGN.md の不変条件「既存出力は退避してから置き換える」をこの経路でも守る。
-            // 一時フォルダ方式（既存衝突がある GUI 展開）の最終配置はここが担当なので、破壊的な
-            // 削除・上書きの前に原本を .Lhamiel_backup_<guid> へ退避し、全件配置が終わるまで
-            // 退避を消さない。ここに退避が無いと、途中でディスク満杯や AV ロックに当たったとき
-            // 上書き済みの原本と未処理の原本が混在したまま復元できない（実質データ損失）。
             var backupPaths = new List<(string Original, string Backup)>();
+            var placed = new List<string>();
+            var createdDirectories = new List<string>();
             try
             {
-                MoveExtractedFilesCore(sourceDir, destDir, skipPaths, backupPaths, cancellationToken);
+                MoveExtractedFilesCore(sourceDir, destDir, placements, backupPaths, placed, createdDirectories, cancellationToken, onDestinationResolved);
             }
-            catch
+            catch (Exception ex)
             {
-                // 例外種別で絞らない。SecurityException（境界外エントリ検出）や
-                // OperationCanceledException（ループ内のキャンセル確認）で抜けた場合も、
-                // 既に上書きした原本を戻さないとユーザーは「失敗＝元のまま」と誤認して原本を失う。
-                RestoreFromBackup(backupPaths, destDir);
-                throw;
+                var retained = RestoreFromBackup(backupPaths, destDir, placed, createdDirectories);
+                if (retained.Count == 0)
+                    throw;
+                throw new RetainedBackupException(ex, retained);
             }
 
-            // 全件の配置が成功したときだけ退避を破棄する（原子性の完了）
             DiscardBackups(backupPaths, destDir);
+            return placed;
         }, cancellationToken);
     }
 
     /// <summary>
-    /// 一時フォルダの内容を最終展開先へ配置する本体。既存の宛先は削除・上書きせず
+    /// 一時フォルダの内容を最終展開先へ配置する本体。置換を決めた宛先は削除・上書きせず
     /// <paramref name="backupPaths"/> へ退避し、成功時の破棄と失敗時の復元は呼び出し側が担う。
     /// </summary>
     private static void MoveExtractedFilesCore(
         string sourceDir,
         string destDir,
-        HashSet<string>? skipPaths,
+        IReadOnlyDictionary<string, string?>? placements,
         List<(string Original, string Backup)> backupPaths,
-        CancellationToken cancellationToken)
+        List<string> placed,
+        List<string> createdDirectories,
+        CancellationToken cancellationToken,
+        Action<string>? onDestinationResolved)
     {
-        // 宛先がファイルの場合（パス型衝突）
+        var decisions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in placements ?? new Dictionary<string, string?>())
+            decisions[key] = value;
+
+        static InvalidOperationException UnapprovedTarget(string path)
+        {
+            Logger.Log($"上書きを決めていない項目が宛先にあるため中止します: {path}", LogLevel.Warning);
+            return new InvalidOperationException(App.Text("Error.PreparationFailed"));
+        }
+
+        void CreateTracked(string directory)
+        {
+            if (Directory.Exists(directory))
+                return;
+            Directory.CreateDirectory(directory);
+            createdDirectories.Add(directory);
+        }
+
+        void EnsureSameKind(string key, string target)
+        {
+            if (placements is ExtractionPlacements planned
+                && planned.ExistingKinds.TryGetValue(key, out var seen)
+                && ProbeKind(target) is var now
+                && now != ExistingKind.Missing && now != seen)
+                throw UnapprovedTarget(target);
+        }
+
+        if (decisions.TryGetValue("", out var rootDecision))
+        {
+            if (rootDecision is { Length: 0 })
+                EnsureSameKind("", destDir);
+            else if (!File.Exists(destDir))
+                throw UnapprovedTarget(destDir);
+        }
         if (File.Exists(destDir))
         {
-            // ユーザーが既存ファイルの保持を選択した場合はスキップ（移動しない）
-            var destFileName = Path.GetFileName(destDir);
-            if (skipPaths != null && skipPaths.Contains(destFileName))
+            if (!decisions.TryGetValue("", out var rootName))
+                throw UnapprovedTarget(destDir);
+
+            if (rootName is null)
             {
                 Logger.Log($"宛先ファイルを保持（ユーザー選択）: {destDir}");
                 return;
             }
 
-            MoveExistingToBackup(destDir, backupPaths, destDir);
+            if (rootName.Length == 0)
+            {
+                MoveExistingToBackup(destDir, backupPaths, destDir);
+            }
+            else
+            {
+                var parent = Path.GetDirectoryName(destDir) ?? "";
+                if (!TryResolveSafeEntryPathFromNormalized(
+                        NormalizeBaseDirectory(parent), rootName, out var renamedDir, normalizeUnicode: false))
+                    throw new SecurityException($"Extracted directory escaped its destination: {rootName}");
+                ValidateExtractionDestinationPath(parent, renamedDir);
+                if (Path.Exists(renamedDir))
+                    throw UnapprovedTarget(renamedDir);
+                destDir = renamedDir;
+                onDestinationResolved?.Invoke(renamedDir);
+            }
         }
-        Directory.CreateDirectory(destDir);
+        CreateTracked(destDir);
 
         var (sourceDirectories, sourceFiles) = EnumerateExtractionTreeSafely(sourceDir, cancellationToken);
         var normalizedDest = NormalizeBaseDirectory(destDir);
 
-        // 空ディレクトリも保持するため、先にディレクトリ構造を作成する。
-        // （ファイル側ループ内の CreateDirectory は親ディレクトリにしか届かないため、
-        //   子孫空ディレクトリを確実に保持するにはこの 1 回の走査が必要）
+        var keptAsFile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static string ParentOf(string path) => path[..Math.Max(0, path.LastIndexOf('/'))];
+        static bool IsIgnored(string path) =>
+            IgnoredSystemFiles.Contains(Path.GetFileName(path)) || ContainsIgnoredDirectory(path);
+        var renamed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string Retarget(string path)
+        {
+            var parent = ParentOf(path);
+            return renamed.TryGetValue(parent, out var target) ? target + path[parent.Length..] : path;
+        }
+
         foreach (var sourceSubDir in sourceDirectories)
         {
-            var relDir = Path.GetRelativePath(sourceDir, sourceSubDir);
+            var relDir = Path.GetRelativePath(sourceDir, sourceSubDir).Replace('\\', '/');
+            var decided = decisions.TryGetValue(relDir, out var placement);
+            if (keptAsFile.Contains(ParentOf(relDir)) || (decided && placement is null))
+            {
+                keptAsFile.Add(relDir);
+                continue;
+            }
+            var targetDir = Retarget(relDir);
+            var underRenamed = !string.Equals(targetDir, relDir, StringComparison.Ordinal);
+            var numbered = !underRenamed && decided
+                && !string.Equals(placement, relDir, StringComparison.OrdinalIgnoreCase);
+            if (numbered)
+                targetDir = placement!;
             if (!TryResolveSafeEntryPathFromNormalized(
                     normalizedDest,
-                    relDir,
+                    targetDir,
                     out var destSubDir,
                     normalizeUnicode: false))
                 throw new SecurityException($"Extracted directory escaped its destination: {relDir}");
+            if (decided && !numbered && !underRenamed)
+                EnsureSameKind(relDir, destSubDir);
             ValidateExtractionDestinationPath(destDir, destSubDir, includeLeaf: true);
-            if (!Directory.Exists(destSubDir))
-                Directory.CreateDirectory(destSubDir);
+            if (numbered || underRenamed)
+            {
+                if (numbered && Path.Exists(destSubDir))
+                    throw UnapprovedTarget(destSubDir);
+                renamed[relDir] = targetDir;
+            }
+            if (File.Exists(destSubDir))
+            {
+                if (decided && !underRenamed)
+                    MoveExistingToBackup(destSubDir, backupPaths, destDir);
+                else if (IsIgnored(relDir))
+                {
+                    keptAsFile.Add(relDir);
+                    continue;
+                }
+                else
+                    throw UnapprovedTarget(destSubDir);
+            }
+            CreateTracked(destSubDir);
         }
 
         foreach (var sourceFile in sourceFiles)
@@ -1466,39 +1499,52 @@ public static class ArchiveExtractor
 
             var relativePath = Path.GetRelativePath(sourceDir, sourceFile).Replace('\\', '/');
 
-            // スキップ対象チェック
-            if (skipPaths != null && skipPaths.Contains(relativePath))
+            if (keptAsFile.Contains(ParentOf(relativePath)))
                 continue;
+
+            var targetPath = Retarget(relativePath);
+            var approved = false;
+            if (decisions.TryGetValue(relativePath, out var placement))
+            {
+                if (placement is null)
+                    continue;
+                if (string.Equals(targetPath, relativePath, StringComparison.Ordinal))
+                {
+                    approved = string.Equals(placement, relativePath, StringComparison.OrdinalIgnoreCase);
+                    if (!approved)
+                        targetPath = placement;
+                }
+            }
 
             if (!TryResolveSafeEntryPathFromNormalized(
                     normalizedDest,
-                    relativePath,
+                    targetPath,
                     out var destFile,
                     normalizeUnicode: false))
                 throw new SecurityException($"Extracted file escaped its destination: {relativePath}");
+            if (approved)
+                EnsureSameKind(relativePath, destFile);
             ValidateExtractionDestinationPath(destDir, destFile);
-            // 親ディレクトリは上のディレクトリ構造作成ループで既に作られているため
-            // CreateDirectory の重複呼び出しは基本的に不要。ただし空ディレクトリ列挙で
-            // 親が拾えないエッジケース（権限等）に備えて、未存在時のみ作成する。
             var destFileDir = Path.GetDirectoryName(destFile);
-            if (!string.IsNullOrEmpty(destFileDir) && !Directory.Exists(destFileDir))
-                Directory.CreateDirectory(destFileDir);
+            if (!string.IsNullOrEmpty(destFileDir))
+                CreateTracked(destFileDir);
 
-            // パス型衝突: 宛先にディレクトリがあるがソースはファイルの場合は退避して宛先を空ける
-            if (Directory.Exists(destFile))
+            if (Path.Exists(destFile))
             {
-                if (PathValidator.IsProtectedDirectory(destFile))
+                if (!approved)
+                {
+                    if (IsIgnored(relativePath))
+                        continue;
+                    throw UnapprovedTarget(destFile);
+                }
+
+                if (Directory.Exists(destFile) && PathValidator.IsProtectedDirectory(destFile))
                     throw new SecurityException($"Protected directory cannot be replaced by an extracted file: {destFile}");
                 MoveExistingToBackup(destFile, backupPaths, destDir);
             }
 
-            // 既存ファイルも上書きせず退避してから移動する。退避で宛先が空くため overwrite 指定は
-            // 不要で、ReadOnly 属性の一時解除と巻き戻しも要らなくなる（ReadOnly ファイルも
-            // File.Move で退避できる前提は ExtractionOverwriteAtomicityTests で検証している）。
-            if (File.Exists(destFile))
-                MoveExistingToBackup(destFile, backupPaths, destDir);
-
-            MoveWithRetry(() => File.Move(sourceFile, destFile), sourceFile);
+            MoveWithRetry(() => File.Move(sourceFile, destFile, overwrite: false), sourceFile);
+            placed.Add(destFile);
         }
     }
 
@@ -1506,27 +1552,21 @@ public static class ArchiveExtractor
     /// 退避済みバックアップを破棄する（移動が全件成功したときだけ呼ぶ）。
     /// 削除に失敗したものは残して手動復旧の余地を残し、警告ログに留める。
     /// </summary>
-    private static void DiscardBackups(List<(string Original, string Backup)> backups, string outputRoot)
+    internal static void DiscardBackups(List<(string Original, string Backup)> backups, string outputRoot)
     {
         foreach (var (original, backupPath) in backups)
         {
             try
             {
-                // バックアップは原本と同じ親にある。root 自体の退避は root の隣になるため、
-                // root 内の原本の祖先を検査して、その親を共有する退避先も保護する。
                 ValidateExtractionDestinationPath(outputRoot, original);
-                // ReadOnly の原本を退避したケースでは属性が残っているため、削除前に解除する
-                // （解除しないと File.Delete が UnauthorizedAccessException になり
-                //   .Lhamiel_backup_<guid> が宛先の隣に残り続ける）。
                 RemoveReadOnlyAttributes(backupPath);
-                if (Directory.Exists(backupPath))
+                LockedFileRetryPolicy.Execute(() =>
                 {
-                    Directory.Delete(backupPath, true);
-                }
-                else if (File.Exists(backupPath))
-                {
-                    File.Delete(backupPath);
-                }
+                    if (Directory.Exists(backupPath))
+                        Directory.Delete(backupPath, true);
+                    else if (File.Exists(backupPath))
+                        File.Delete(backupPath);
+                }, backupPath, maxAttempts: 3);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
             {
@@ -1590,9 +1630,7 @@ public static class ArchiveExtractor
         string archivePath,
         string? password) =>
         LockedFileRetryPolicy.Execute(
-            () => password is null
-                ? new ArchiveReader(archivePath)
-                : new ArchiveReader(archivePath, password, new ArchiveOption()),
+            () => ArchiveReaderFactory.Open(archivePath, password),
             archivePath,
             maxAttempts: 3,
             initialDelayMs: 200,
@@ -1627,25 +1665,25 @@ public static class ArchiveExtractor
     /// <param name="archivePath">アーカイブファイルのパス</param>
     /// <param name="passwordQuery">パスワード要求時に呼ばれるコールバック</param>
     /// <param name="extractOption">展開オプション</param>
+    /// <param name="containerFormat">構造解析で決めた自己展開 EXE 内の形式。通常は null</param>
     /// <param name="cancellationToken">キャンセルトークン</param>
     /// <returns>生成された <see cref="ArchiveReader"/></returns>
     private static ArchiveReader OpenArchiveReaderWithRetry(
         string archivePath,
         AsyncPasswordQuery passwordQuery,
         ArchiveOption extractOption,
+        Format? containerFormat,
         CancellationToken cancellationToken) =>
-        // maxAttempts / initialDelayMs は非同期版の既定値 (3 回 / 200ms) を明示継承する。
-        // 同期版の既定は 6 回 / 50ms 起点で挙動が変わってしまうため省略しない。
         LockedFileRetryPolicy.Execute(
-            () => new ArchiveReader(archivePath, passwordQuery, extractOption),
+            () => ArchiveReaderFactory.Open(archivePath, passwordQuery, extractOption, containerFormat),
             archivePath,
             maxAttempts: 3,
             initialDelayMs: 200,
             cancellationToken: cancellationToken);
 
-    public static async Task ExtractArchive(string archivePath, string outputPath, Action<ProgressInfo>? progressCallback = null, Window? parentWindow = null, bool overwriteConfirmed = false, CancellationToken cancellationToken = default, IReadOnlyList<string>? overwriteCheckPaths = null, HashSet<string>? skipRelativePaths = null, bool normalizeUnicode = true, string? knownPassword = null, bool suppressPasswordPrompt = false, Action<string>? onPasswordPrompted = null)
+    public static async Task ExtractArchive(string archivePath, string outputPath, Action<ProgressInfo>? progressCallback = null, Window? parentWindow = null, CancellationToken cancellationToken = default, IReadOnlyList<string>? overwriteCheckPaths = null, bool normalizeUnicode = true, string? knownPassword = null, bool suppressPasswordPrompt = false, Action<string>? onPasswordPrompted = null, Format? containerFormat = null, long requiredSize = -1)
     {
-        Logger.Log($"ExtractArchive開始: archivePath={archivePath}, outputPath={outputPath}, overwriteConfirmed={overwriteConfirmed}");
+        Logger.Log($"ExtractArchive開始: archivePath={archivePath}, outputPath={outputPath}");
 
         if (!File.Exists(archivePath))
         {
@@ -1654,82 +1692,21 @@ public static class ArchiveExtractor
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        // ファイル単位の衝突検出（上位で未確認の場合）
-        var outputOrOverwriteExists = ShouldShowOverwriteDialog(outputPath, overwriteCheckPaths);
-
-        if (outputOrOverwriteExists)
-        {
-            if (!overwriteConfirmed)
-            {
-                var conflicts = DetectExtractionConflicts(
-                    archivePath,
-                    outputPath,
-                    normalizeUnicode,
-                    knownPassword,
-                    cancellationToken);
-                if (conflicts.Count > 0)
-                {
-                    Logger.Log($"ExtractArchive内でファイル衝突を検出: {conflicts.Count}件");
-                    var (result, _) = await View.FileConflictDialog.ShowFromBackgroundAsync(conflicts, parentWindow);
-                    if (result == Models.FileConflictResult.Cancel)
-                        throw new OperationCanceledException(App.Text("Error.UserCancelledExtraction"));
-                }
-            }
-
-            // 保護されたディレクトリ（デスクトップ自体など）の場合は上書き確認（削除）をさせない
-            // overwriteCheckPaths がある場合は実際に退避・削除される各パスをチェック、
-            // ない場合は outputPath 自体が退避・削除対象となるのでそちらをチェック
-            var pathsToProtect = overwriteCheckPaths is not null
-                ? (IEnumerable<string>)overwriteCheckPaths
-                : [outputPath];
-            foreach (var protectPath in pathsToProtect)
-            {
-                if (PathValidator.IsProtectedDirectory(protectPath))
-                {
-                    Logger.Log($"上書き不可: 保護されたディレクトリです: {protectPath}", LogLevel.Warning);
-                    throw new InvalidOperationException($"'{protectPath}' はシステムによって保護されているため、上書き展開できません。別の場所を選択してください。");
-                }
-            }
-        }
+        if (ShouldShowOverwriteDialog(outputPath, overwriteCheckPaths))
+            throw new InvalidOperationException(App.Text("Error.PreparationFailed"));
 
         var tempOutputPath = CreateExtractionTempDirectory(outputPath);
 
-        // 通常 tempOutputPath は outputPath と同一ボリュームに作られる（CreateExtractionTempDirectory）。
-        // ただし出力ボリュームへの作成に失敗して %TEMP% にフォールバックした場合は別ドライブに
-        // なりうる。その場合に TEMP 側の空き容量枯渇を外側の periodicCheck（outputPath 監視）では
-        // 検出できないため、両者が別ドライブのときのみ TEMP 側も並行監視する（同一ドライブなら省略）。
-        // requiredBytes は上位で確保済みなので 0 を渡し、絶対閾値のみで判定。
         using var innerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var tempDriveRoot = Path.GetPathRoot(tempOutputPath);
-        var outputDriveRoot = Path.GetPathRoot(outputPath);
-        IDisposable? tempPeriodicCheck = null;
-        if (!string.IsNullOrEmpty(tempDriveRoot) &&
-            !string.IsNullOrEmpty(outputDriveRoot) &&
-            !string.Equals(tempDriveRoot, outputDriveRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            tempPeriodicCheck = DiskSpaceChecker.StartPeriodicCheck(
-                tempOutputPath, 0, parentWindow, innerCts);
-        }
+        DiskSpaceChecker.PeriodicCheck? tempPeriodicCheck = null;
+        var callerToken = cancellationToken;
         cancellationToken = innerCts.Token;
 
-        // パスワード取得の中止追跡フラグ。詳細コメントは下の passwordQuery 構築部を参照。
-        // open 時 (he=on) の EncryptionException を OCE に変換する catch フィルタから
-        // 参照するため、try ブロックの外で宣言する (try 内宣言は catch 句から見えない)。
         var passwordAcquisitionCancelled = 0;
 
-        // 展開中プロンプトで入力されたパスワードの redaction scope (codex P2 #3386876537)。
-        // ヘッダ可視の暗号化アーカイブ (パスワード ZIP / he=off 7z) は AsyncPasswordQuery が
-        // 平文パスワードを知る唯一の経路で、登録しないと下の generic catch がライブラリ例外
-        // 由来の詳細 (errorInfo.Details = ex.Message 等) を生ログしてしまう。
-        // 7z.dll 由来のコールバックスレッドから追加し finally (catch のログ後) で解放するため、
-        // リスト自身を lock に使う。redaction 不能な 1〜3 文字入力 (Extract は既存書庫互換で
-        // 受理) は hasUnredactablePromptedPassword 経由で catch 側のログ詳細を抑止する。
         var promptedPasswordRedactions = new List<IDisposable>();
         var hasUnredactablePromptedPassword = false;
 
-        // redaction 不能 (4 文字未満) のパスワードが scope にあるかの共通判定。
-        // 該当する catch (汎用 / 非キャンセル OCE 昇格) は例外詳細を生ログせず
-        // 型名 + HResult の要約に置換する (codex P2 #3386732834 / #3386876537 / #3390292697)。
         bool HasUnredactablePasswordInScope()
         {
             bool prompted;
@@ -1744,58 +1721,29 @@ public static class ArchiveExtractor
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            if (!DiskSpaceChecker.IsSameVolume(
+                    DiskSpaceChecker.GetVolumeKey(tempOutputPath), DiskSpaceChecker.GetVolumeKey(outputPath)))
+            {
+                if (!await DiskSpaceChecker.EnsureDiskSpaceAsync(tempOutputPath, requiredSize, parentWindow, cancellationToken))
+                    throw new OperationCanceledException(App.Text("Error.DiskSpaceCancelled"), callerToken);
+                tempPeriodicCheck = StartPeriodicCheckImpl(tempOutputPath, Math.Max(0, requiredSize), innerCts);
+            }
+
             var extractOption = new ArchiveOption { Filter = Filter.From(FilterNames) };
 
-            // パスワード保護アーカイブ対応:
-            // 7z.dll は暗号化エントリに遭遇した時点で ICryptoGetTextPassword コールバックを呼ぶ。
-            // AsyncPasswordQuery 経由で UI ダイアログに委譲する。
-            // 誤入力時は 7z.dll が同じハンドラを再度呼ぶため、attemptCount で UI に再試行表示を出す。
-            // ExtractArchive は既に Task.Run 配下で呼ばれている（ExtractArchiveAsync 参照）ので
-            // AsyncPasswordQuery の「UI スレッドから呼ぶな」制約に抵触しない。
-            //
-            // キャンセル追跡の必要性:
-            // パスワード取得が中止される条件は 2 つ:
-            //   (1) ユーザーがダイアログで Cancel を押す → ShowFromBackgroundAsync が null
-            //   (2) 再試行上限（MaxPasswordAttempts）を超過 → 自動キャンセル扱い
-            // どちらも空文字を 7z.dll に返すため EncryptionException が投げられる。
-            // 「パスワードが違います」という誤解を招く通知を回避するため、
-            // 上記いずれかが発生したことをフラグ追跡し、Save() 後に
-            // OperationCanceledException に変換する。
             var archiveName = Path.GetFileName(archivePath);
             var attemptCount = 0;
-            // passwordAcquisitionCancelled は PasswordDialog のコールバックスレッド（7z.dll 由来）から書き込まれ、
-            // reader.Save() 例外ハンドラ側のスレッドから読み取られるため、
-            // volatile 相当のメモリ可視性保証が必要。attemptCount と対称に Interlocked で扱う。
-            // 命名: 「ユーザーキャンセル」だけでなく「再試行上限超過」も 1 で表す（パスワード取得が中止された
-            //       原因を問わず追跡）。旧名 userCancelledPassword は前者だけを示唆するため改名。
-            // 宣言自体は open 時の catch フィルタから参照するため try の外にある（上記参照）。
-            //
-            // CS1628 について（レビュー bot の誤検知対策コメント）:
-            // この変数は直下のラムダ（passwordQuery）にキャプチャされるため、コンパイラによって
-            // closure クラスのフィールドに hoist される。`Interlocked.Increment(ref ...)` /
-            // `Volatile.Read(ref ...)` は closure フィールドへの ref を取るが、これは合法。
-            // CS1628 は async メソッドの ref/out パラメータを await を跨いで使う場合の制限であり、
-            // 「captured local への ref」とは別。Volatile.Read は同期 catch when フィルタ内で
-            // 使われており、await を跨ぐ可能性もない。実ビルドも 0 errors / 0 warnings。
-            //
-            // 再試行上限: 悪意あるアーカイブや構造的に誤判定されるアーカイブでの無限ダイアログループを防ぐ
             const int MaxPasswordAttempts = 3;
             var passwordQuery = new AsyncPasswordQuery(async _ =>
             {
                 var currentAttempt = System.Threading.Interlocked.Increment(ref attemptCount);
                 var isRetry = currentAttempt > 1;
 
-                // 構造解析時に検証済みのパスワード (he=on 7z) があれば初回はダイアログなしで応答する。
-                // 万一不一致なら 7z.dll が再度コールバックするので 2 回目以降は通常のダイアログに進む。
                 if (currentAttempt == 1 && knownPassword is not null)
                 {
                     return knownPassword;
                 }
 
-                // 構造解析段階でパスワード試行上限まで失敗している場合、ここで再びダイアログを
-                // 出すと「上限 3 回 + さらに 3 回」の二重プロンプトになる (codex P2 #3386575724)。
-                // 追加ダイアログなしでキャンセル扱いにする (本当に破損したアーカイブはこの
-                // コールバック自体が呼ばれずエラー表示経路に進むため影響なし)。
                 if (suppressPasswordPrompt)
                 {
                     Logger.Log("構造解析でパスワード試行上限に達しているため、追加ダイアログなしで展開を中止します", LogLevel.Warning);
@@ -1803,7 +1751,6 @@ public static class ArchiveExtractor
                     return string.Empty;
                 }
 
-                // 上限を超えたら自動キャンセル扱い（null 返しと同じ経路）
                 if (currentAttempt > MaxPasswordAttempts)
                 {
                     Logger.Log($"パスワード入力上限（{MaxPasswordAttempts}回）を超えたため展開を中止します", LogLevel.Warning);
@@ -1811,57 +1758,28 @@ public static class ArchiveExtractor
                     return string.Empty;
                 }
 
-                // cancellationToken を渡し、展開キャンセル時に PasswordDialog が画面に残らないようにする。
-                // ArchiveProcessor.PasswordDialogImpl 経由でテスト時に差し替え可能。
-                // ダイアログ表示そのものは構造解析プロンプト (ArchiveProcessor) と共有の葉ゲートで
-                // 直列化し、混在バッチでモーダルが積み重ならないようにする (codex P2 #3386575715)。
-                // ここは NativeArchiveGate 保持中なので、取得順は常に
-                // 「NativeArchiveGate → ダイアログゲート (葉)」の一方向のみ。
                 var pw = await ArchiveProcessor.PromptForExtractionPasswordAsync(
                     archiveName, isRetry, parentWindow, cancellationToken);
                 if (pw is null)
                 {
                     System.Threading.Interlocked.Exchange(ref passwordAcquisitionCancelled, 1);
-                    // 空文字を返すと AsyncPasswordQuery 側で Cancel=true にマップされる
                     return string.Empty;
                 }
-                // 入力パスワードを 7z.dll に渡す前に redaction 登録する (codex P2 #3386876537)。
-                // 誤入力でもライブラリ例外メッセージ経由でログに混入しうるため全試行を登録する。
                 lock (promptedPasswordRedactions)
                 {
                     promptedPasswordRedactions.Add(Logger.RegisterRedactionToken(pw));
                     if (!Logger.CanRedactToken(pw))
                         hasUnredactablePromptedPassword = true;
                 }
-                // 呼び出し側 (ArchiveProcessor) にも通知し、上位 catch/finally 寿命での
-                // redaction 登録と CRC 検証用パスワードの捕捉を可能にする (codex P2 #3386876542)。
                 onPasswordPrompted?.Invoke(pw);
                 return pw;
             }, cancellationToken);
 
-            // ネイティブ側（7z.dll）との連携を確実に保護するため
-            // using スコープ内で reader と progress を管理する。
-            // `new ArchiveReader` 内部で FormatFactory.From がアーカイブを排他オープンするが、
-            // 圧縮直後の自プロセスロックや Defender / Indexer の瞬間ロックで
-            // SHARING_VIOLATION (0x80070020) が出ることがあるので OpenArchiveReaderWithRetry で
-            // 指数バックオフリトライする（200ms → 400ms、計 3 回）。
-            // ネイティブ 7z.dll 直列化ゲート: ライブラリ (1llum1n4t1s.Sevenzip) の共有シングルトン
-            // SevenZipLibrary は ArchiveReader の並行動作をサポートしないため、reader の
-            // 生成 → Save → Dispose 全体を 1 スロットに直列化する（バッチ展開の IoBoundParallelism
-            // 並列実行時もネイティブ接触が重ならないよう保証）。reader 生成前に取得し、reader の
-            // using より外側で取得することで「Acquire → 使用 → Dispose」全体を覆う。
-            //
-            // スレッド固定: ゲート取得の await から復帰したスレッド上で「生成 → Save → Dispose」を
-            // 完結させる。OpenArchiveReaderWithRetry は同期メソッドで、この using ブロック内に
-            // await は 1 つも無い（ライブラリ 1.0.84 の契約はスレッドを跨いでも直列なら合法だが、
-            // await を足すと nativeGate の保持中に別の非ネイティブ処理が挟まってゲートの
-            // 保持時間が伸びるので、ここには await を置かない）。
             if (IsLzhArchivePath(archivePath))
             {
                 ExtractLzhArchiveToDirectory(
                     archivePath,
                     tempOutputPath,
-                    skipRelativePaths,
                     normalizeUnicode,
                     progressCallback,
                     cancellationToken);
@@ -1869,22 +1787,15 @@ public static class ArchiveExtractor
             else
             {
                 using var nativeGate = await NativeArchiveGate.EnterAsync(cancellationToken);
-                using var reader = OpenArchiveReaderWithRetry(archivePath, passwordQuery, extractOption, cancellationToken);
+                using var reader = OpenArchiveReaderWithRetry(archivePath, passwordQuery, extractOption, containerFormat, cancellationToken);
                 Logger.Log($"一時ディレクトリへの展開処理開始: {archivePath} -> {tempOutputPath}");
 
-                // Zip Slip / Windows パス別名プリチェック。ライブラリ側フィルタより先に全件を
-                // 検査し、無視対象を装った危険なエントリでも安全境界を迂回させない。
                 ValidateArchiveEntryPaths(
                     reader.Items.Select(static item => item.FullName),
                     tempOutputPath,
                     normalizeUnicode,
                     cancellationToken);
 
-                // 進捗コールバックの有無に関わらず CancellableProgress<Report> を介して
-                // reader.Save() に cancellationToken を接続する。旧実装は progressCallback が
-                // null のとき `reader.Save(tempOutputPath)` を直接呼んでいたため、
-                // DiskSpaceChecker の定期チェック等で extractCts.Cancel() が発火しても
-                // ネイティブ展開処理がキャンセルを受け取らず走り続ける問題があった。
                 var throttler = progressCallback != null ? new ProgressThrottler() : null;
                 using var progress = new CancellableProgress<Report>(report =>
                 {
@@ -1900,101 +1811,54 @@ public static class ArchiveExtractor
                 }
                 catch (EncryptionException) when (System.Threading.Volatile.Read(ref passwordAcquisitionCancelled) == 1)
                 {
-                    // ユーザーがパスワードダイアログで Cancel を押した結果、または再試行上限超過で
-                    // 自動キャンセルされた結果としての EncryptionException。
-                    // 「パスワードが違います」ではなく通常のキャンセル扱いにする。
-                    // Volatile.Read で別スレッドの書き込みを確実に可視化する。
                     Logger.Log("パスワード入力がキャンセルされたため展開を中止します");
-                    // cancellationToken を OCE に紐付ける。CT が既にキャンセル済みの場合は
-                    // 呼び出し元の Task が TaskStatus.Canceled に正しく遷移する。
-                    // CT が未キャンセル（純粋にユーザーがダイアログ Cancel を押しただけ）でも
-                    // OCE.CancellationToken プロパティに記録されるため診断情報が向上する。
                     throw CreatePasswordCancelledOce(cancellationToken);
                 }
 
-                // キャンセルされていたらここで一度だけスロー（コールバック内ではスローしない）
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // Terminate で 100% を保証（Ice アプリケーションの実装パターンに準拠）
                 progressCallback?.Invoke(new ProgressInfo(100, ""));
 
-                // ネイティブ側のコールバック完了を確実に保証
                 NativeInteropHelper.KeepAliveCallbacks(progress, progressCallback);
 
-                // reader自体の生存も保証
                 NativeInteropHelper.KeepAliveCallbacks(reader);
-            }
-
-            // スキップ対象ファイルを一時ディレクトリから削除（移動前に除外）。
-            // 攻撃者制御のエントリ名 `../foo` などで tempOutputPath 外のファイルを削除されないよう
-            // TryResolveSafeEntryPath で境界内に収まっているかを必ず検証する。
-            if (skipRelativePaths is { Count: > 0 })
-            {
-                Logger.Log($"スキップ対象の {skipRelativePaths.Count} ファイルを一時ディレクトリから除外");
-                // ループ外で 1 回だけ正規化してから繰り返し境界チェックする
-                var normalizedSkipBase = NormalizeBaseDirectory(tempOutputPath);
-                foreach (var relativePath in skipRelativePaths)
-                {
-                    if (!TryResolveExistingEntryPathFromNormalized(
-                            normalizedSkipBase, relativePath, out var tempFilePath, normalizeUnicode))
-                    {
-                        Logger.Log($"スキップ対象の展開実体を解決できませんでした: {relativePath}", LogLevel.Warning);
-                        continue;
-                    }
-                    if (File.Exists(tempFilePath))
-                    {
-                        try
-                        {
-                            File.Delete(tempFilePath);
-                            Logger.Log($"スキップ: {relativePath}");
-                        }
-                        catch (Exception ex)
-                        {
-                            Logger.Log($"スキップファイルの削除に失敗: {relativePath}, {ex.Message}");
-                        }
-                    }
-                }
             }
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            // 通常展開も、原本の退避や最終出力への公開より先に一時ツリー全体を検査する。
-            // 衝突処理と同じ列挙境界を使い、通常経路では全パスの一覧を保持しない。
-            foreach (var _ in EnumerateExtractionEntriesSafely(tempOutputPath, cancellationToken))
-            {
-            }
+            var (stagedDirectories, stagedFiles) = EnumerateExtractionTreeSafely(tempOutputPath, cancellationToken);
 
-            // 最終的な展開先への移動処理（原子性のため既存は削除せず退避し、移動成功後にバックアップを削除）
             Logger.Log($"一時ディレクトリから最終展開先へ移動します: {tempOutputPath} -> {outputPath}");
-            var backupPaths = PrepareExistingTargetsForOverwrite(
-                overwriteCheckPaths, outputPath, cancellationToken);
+            if (ShouldShowOverwriteDialog(outputPath, overwriteCheckPaths))
+                throw new InvalidOperationException(App.Text("Error.PreparationFailed"));
 
-            if (!Directory.Exists(outputPath))
-            {
-                Directory.CreateDirectory(outputPath);
-            }
-
-            Logger.Log("一時ディレクトリの内容を最終展開先に移動します");
-
+            var placed = new List<string>();
+            var createdDirectories = new List<string>();
             try
             {
-                MoveDirectoryContents(tempOutputPath, outputPath);
+                BeforePublishForTest?.Invoke(outputPath);
+                if (!Directory.Exists(outputPath))
+                {
+                    Directory.CreateDirectory(outputPath);
+                    createdDirectories.Add(outputPath);
+                }
+
+                Logger.Log("一時ディレクトリの内容を最終展開先に移動します");
+                MoveDirectoryContents(tempOutputPath, outputPath, stagedDirectories, stagedFiles, placed, createdDirectories);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
             {
                 Logger.Log($"一時ディレクトリの内容移動に失敗しました: {ex.Message}");
-                // 退避済みの原本を元の場所へ戻す（原子性の完成）。退避だけで復元しないと、
-                // 失敗時に原本が .Lhamiel_backup_<guid> に退避されたまま宛先が空/部分になり、
-                // ユーザーは「失敗＝元のまま」と誤認したまま原本を失う。
-                RestoreFromBackup(backupPaths, outputPath);
+                RemovePlaced(placed, createdDirectories);
                 throw new InvalidOperationException(App.Text("Error.MoveFailed"), ex);
             }
 
-            // 移動成功後のみバックアップを削除（原子性の完了）
-            DiscardBackups(backupPaths, outputPath);
-
             Logger.Log($"アーカイブ展開完了: {archivePath} -> {outputPath}");
 
+        }
+        catch (OperationCanceledException) when (!callerToken.IsCancellationRequested && tempPeriodicCheck?.ShortageDetected == true)
+        {
+            throw CreateDiskFullException();
         }
         catch (Exception ex) when ((ex is EncryptionException or SevenZipException
                 || (ex is OperationCanceledException { InnerException: null } libraryOce
@@ -2002,85 +1866,25 @@ public static class ArchiveExtractor
                     && !cancellationToken.IsCancellationRequested))
             && System.Threading.Volatile.Read(ref passwordAcquisitionCancelled) == 1)
         {
-            // パスワード取得が中止された (ダイアログキャンセル / 再試行上限 / 構造解析上限による
-            // 抑止 codex P2 #3386575724) 結果の失敗。reader.Save 周りの EncryptionException catch は
-            // open 時 (he=on はヘッダ復号のため open 中にパスワードコールバックが走る) を覆わない。
-            // open 時のキャンセルは CryptoGetTextPassword が SevenZipCode.Cancel を返すだけで
-            // cb.Exceptions に記録されない。1llum1n4t1s.Sevenzip 1.0.93 以前はこれを
-            // SevenZipException (IsNotArc) として、1.0.94 以降は内部例外なしの
-            // OperationCanceledException として通知する (どちらも EncryptionException ではない)。
-            // フラグが立っている = この失敗は中止に起因するので、種別を問わずパスワード中止の
-            // マーカー付きキャンセルへ変換し、上位 (ArchiveProcessor) の判定を版に依存させない。
-            // 既にマーカー付きの OCE (reader.Save 周りで変換済み) と、利用者の CT による
-            // 本物のキャンセルは対象外にして下の OCE catch へ流す。一時ディレクトリは finally が掃除する。
             Logger.Log("パスワード取得が中止されたため展開を中止します");
             throw CreatePasswordCancelledOce(cancellationToken);
         }
         catch (OperationCanceledException oce) when (!cancellationToken.IsCancellationRequested && oce.InnerException is not null)
         {
-            // ユーザー主導でないキャンセル。ライブラリ (1llum1n4t1s.Sevenzip 1.0.73) が I/O 失敗
-            // (ディスク満杯・デバイス切断等) を OperationCanceledException で包んで返す経路があり、
-            // これをキャンセル扱いすると本当の失敗が握り潰される。一時ディレクトリを掃除した上で
-            // 内側の実例外を昇格させてエラーとして処理する（修正済みライブラリでは
-            // SevenZipException で返るためこの経路には入らない）。
-            // redaction 不能な短パスワードが scope にあるときは InnerException.Message を
-            // 生ログしない (codex P2 #3390292697、汎用 catch と同じ契約)。
             if (!HasUnredactablePasswordInScope())
                 Logger.Log($"非キャンセル要因の中断を検出、内部例外へ昇格: {oce.InnerException.Message}");
             else
                 Logger.Log($"非キャンセル要因の中断を検出、内部例外へ昇格 (パスワード付き・詳細抑止): {oce.InnerException.GetType().Name} (HResult=0x{oce.InnerException.HResult:X8})");
-            try
-            {
-                if (Directory.Exists(tempOutputPath))
-                {
-                    TempCleanup.DeleteDirectorySafely(tempOutputPath);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-            {
-                Logger.Log($"中断時の一時ディレクトリ削除に失敗しました: {tempOutputPath}, {ex.Message}", LogLevel.Warning);
-            }
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(oce.InnerException);
+            ExceptionDispatchInfo.Throw(oce.InnerException);
         }
         catch (OperationCanceledException)
         {
-            Logger.Log($"展開処理がキャンセルされました。一時ディレクトリを削除: {tempOutputPath}");
-
-            try
-            {
-                if (Directory.Exists(tempOutputPath))
-                {
-                    RemoveReadOnlyAttributes(tempOutputPath);
-                    Directory.Delete(tempOutputPath, true);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-            {
-                Logger.Log($"キャンセル時の一時ディレクトリ削除に失敗しました: {tempOutputPath}, {ex.Message}", LogLevel.Warning);
-            }
+            Logger.Log("展開処理がキャンセルされました");
             throw;
         }
         catch (Exception ex)
         {
-            // 一時ディレクトリのクリーンアップ
-            try
-            {
-                if (Directory.Exists(tempOutputPath))
-                {
-                    RemoveReadOnlyAttributes(tempOutputPath);
-                    Directory.Delete(tempOutputPath, true);
-                }
-            }
-            catch (Exception cleanupEx)
-            {
-                Logger.Log($"エラー発生時の一時ディレクトリ削除に失敗しました: {tempOutputPath}, {cleanupEx.Message}", LogLevel.Warning);
-            }
-
             var errorInfo = ArchiveErrorHandler.AnalyzeError(ex, archivePath, outputPath);
-            // 1〜3 文字のパスワード (knownPassword / 展開中プロンプト入力) は Logger redaction
-            // (4 文字下限) の対象外のため、ライブラリ例外由来の詳細 (errorInfo.Details =
-            // ex.Message 等) を生ログしない (codex P2 #3386732834 / #3386876537)。
-            // redaction 可能なら従来どおり (ログ側でマスクされる)。
             if (!HasUnredactablePasswordInScope())
             {
                 Logger.Log($"アーカイブ展開でエラーが発生しました: {errorInfo.Message}");
@@ -2095,33 +1899,20 @@ public static class ArchiveExtractor
         }
         finally
         {
-            // TEMP ドライブ監視を停止（開始していない場合は no-op）
             tempPeriodicCheck?.Dispose();
 
-            // 一時展開ディレクトリを確実に掃除する。CreateExtractionTempDirectory は temp を
-            // outputPath と同一ボリューム（その親 = outputPath の親ディレクトリ）に作るため、
-            // 成功時に MoveDirectoryContents で中身を移しても空の temp ディレクトリが残る。
-            // これを放置すると出力先に `<prefix>Extract<guid>` の空フォルダが溜まる（バッチ展開時は
-            // 出力ディレクトリ直下に展開数だけ残る）。成功・失敗・キャンセルいずれの経路でも
-            // ここで best-effort 削除する（エラー/キャンセル経路の catch が先に削除済みなら no-op）。
             try
             {
                 if (Directory.Exists(tempOutputPath))
-                {
-                    RemoveReadOnlyAttributes(tempOutputPath);
-                    Directory.Delete(tempOutputPath, true);
-                }
+                    TempCleanup.DeleteDirectorySafely(tempOutputPath);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            catch (Exception ex)
             {
                 Logger.Log($"一時展開ディレクトリの最終掃除に失敗しました（手動削除可能）: {tempOutputPath}, {ex.Message}", LogLevel.Warning);
             }
             if (!Directory.Exists(tempOutputPath))
                 TempCleanup.UnregisterTrackedDirectory(tempOutputPath);
 
-            // 展開中プロンプト入力パスワードの redaction を解放する。finally は同レベル catch の
-            // ログ出力後に走るため、ここのエラーログはマスク済みで出力されている。呼び出し元
-            // (ArchiveProcessor) の catch は onPasswordPrompted 経由で登録された自前の scope が守る。
             lock (promptedPasswordRedactions)
             {
                 foreach (var scope in promptedPasswordRedactions)
@@ -2133,79 +1924,39 @@ public static class ArchiveExtractor
 
 
     /// <summary>
-    /// 上書き対象をバックアップへ退避し、途中で失敗またはキャンセルされた場合は
-    /// このフェーズで作成したバックアップをすべて元へ戻す。
-    /// </summary>
-    internal static List<(string Original, string Backup)> PrepareExistingTargetsForOverwrite(
-        IReadOnlyList<string>? overwriteCheckPaths,
-        string outputPath,
-        CancellationToken cancellationToken)
-    {
-        var backupPaths = new List<(string Original, string Backup)>();
-        try
-        {
-            if (overwriteCheckPaths is not null)
-            {
-                // 親フォルダ直下展開時: 実際に上書きされるパスのみ退避（outputPathは退避しない）
-                foreach (var path in overwriteCheckPaths)
-                {
-                    var moved = MoveExistingToBackup(path, backupPaths, outputPath);
-                    if (moved)
-                        cancellationToken.ThrowIfCancellationRequested();
-                }
-            }
-            else
-            {
-                // 複数ルート等でoutputPathを新規作成する場合: outputPathを退避してから作成
-                MoveExistingToBackup(outputPath, backupPaths, outputPath);
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
-            return backupPaths;
-        }
-        catch (OperationCanceledException)
-        {
-            // 退避直後にキャンセルされた場合も原本を通常パスへ戻す。
-            RestoreFromBackup(backupPaths, outputPath);
-            throw;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-        {
-            Logger.Log($"既存対象の退避に失敗しました: {ex.Message}");
-            // 退避を途中まで行った分を元へ戻してから中止する（一部だけ退避された
-            // 状態で放置すると、その原本が .Lhamiel_backup_<guid> に残ったまま消える）。
-            RestoreFromBackup(backupPaths, outputPath);
-            throw new InvalidOperationException(App.Text("Error.PreparationFailed"), ex);
-        }
-    }
-
-
-    /// <summary>
     /// 既存のファイルまたはディレクトリを退避用バックアップパスへ移動する（原子性のため削除せず移動）
     /// </summary>
     /// <param name="path">退避対象のパス（ファイルまたはディレクトリ）</param>
     /// <param name="backups">退避元と退避先のペアを追加するリスト</param>
     /// <param name="outputRoot">利用者が指定した最終出力ルート（配下の既存リンクを検査する境界）</param>
-    /// <returns>退避を行った場合はtrue、対象が存在しなかった場合はfalse</returns>
-    private static bool MoveExistingToBackup(string path, List<(string Original, string Backup)> backups, string outputRoot)
+    private static void MoveExistingToBackup(string path, List<(string Original, string Backup)> backups, string outputRoot)
     {
         ValidateExtractionDestinationPath(outputRoot, path);
         var isDirectory = Directory.Exists(path);
         if (!isDirectory && !File.Exists(path))
-            return false;
+            return;
 
         var backupPath = path + ".Lhamiel_backup_" + Guid.NewGuid().ToString("N");
-        if (isDirectory)
+        Logger.Log($"既存の項目を退避します: {path} -> {backupPath}");
+        try
         {
-            RemoveReadOnlyAttributes(path);
-            MoveWithRetry(() => Directory.Move(path, backupPath), path);
+            if (isDirectory)
+            {
+                RemoveReadOnlyAttributes(path);
+                MoveWithRetry(() => Directory.Move(path, backupPath), path);
+            }
+            else
+            {
+                MoveWithRetry(() => File.Move(path, backupPath), path);
+            }
         }
-        else
+        catch when (Path.Exists(backupPath))
         {
-            MoveWithRetry(() => File.Move(path, backupPath), path);
+            backups.Add((path, backupPath));
+            throw;
         }
         backups.Add((path, backupPath));
-        return true;
+        AfterBackupForTest?.Invoke(path);
     }
 
     /// <summary>
@@ -2231,66 +1982,105 @@ public static class ArchiveExtractor
     /// 退避だけ実装して復元が無いと、上書き展開が移動段でコケたとき原本が
     /// <c>.Lhamiel_backup_&lt;guid&gt;</c> サイドファイルに退避されたまま宛先が空/部分になり、
     /// ユーザーは「失敗＝元のまま」と誤認したまま原本を失う（実質データ損失）。
-    /// 圧縮側（<c>ArchiveProcessor</c> の atomic swap）と同様に「移動先の残骸を除去 →
-    /// バックアップを元へ戻す」best-effort 復元を行う。復元できなかったバックアップは
-    /// 削除せず保持し、手動復旧の余地を残す。
+    /// 今回置いたもの（<paramref name="placed"/>）と作ったフォルダーだけを取り除いてからバックアップを戻す。
+    /// 他のプロセスが作ったものは消さない。復元できなかったバックアップは保持し、手動復旧の余地を残す。
     /// </summary>
-    private static void RestoreFromBackup(List<(string Original, string Backup)> backups, string outputRoot)
+    /// <returns>元へ戻せず残した退避物のパス。</returns>
+    private static List<string> RestoreFromBackup(
+        List<(string Original, string Backup)> backups,
+        string outputRoot,
+        IReadOnlyList<string>? placed = null,
+        IReadOnlyList<string>? createdDirectories = null)
     {
-        // LIFO (登録逆順) で復元する。バックアップ作成は親 → 子の順で登録される可能性があり
-        // (例: `a/`, `a/b/`, `a/b/c.txt` を退避すると Move 時にこの順序で entries が積まれる)、
-        // 戻すときは逆順 (子 → 親) で処理しないと、親ディレクトリ復元時にまだ残っている
-        // 子側の残骸と衝突する。ファイルシステム操作のロールバックは常に LIFO 順で行うのが
-        // 堅牢な実践 (gemini レビュー指摘)。
+        RemovePlaced(placed ?? [], createdDirectories ?? []);
+        var retained = new List<string>();
+
         for (var index = backups.Count - 1; index >= 0; index--)
         {
             var (original, backup) = backups[index];
             try
             {
                 ValidateExtractionDestinationPath(outputRoot, original);
-                // 移動段で original 側へ書き込まれた残骸を先に除去してから戻す
-                // （残骸が残っていると Directory.Move/File.Move が失敗するため）。
-                // ファイル残骸・ディレクトリ残骸とも read-only 属性を先に解除する。
-                // 展開で MotW 由来 read-only ファイルが original へ移動済みのケースでは、
-                // 属性を解除せず File.Delete すると UnauthorizedAccessException で残骸が残り、
-                // 直後の File.Exists(original) が true のままバックアップ復元を見送ってしまう
-                // （上書き失敗時に原本を失う実質データ損失、codex P2 #3389... 指摘）。
-                try
-                {
-                    if (File.Exists(original))
-                    {
-                        RemoveReadOnlyAttributes(original);
-                        File.Delete(original);
-                    }
-                    else if (Directory.Exists(original))
-                    {
-                        RemoveReadOnlyAttributes(original);
-                        Directory.Delete(original, true);
-                    }
-                }
-                catch (Exception residueEx) when (residueEx is IOException or UnauthorizedAccessException or SecurityException)
-                {
-                    Logger.Log($"復元前の残骸除去に失敗しました: {original} ({residueEx.Message})", LogLevel.Warning);
-                }
 
-                // 残骸を除去できたときだけ復元する（残骸が残ったまま move すると失敗するため）。
-                if (!File.Exists(original) && !Directory.Exists(original))
+                if (!Path.Exists(original))
                 {
-                    if (Directory.Exists(backup))
-                        MoveWithRetry(() => Directory.Move(backup, original), backup);
-                    else if (File.Exists(backup))
-                        MoveWithRetry(() => File.Move(backup, original), backup);
-                    Logger.Log($"バックアップから復元しました: {backup} -> {original}");
+                    var isDirectory = Directory.Exists(backup);
+                    if (isDirectory || File.Exists(backup))
+                    {
+                        if (isDirectory)
+                            MoveWithRetry(() => Directory.Move(backup, original), backup);
+                        else
+                            MoveWithRetry(() => File.Move(backup, original), backup);
+                        Logger.Log($"バックアップから復元しました: {backup} -> {original}");
+                    }
+                    else
+                    {
+                        retained.Add(backup);
+                        Logger.Log($"バックアップが見つからず復元できませんでした: {backup} -> {original}", LogLevel.Warning);
+                    }
                 }
                 else
                 {
-                    Logger.Log($"残骸を除去できず復元を見送りました（バックアップは保持）: {backup}", LogLevel.Warning);
+                    retained.Add(backup);
+                    Logger.Log($"元の場所に別の項目があるため復元を見送りました（バックアップは保持）: {backup}", LogLevel.Warning);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
             {
+                if (ex is not SecurityException && Path.Exists(original) && !Path.Exists(backup))
+                {
+                    Logger.Log($"バックアップから復元しました（例外の後に確認）: {backup} -> {original} ({ex.Message})", LogLevel.Warning);
+                    continue;
+                }
+                retained.Add(backup);
                 Logger.Log($"バックアップからの復元に失敗しました（手動復旧可能）: {backup} -> {original} ({ex.Message})", LogLevel.Warning);
             }
+        }
+
+        return retained;
+    }
+
+    /// <summary>
+    /// ロールバックで、今回置いたファイルと、今回作って空になったフォルダーを取り除く。
+    /// フォルダーは再帰削除しない（他のプロセスが中に作ったものを消さないため）。
+    /// </summary>
+    private static void RemovePlaced(IReadOnlyList<string> placed, IReadOnlyList<string> createdDirectories)
+    {
+        static void TryRemove(string path, Action remove)
+        {
+            try
+            {
+                LockedFileRetryPolicy.Execute(remove, path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                Logger.Log($"復元前の残骸除去に失敗しました: {path} ({ex.Message})", LogLevel.Warning);
+            }
+        }
+
+        for (var index = placed.Count - 1; index >= 0; index--)
+        {
+            var path = placed[index];
+            TryRemove(path, () =>
+            {
+                if (!File.Exists(path))
+                    return;
+                RemoveReadOnlyAttributes(path);
+                File.Delete(path);
+            });
+        }
+
+        for (var index = createdDirectories.Count - 1; index >= 0; index--)
+        {
+            var path = createdDirectories[index];
+            TryRemove(path, () =>
+            {
+                var directory = new DirectoryInfo(path);
+                if (!directory.Exists || directory.EnumerateFileSystemInfos().Any())
+                    return;
+                directory.Attributes &= ~FileAttributes.ReadOnly;
+                directory.Delete();
+            });
         }
     }
 
@@ -2332,7 +2122,6 @@ public static class ArchiveExtractor
     {
         if (!dirInfo.Exists) return;
 
-        // スタックベースの反復処理（深い階層でのスタックオーバーフロー防止）
         var stack = new Stack<DirectoryInfo>();
         stack.Push(dirInfo);
 
@@ -2342,9 +2131,7 @@ public static class ArchiveExtractor
 
             try
             {
-                // ジャンクション／シンボリックリンクの属性変更や列挙はリンク先へ作用しうる。
-                // リンク自体の削除は Directory.Delete が非再帰で扱うため、ここでは触れずに飛ばす。
-                if (currentDir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                if (ArchiveCompressor.IsExcludedReparseEntry(currentDir.FullName, currentDir.Attributes, File.GetAttributes))
                     continue;
                 if (currentDir.Attributes.HasFlag(FileAttributes.ReadOnly))
                     currentDir.Attributes &= ~FileAttributes.ReadOnly;
@@ -2360,7 +2147,7 @@ public static class ArchiveExtractor
                 {
                     try
                     {
-                        if (file.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        if (ArchiveCompressor.IsExcludedReparseEntry(file.FullName, file.Attributes, File.GetAttributes))
                             continue;
                         if (file.Attributes.HasFlag(FileAttributes.ReadOnly))
                             file.Attributes &= ~FileAttributes.ReadOnly;
@@ -2380,7 +2167,7 @@ public static class ArchiveExtractor
             {
                 foreach (var subDir in currentDir.GetDirectories())
                 {
-                    if (!subDir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    if (!ArchiveCompressor.IsExcludedReparseEntry(subDir.FullName, subDir.Attributes, File.GetAttributes))
                         stack.Push(subDir);
                 }
             }
@@ -2391,3 +2178,6 @@ public static class ArchiveExtractor
         }
     }
 }
+
+/// <summary>危険なエントリ名の拒否。書庫の破損とは区別して分類する。</summary>
+internal sealed class UnsafeArchiveEntryException(string message) : InvalidOperationException(message);

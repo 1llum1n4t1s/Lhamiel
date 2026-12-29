@@ -13,8 +13,6 @@ public sealed class TaskbarIdentityTests : IDisposable
             Directory.Delete(_directory, true);
     }
 
-    // ── Resolve ──
-
     [Fact]
     public void Resolve_ProcessAlreadyHasIdentity_UsesIt()
     {
@@ -36,8 +34,6 @@ public sealed class TaskbarIdentityTests : IDisposable
             TaskbarIdentity.Resolve(null, executable, [directory]));
     }
 
-    // ── ReadExternalDirectories（Windows に登録されたパッケージの外部配置先を読むネイティブ呼び出し。読み取りのみ） ──
-
     [Fact]
     public void ReadExternalDirectories_ReturnsFullyQualifiedDirectoriesThatResolveToPackagedIdentity()
     {
@@ -49,8 +45,6 @@ public sealed class TaskbarIdentityTests : IDisposable
             TaskbarIdentity.GetAppId(Path.Combine(directory, "Lhamiel.exe"))));
         TestContext.Current.TestOutputHelper!.WriteLine($"Windows から取得した外部配置先: {string.Join(", ", directories)}");
     }
-
-    // ── ショートカットの識別子の移行（ShortcutCreator.MigrateShortcutIdentity） ──
 
     private string CreateShortcutWithUnpackagedIdentity(string executable)
     {

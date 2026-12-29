@@ -9,7 +9,6 @@ $helperDirectories = @(
 if (@($helperDirectories).Count -ne 1) { throw 'Expected exactly one R2 helper directory.' }
 $helpers = @($helperDirectories)[0]
 $core = Join-Path $helpers 'R2Transfer.Core.cs'
-# 既存データ・リンクへ書かず、各検証は新規の明示した外部ディレクトリで実行する。
 if (![IO.Path]::IsPathFullyQualified($WorkRoot) -or (Test-Path -LiteralPath $WorkRoot)) { throw 'WorkRoot must be an unused absolute path.' }
 for ($ancestor = Split-Path -Parent $WorkRoot; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
     if ((Test-Path -LiteralPath $ancestor) -and (Get-Item -LiteralPath $ancestor -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw 'WorkRoot has a linked ancestor.' }
@@ -33,7 +32,6 @@ $identity = @{ AccountId = [Kagayoi.R2.Tests.Probe]::Account; Bucket = [Kagayoi.
 $published = Publish-R2Object -AccountId $identity.AccountId -Bucket $identity.Bucket -FilePath (Join-Path $inputDirectory 'first.txt') -Immutable -AccessKeyId $identity.AccessKeyId -SecretAccessKey $identity.SecretAccessKey
 [Kagayoi.R2.Tests.Probe]::Check(($published.Changed -and $published.Size -eq 5), 'PowerShell Publish-R2Object result')
 if ($hasArtifact) {
-# Set-Locationと.NET process cwdを意図的に分け、PS利用者の現在位置で相対pathを解決する。
 $savedLocation = Get-Location
 try {
 Set-Location -LiteralPath $WorkRoot
@@ -63,7 +61,6 @@ $driveArtifact = Publish-R2Artifact @identity -Path 'input/**/*'
 $driveRestored = Receive-R2Artifact @identity -Destination 'restored-drive'
 [Kagayoi.R2.Tests.Probe]::Check(($driveRestored.Destination -eq (Join-Path $WorkRoot 'restored-drive')), 'filesystem PSDrive relative destination')
 [Kagayoi.R2.Tests.Probe]::AssertRestored($driveRestored.Destination)
-# Variable providerは全OSで存在する。最後のFS位置へ相対入力を転送しない。
 Set-Location Variable:
 $requestsBefore = [Kagayoi.R2.Tests.Probe]::Current.Requests.Count
 $nonFsRejected = $false
@@ -84,7 +81,6 @@ $absoluteRestored = Receive-R2Artifact @identity -Destination (Join-Path $WorkRo
 [Kagayoi.R2.Tests.Probe]::AssertRestored($absoluteRestored.Destination)
 } finally { Set-Location -LiteralPath $savedLocation.Path }
 }
-# API token を明示した経路では、無関係な AWS 環境変数を採用しない。
 [Kagayoi.R2.Tests.Probe]::Reset()
 [Kagayoi.R2.Tests.Probe]::Current.ExpectedAccess = '11111111111111111111111111111111'
 $savedAccess = $env:AWS_ACCESS_KEY_ID
@@ -100,7 +96,6 @@ $partialRejected = $false
 try { Publish-R2Object -AccountId $identity.AccountId -Bucket $identity.Bucket -FilePath (Join-Path $inputDirectory 'first.txt') -AccessKeyId $identity.AccessKeyId | Out-Null }
 catch { $partialRejected = $_.Exception.Message.Contains('code=invalid-input') }
 [Kagayoi.R2.Tests.Probe]::Check(($partialRejected -and [Kagayoi.R2.Tests.Probe]::Current.Requests.Count -eq 0), 'partial explicit credentials rejected before network')
-# リンクの祖先も拒否する。リンクは利用者が指定した検証出力内にのみ作成し、追跡して残す。
 $link = Join-Path $WorkRoot 'linked-input'
 $linkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
 New-Item -ItemType $linkType -Path $link -Target $inputDirectory | Out-Null
@@ -110,7 +105,6 @@ try {
     else { [Kagayoi.R2.Transfer]::AssertNoLinks((Join-Path $link 'first.txt')) }
 } catch { $linkRejected = $_.Exception.Message.Contains('code=link-rejected') }
 [Kagayoi.R2.Tests.Probe]::Check($linkRejected, 'linked ancestor rejected')
-# 版が異なる同名型は再利用しない。実型はそのまま、異なるsourceを持つコピーの入口で拒否を検証。
 $conflict = Join-Path $WorkRoot 'conflict'
 [void][IO.Directory]::CreateDirectory($conflict)
 Copy-Item -LiteralPath (Join-Path $helpers 'R2Distribution.Common.ps1') -Destination $conflict

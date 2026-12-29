@@ -5,7 +5,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <!-- リンクする OutputPathIdentity.cs が LibraryImport を使い、生成コードが unsafe になるため本体と同じく許可する。 -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GateSourceDir Condition="'$(GateSourceDir)' == ''">../../src/Lhamiel/Util</GateSourceDir>
     <RegistrySource Condition="'$(RegistrySource)' == ''">../../src/Lhamiel/Util/CompressionOutputRegistry.cs</RegistrySource>

@@ -4,17 +4,15 @@
     <ResourceInclude Source="avares://Lhamiel/Resources/Locales/en_US.axaml"/>
   </ResourceDictionary.MergedDictionaries>
 
-  <!-- Window Titles -->
   <x:String x:Key="Text.Error.DirectoryLinkCompressionOutput" xml:space="preserve">Tujuan kompresi merupakan tautan ke folder dan tidak dapat ditimpa: {0}</x:String>
+  <x:String x:Key="Text.Error.OutputReplacesSource" xml:space="preserve">Hasil kompresi tumpang tindih dengan item yang dikompresi dan tidak dapat ditimpa. Pilih tujuan lain: {0}</x:String>
   <x:String x:Key="Text.Progress.TargetCount" xml:space="preserve">{0} item</x:String>
   <x:String x:Key="Text.Progress.CancelAll" xml:space="preserve">Batalkan semua</x:String>
   <x:String x:Key="Text.Progress.Title" xml:space="preserve">Memproses...</x:String>
 
-  <!-- Drop Zone -->
   <x:String x:Key="Text.DropZone.Message" xml:space="preserve">Letakkan berkas di sini untuk mengompresi atau mengekstrak</x:String>
   <x:String x:Key="Text.DropZone.Footer" xml:space="preserve">Seret &amp; letakkan berkas ke jendela ini untuk mengompresi atau mengekstrak</x:String>
 
-  <!-- Settings Tabs -->
   <x:String x:Key="Text.Settings.Tab.General" xml:space="preserve">Umum</x:String>
   <x:String x:Key="Text.Settings.Tab.Extraction" xml:space="preserve">Ekstraksi</x:String>
   <x:String x:Key="Text.Settings.Tab.Compression" xml:space="preserve">Kompresi</x:String>
@@ -27,7 +25,6 @@
   <x:String x:Key="Text.Sidebar.Association" xml:space="preserve">Asosiasi</x:String>
   <x:String x:Key="Text.Sidebar.Version" xml:space="preserve">Versi</x:String>
 
-  <!-- General Settings -->
   <x:String x:Key="Text.Settings.Theme.Header" xml:space="preserve">Tema</x:String>
   <x:String x:Key="Text.Settings.Theme.Tooltip" xml:space="preserve">Ganti tema aplikasi</x:String>
   <x:String x:Key="Text.Settings.Theme.System" xml:space="preserve">Sistem (Ikuti OS)</x:String>
@@ -50,7 +47,6 @@
   <x:String x:Key="Text.Settings.ContextMenu.EnableCompression" xml:space="preserve">Tampilkan “Kompres dengan Lhamiel”</x:String>
   <x:String x:Key="Text.Settings.Language.Header" xml:space="preserve">Bahasa</x:String>
 
-  <!-- Output Settings (shared) -->
   <x:String x:Key="Text.Settings.Output.Header" xml:space="preserve">Direktori Keluaran</x:String>
   <x:String x:Key="Text.Settings.Output.SameDirectory" xml:space="preserve">Keluarkan ke direktori yang sama dengan berkas sumber</x:String>
   <x:String x:Key="Text.Settings.Output.SpecifyDirectory" xml:space="preserve">Tentukan direktori</x:String>
@@ -58,12 +54,10 @@
   <x:String x:Key="Text.Settings.Output.BrowseExtraction" xml:space="preserve">Pilih folder ekstraksi</x:String>
   <x:String x:Key="Text.Settings.Output.BrowseCompression" xml:space="preserve">Pilih folder kompresi</x:String>
 
-  <!-- Extraction Settings -->
   <x:String x:Key="Text.Settings.Extraction.OpenFolder" xml:space="preserve">Buka folder tujuan setelah ekstraksi</x:String>
   <x:String x:Key="Text.Settings.Extraction.OptionHeader" xml:space="preserve">Opsi Ekstraksi</x:String>
   <x:String x:Key="Text.Settings.Extraction.CreateFolder" xml:space="preserve">Buat folder dengan nama arsip</x:String>
 
-  <!-- Compression Settings -->
   <x:String x:Key="Text.Settings.Compression.OpenFolder" xml:space="preserve">Buka folder tujuan setelah kompresi</x:String>
   <x:String x:Key="Text.Settings.Compression.OptionHeader" xml:space="preserve">Opsi Kompresi</x:String>
   <x:String x:Key="Text.Settings.Compression.MergeOption" xml:space="preserve">Kompres beberapa berkas menjadi satu arsip</x:String>
@@ -97,7 +91,6 @@
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Invalid" xml:space="preserve">Masukkan satu nama berkas sederhana per baris. Jalur, karakter pengganti, dan nama cadangan tidak diizinkan.</x:String>
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Notice" xml:space="preserve">Daftar nama ini adalah pengaturan global Lhamiel. Ini menentukan berkas yang dicari, bukan isi aturan pengecualian.</x:String>
 
-  <!-- Compression Level Names -->
   <x:String x:Key="Text.CompressionLevel.None" xml:space="preserve">Tanpa Kompresi</x:String>
   <x:String x:Key="Text.CompressionLevel.Fastest" xml:space="preserve">Tercepat</x:String>
   <x:String x:Key="Text.CompressionLevel.Fast" xml:space="preserve">Cepat</x:String>
@@ -105,7 +98,6 @@
   <x:String x:Key="Text.CompressionLevel.Maximum" xml:space="preserve">Maksimum</x:String>
   <x:String x:Key="Text.CompressionLevel.Ultra" xml:space="preserve">Ultra</x:String>
 
-  <!-- Association Settings -->
   <x:String x:Key="Text.Settings.Association.SelectAll" xml:space="preserve">Pilih Semua</x:String>
   <x:String x:Key="Text.Settings.Association.DeselectAll" xml:space="preserve">Batalkan Semua Pilihan</x:String>
   <x:String x:Key="Text.Settings.Association.IconHeader" xml:space="preserve">Ikon berkas</x:String>
@@ -116,7 +108,6 @@
   <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">Folder es batu</x:String>
   <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">Folder kulit merah muda</x:String>
 
-  <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">Alat Kompresi &amp; Ekstraksi Arsip</x:String>
   <x:String x:Key="Text.Version.Label" xml:space="preserve">Versi</x:String>
   <x:String x:Key="Text.Version.SevenZipLabel" xml:space="preserve">7-Zip</x:String>
@@ -151,13 +142,11 @@
   <x:String x:Key="Text.Support.CodeSent" xml:space="preserve">Kode verifikasi telah dikirim ke email Anda.</x:String>
   <x:String x:Key="Text.Support.ServerUnreachable" xml:space="preserve">Layanan dukungan tidak dapat dihubungi. Coba lagi nanti.</x:String>
 
-  <!-- Buttons -->
   <x:String x:Key="Text.Button.Cancel" xml:space="preserve">Batal</x:String>
   <x:String x:Key="Text.Button.OK" xml:space="preserve">OK</x:String>
   <x:String x:Key="Text.Button.Yes" xml:space="preserve">Ya</x:String>
   <x:String x:Key="Text.Button.No" xml:space="preserve">Tidak</x:String>
 
-  <!-- Progress Window -->
   <x:String x:Key="Text.Progress.Processing" xml:space="preserve">Memproses</x:String>
   <x:String x:Key="Text.Progress.Cancelled" xml:space="preserve">Dibatalkan.</x:String>
   <x:String x:Key="Text.Progress.PreparingFiles" xml:space="preserve">Menyiapkan file...</x:String>
@@ -170,15 +159,11 @@
   <x:String x:Key="Text.Progress.Finalizing" xml:space="preserve">Menyelesaikan...</x:String>
   <x:String x:Key="Text.Progress.CheckingDiskSpace" xml:space="preserve">Memeriksa ruang kosong...</x:String>
 
-  <!-- Overwrite Dialog -->
-
-  <!-- Dialog Titles (MessageService) -->
   <x:String x:Key="Text.Dialog.Error" xml:space="preserve">Kesalahan</x:String>
   <x:String x:Key="Text.Dialog.Info" xml:space="preserve">Informasi</x:String>
   <x:String x:Key="Text.Dialog.Completed" xml:space="preserve">Selesai</x:String>
   <x:String x:Key="Text.Dialog.Details" xml:space="preserve">Detail: </x:String>
 
-  <!-- Error Messages -->
   <x:String x:Key="Text.Error.FileNotFound" xml:space="preserve">Berkas yang ditentukan tidak ditemukan.\n{0}</x:String>
   <x:String x:Key="Text.Error.FolderNotFound" xml:space="preserve">Berkas atau folder yang ditentukan tidak ditemukan.\n{0}</x:String>
   <x:String x:Key="Text.Error.IpcForwardFailed">Tidak dapat berkomunikasi dengan instans Lhamiel yang sedang berjalan. Aplikasi mungkin sedang diperbarui. Permintaan Anda belum diproses; coba lagi sebentar lagi.</x:String>
@@ -195,12 +180,10 @@
   <x:String x:Key="Text.Error.DeselectAll" xml:space="preserve">Terjadi kesalahan saat membatalkan semua pilihan.</x:String>
   <x:String x:Key="Text.Error.ExtractionTitle" xml:space="preserve">Kesalahan Ekstraksi</x:String>
 
-  <!-- Shortcut Messages -->
   <x:String x:Key="Text.Shortcut.Created" xml:space="preserve">Pintasan telah dibuat di desktop.</x:String>
   <x:String x:Key="Text.Shortcut.Failed" xml:space="preserve">Gagal membuat pintasan.</x:String>
   <x:String x:Key="Text.Shortcut.Error" xml:space="preserve">Terjadi kesalahan saat membuat pintasan.</x:String>
 
-  <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ Terjadi kesalahan saat memeriksa pembaruan.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Pemeriksaan pembaruan habis waktu.</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Pembaruan telah diunduh. Menerapkan...</x:String>
@@ -210,10 +193,10 @@
   <x:String x:Key="Text.Update.RepoNotConfigured" xml:space="preserve">Repositori pembaruan belum dikonfigurasi.</x:String>
   <x:String x:Key="Text.Update.DevSkip" xml:space="preserve">Tidak dapat memeriksa pembaruan di lingkungan pengembangan.</x:String>
 
-  <!-- Self Update Dialog (VelopackUpdateDialog.Avalonia) -->
   <x:String x:Key="Text.Close" xml:space="preserve">Tutup</x:String>
   <x:String x:Key="Text.SelfUpdate.Title" xml:space="preserve">Pembaruan Perangkat Lunak</x:String>
   <x:String x:Key="Text.SelfUpdate.Available" xml:space="preserve">Versi baru dari perangkat lunak ini tersedia: </x:String>
+  <x:String x:Key="Text.SelfUpdate.WaitingForOperations" xml:space="preserve">Menunggu kompresi atau ekstraksi selesai sebelum memasang: </x:String>
   <x:String x:Key="Text.SelfUpdate.Checking" xml:space="preserve">Memeriksa pembaruan…</x:String>
   <x:String x:Key="Text.SelfUpdate.Error" xml:space="preserve">Pemeriksaan pembaruan gagal!</x:String>
   <x:String x:Key="Text.SelfUpdate.DownloadAndInstall" xml:space="preserve">Unduh &amp; Instal</x:String>
@@ -224,7 +207,6 @@
   <x:String x:Key="Text.Settings.Version.SkippedVersion" xml:space="preserve">Melewati pemberitahuan pembaruan untuk {0}</x:String>
   <x:String x:Key="Text.Settings.Version.ClearSkippedVersion" xml:space="preserve">Batalkan pengabaian</x:String>
 
-  <!-- Error Handler -->
   <x:String x:Key="Text.ErrorHandler.FileNotFound" xml:space="preserve">Berkas arsip tidak ditemukan</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundDetail" xml:space="preserve">Berkas yang ditentukan tidak ada: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundAction" xml:space="preserve">Harap verifikasi jalur berkas dan pastikan berkas tersebut ada.</x:String>
@@ -259,13 +241,10 @@
   <x:String x:Key="Text.ErrorHandler.LastModified" xml:space="preserve">Terakhir diubah: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileInfoFailed" xml:space="preserve">Gagal mengambil informasi berkas</x:String>
 
-  <!-- Partial Extraction -->
-
   <x:String x:Key="Text.Conflict.ColumnLeft" xml:space="preserve">Lokasi saat ini {0}</x:String>
   <x:String x:Key="Text.Conflict.ColumnRight" xml:space="preserve">Tujuan {0}</x:String>
 
 
-  <!-- Disk Space Dialog -->
   <x:String x:Key="Text.DiskSpace.Title" xml:space="preserve">Ruang disk tidak mencukupi</x:String>
   <x:String x:Key="Text.DiskSpace.Required" xml:space="preserve">Ruang diperlukan:</x:String>
   <x:String x:Key="Text.DiskSpace.Available" xml:space="preserve">Ruang tersedia:</x:String>
@@ -275,10 +254,8 @@
   <x:String x:Key="Text.DiskSpace.Retry" xml:space="preserve">Coba lagi</x:String>
   <x:String x:Key="Text.DiskSpace.Cancel" xml:space="preserve">Batal</x:String>
 
-  <!-- Progress Notice -->
   <x:String x:Key="Text.Progress.ConflictNotice" xml:space="preserve">Jika ada file duplikat, dialog konfirmasi akan muncul setelah ekstraksi</x:String>
 
-  <!-- File Conflict Dialog -->
   <x:String x:Key="Text.Conflict.Header" xml:space="preserve">{0} konflik file</x:String>
   <x:String x:Key="Text.Conflict.Description.Compress" xml:space="preserve">Pilih file mana yang akan disertakan dalam arsip. Jika beberapa dipilih, nomor akan ditambahkan ke nama file.</x:String>
   <x:String x:Key="Text.Conflict.Description.Extract" xml:space="preserve">File mana yang ingin Anda simpan?</x:String>
@@ -286,6 +263,7 @@
   <x:String x:Key="Text.Conflict.Continue" xml:space="preserve">Lanjutkan</x:String>
   <x:String x:Key="Text.Conflict.Cancel" xml:space="preserve">Batal</x:String>
   <x:String x:Key="Text.Conflict.OverwriteAll" xml:space="preserve">Timpa semua</x:String>
+  <x:String x:Key="Text.Conflict.KeepAll" xml:space="preserve">Simpan Semua</x:String>
   <x:String x:Key="Text.Overwrite.ConfirmTitle" xml:space="preserve">Konfirmasi Timpa</x:String>
   <x:String x:Key="Text.Overwrite.Header" xml:space="preserve">File dengan nama yang sama sudah ada</x:String>
   <x:String x:Key="Text.Overwrite.Description" xml:space="preserve">Jika ditimpa, file yang ada akan digantikan oleh arsip baru.</x:String>
@@ -300,16 +278,15 @@
   <x:String x:Key="Text.Overwrite.SourceMore" xml:space="preserve">{0} lainnya</x:String>
   <x:String x:Key="Text.Overwrite.Overwrite" xml:space="preserve">Timpa</x:String>
 
-  <!-- Info display -->
   <x:String x:Key="Text.Info.Unknown" xml:space="preserve">Tidak diketahui</x:String>
   <x:String x:Key="Text.Info.LicenseLoadFailed" xml:space="preserve">Gagal memuat informasi lisensi.</x:String>
 
-  <!-- Error messages (exceptions) -->
   <x:String x:Key="Text.Error.DiskSpaceCancelled" xml:space="preserve">Dibatalkan karena ruang disk tidak mencukupi.</x:String>
   <x:String x:Key="Text.Error.UserCancelledExtraction" xml:space="preserve">Pengguna membatalkan ekstraksi.</x:String>
   <x:String x:Key="Text.Error.ArchiveNotFound" xml:space="preserve">Berkas arsip tidak ditemukan: {0}</x:String>
   <x:String x:Key="Text.Error.PreparationFailed" xml:space="preserve">Terjadi kesalahan saat menyiapkan tujuan. Berkas mungkin sedang digunakan atau Anda tidak memiliki izin hapus.</x:String>
-  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">Gagal memindahkan konten ke tujuan. Konten asli tetap berada di lokasi cadangan.</x:String>
+  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">Gagal memindahkan konten ke tujuan.</x:String>
+  <x:String x:Key="Text.Error.OriginalKeptAt" xml:space="preserve">Konten asli tetap berada di:</x:String>
   <x:String x:Key="Text.Error.NoFilesToCompress" xml:space="preserve">Tidak ada berkas yang ditentukan untuk dikompresi.</x:String>
   <x:String x:Key="Text.Error.PathNotFound" xml:space="preserve">Jalur yang ditentukan tidak ditemukan: {0}</x:String>
   <x:String x:Key="Text.Error.SaveSettingsFailed" xml:space="preserve">Gagal menyimpan pengaturan: {0}</x:String>
@@ -318,24 +295,20 @@
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel tidak dapat membaca settings.json dan dimulai dengan pengaturan default. Perubahan pada sesi ini tidak akan disimpan. Kata sandi kompresi yang tersimpan dan pengaturan perlindungan kata sandi juga tidak dapat dibaca, sehingga arsip mungkin dibuat tanpa perlindungan kata sandi. Periksa apakah Lhamiel atau aplikasi lain membuka settings.json, lalu mulai ulang Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Karena settings.json tidak dapat dibaca, perubahan ini (menu konteks, asosiasi file, ikon, atau pintasan) tidak dapat diterapkan. Silakan mulai ulang aplikasi.</x:String>
 
-  <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">Validasi jalur gagal: {0}</x:String>
   <x:String x:Key="Text.Error.ProtectedDirectory" xml:space="preserve">'{0}' dilindungi oleh sistem dan tidak dapat ditimpa. Pilih lokasi lain.</x:String>
   <x:String x:Key="Text.Compressor.Processing" xml:space="preserve">Mengompresi...</x:String>
   <x:String x:Key="Text.Error.ZipSlipDetected" xml:space="preserve">Arsip berisi entri tidak aman yang menunjuk keluar dari target ekstraksi: {0}</x:String>
 
-  <!-- Password Dialog -->
   <x:String x:Key="Text.Password.Title" xml:space="preserve">Kata sandi diperlukan</x:String>
   <x:String x:Key="Text.Password.Message" xml:space="preserve">Arsip ini dilindungi kata sandi. Masukkan kata sandi untuk mengekstraknya.</x:String>
   <x:String x:Key="Text.Password.Placeholder" xml:space="preserve">Kata sandi</x:String>
   <x:String x:Key="Text.Password.WrongPasswordRetry" xml:space="preserve">Kata sandi sebelumnya salah. Silakan coba lagi.</x:String>
 
-  <!-- Encryption-related error -->
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPassword" xml:space="preserve">Kata sandi diperlukan atau salah</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordDetail" xml:space="preserve">Arsip ini dilindungi kata sandi. Tidak ada kata sandi yang diberikan atau tidak cocok: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordAction" xml:space="preserve">Ulangi ekstraksi dan masukkan kata sandi yang benar.</x:String>
 
-  <!-- Perlindungan kata sandi (v1.0.181+) -->
   <x:String x:Key="Text.Settings.Compression.PasswordHeader" xml:space="preserve">Perlindungan Kata Sandi</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePassword" xml:space="preserve">Lindungi dengan kata sandi</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePasswordDescription" xml:space="preserve">Mengenkripsi ZIP dengan AES-256 (WinZip AE-2), 7z dengan AES-256.</x:String>

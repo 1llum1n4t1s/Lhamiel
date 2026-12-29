@@ -21,22 +21,19 @@ public partial class DiskSpaceDialog : Window
         _outputPath = outputPath;
 
         InitializeComponent();
-        // アクリル代替背景 → 共通枠 → アイコンの順で初期化する（順序は DialogChrome.InitializeDialog が固定）。
         DialogChrome.InitializeDialog(this);
 
         TitleText.Text = App.Text("DiskSpace.Title");
         RequiredText.Text = DiskSpaceChecker.FormatSize(requiredBytes);
         AvailableText.Text = DiskSpaceChecker.FormatSize(availableBytes);
         ShortageText.Text = $"-{DiskSpaceChecker.FormatSize(shortageBytes)}";
-        var root = Path.GetPathRoot(outputPath) ?? "";
-        DriveText.Text = App.Text("DiskSpace.Drive", root);
+        DriveText.Text = App.Text("DiskSpace.Drive", DiskSpaceChecker.GetDisplayLocation(outputPath));
 
         Title = App.Text("DiskSpace.Title");
     }
 
     private void RetryButton_Click(object? sender, RoutedEventArgs e)
     {
-        // 再チェック: 容量が確保されたか確認
         var available = DiskSpaceChecker.GetAvailableSpace(_outputPath);
         if (available >= _requiredBytes)
         {
@@ -44,7 +41,6 @@ public partial class DiskSpaceDialog : Window
             return;
         }
 
-        // まだ足りない → 表示を更新して再表示のまま
         var shortage = _requiredBytes - available;
         AvailableText.Text = DiskSpaceChecker.FormatSize(available);
         ShortageText.Text = $"-{DiskSpaceChecker.FormatSize(shortage)}";

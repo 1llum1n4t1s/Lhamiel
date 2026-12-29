@@ -60,8 +60,6 @@ public sealed class ArchiveCompressorScanFailureTests
     [Fact]
     public async Task ADeniedRootIsNotAddedAsAnEmptyFolder()
     {
-        // 旧実装: IgnoreInaccessible=true で黙って 0 件になり、ルートが「空フォルダー」として
-        // 追加されるため addedCount==0 ガードを通過して空フォルダーだけのアーカイブが公開され得た。
         using var temp = TestDirectory.Create("lhamiel_scanfail");
         var source = Path.Combine(temp.Path, "Denied");
         WriteFiles(source, "secret.txt");
@@ -86,9 +84,7 @@ public sealed class ArchiveCompressorScanFailureTests
         await WithListDeniedAsync(
             Path.Combine(source, "denied"), async () => result = await ScanAsync(source, failures));
 
-        // 中身が不明なフォルダーを「空フォルダー」エントリとして出力しない。
         Assert.Equal(["Source/keep.txt"], RelativePaths(result!));
-        // 列挙できなかったフォルダーは黙って捨てず、失敗として数える。
         Assert.Equal(1, failures.Count);
     }
 

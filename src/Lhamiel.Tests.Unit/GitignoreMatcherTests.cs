@@ -43,29 +43,6 @@ public class GitignoreMatcherCompileTests
         Assert.False(GitignoreMatcher.Compile([line]).HasRules);
     }
 
-    [Theory]
-    [InlineData("*.log", TestDisplayName = "a glob")]
-    [InlineData("\t# tab comment", TestDisplayName = "a hash after a leading tab (the tab is part of the name)")]
-    [InlineData(@"\#literal", TestDisplayName = "an escaped hash")]
-    [InlineData(@"\!literal", TestDisplayName = "an escaped negation mark")]
-    [InlineData("!keep.log", TestDisplayName = "a negation")]
-    [InlineData("/build", TestDisplayName = "an anchored name")]
-    [InlineData("build/", TestDisplayName = "a directory name")]
-    [InlineData("**", TestDisplayName = "a lone double star")]
-    [InlineData("[]a]", TestDisplayName = "a class starting with a closing bracket")]
-    [InlineData("[a-]", TestDisplayName = "a class ending with a dash")]
-    [InlineData(@"[\\-]", TestDisplayName = "a class with a backslash and a dash")]
-    public void LinesThatBecomeARule(string line)
-    {
-        Assert.True(GitignoreMatcher.Compile([line]).HasRules);
-    }
-
-    [Fact]
-    public void RuleLinesAmongBlankLinesAndComments()
-    {
-        Assert.True(GitignoreMatcher.Compile(["", "  ", "# comment", "*.log"]).HasRules);
-    }
-
     [Fact]
     public void ARuleAmongBlankLinesAndCommentsStillMatches()
     {
@@ -159,6 +136,7 @@ public class GitignoreMatcherSyntaxTests
     [InlineData("*.log\t", "a.log", true, TestDisplayName = "a trailing tab is ignored")]
     [InlineData(" a", " a", true, TestDisplayName = "leading space: a name with the space")]
     [InlineData(" a", "a", false, TestDisplayName = "leading space: a name without the space")]
+    [InlineData("\t# tab comment", "\t# tab comment", true, TestDisplayName = "a hash after a leading tab (the tab is part of the name)")]
     public void CommentsEscapesAndWhitespace(string rules, string path, bool expected)
     {
         Assert.Equal(expected, MatcherRules.Excluded(rules, path));

@@ -2,7 +2,6 @@ using Lhamiel.Util;
 using System.Diagnostics;
 using System.Text.Json;
 
-// 失敗モード: 大きい一フォルダーの列挙で取消が遅延、取消後にも ADS を書く。
 if(args.Length != 1 || !Path.IsPathFullyQualified(args[0]) || Directory.Exists(args[0]))
     throw new ArgumentException("Unused absolute fixture root required");
 var root=args[0];var flat=Path.Combine(root,"data");Directory.CreateDirectory(flat);

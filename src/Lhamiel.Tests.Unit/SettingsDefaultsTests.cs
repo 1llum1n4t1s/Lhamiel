@@ -63,10 +63,6 @@ public class SettingsDefaultsTests
     [Fact]
     public void ExcludedFilePatternsLegacy_EmptyArrayIsPreserved()
     {
-        // 旧 settings.json で `ExcludedFilePatterns: []` (意図的に空) を持つユーザーが
-        // アップグレードした際、空配列が null 扱いされてデフォルト除外パターンに置き換わると
-        // 「ユーザーが意図的に除外なし」設定を壊してしまうので、setter は空配列も保持する。
-        // (Codex P1 指摘の回帰テスト)
         var settings = new Settings { ExcludedFilePatternsLegacy = [] };
 
         Assert.Equal(0, settings._legacyExcludedFilePatterns?.Count);

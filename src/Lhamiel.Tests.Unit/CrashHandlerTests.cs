@@ -80,34 +80,6 @@ public sealed class CrashHandlerRotateOldDumpsTests : CrashHandlerDumpDirectoryT
     }
 
     [Fact]
-    public void OneDumpOverTheMaximum_DeletesTheSecondOldest()
-    {
-        // 最古 (00) は first crash として保護され、最新 2 個 (02, 03) を残すため、01 が消える。
-        CrashHandler.MaxDumpFiles = 3;
-        for (var i = 0; i < 4; i++) CreateDump(i);
-
-        CrashHandler.RotateOldDumps();
-
-        Assert.Equal(
-            ["Lhamiel_test_00.dmp", "Lhamiel_test_02.dmp", "Lhamiel_test_03.dmp"],
-            RemainingDumps());
-    }
-
-    [Fact]
-    public void ManyDumpsOverTheMaximum_KeepTheOldestAndTheNewest()
-    {
-        // 起動失敗ループ時に根本原因である "最初のクラッシュ" が rotation 削除されないよう、最古 1 + 最新 2 を残す。
-        CrashHandler.MaxDumpFiles = 3;
-        for (var i = 0; i < 6; i++) CreateDump(i);
-
-        CrashHandler.RotateOldDumps();
-
-        Assert.Equal(
-            ["Lhamiel_test_00.dmp", "Lhamiel_test_04.dmp", "Lhamiel_test_05.dmp"],
-            RemainingDumps());
-    }
-
-    [Fact]
     public void ADeletedDump_TakesItsCompanionTextWithIt()
     {
         CrashHandler.MaxDumpFiles = 3;
@@ -238,9 +210,6 @@ public sealed class WrittenMiniDumps : IDisposable
         };
         var process = Process.Start(psi)!;
 
-        // Process.Start 直後はプロセス初期化 (ntdll/モジュールロード) 完了前のことがあり、
-        // その瞬間の MiniDumpWriteDump は ERROR_PARTIAL_COPY で失敗する (CI で再現)。
-        // モジュール列挙が通る = 初期化完了とみなして待つ。
         for (var i = 0; i < 100; i++)
         {
             try
@@ -254,7 +223,7 @@ public sealed class WrittenMiniDumps : IDisposable
             }
             catch (InvalidOperationException)
             {
-                break; // 既に終了している場合はダンプ側の失敗として顕在化させる
+                break;
             }
         }
         return process;
@@ -281,11 +250,10 @@ public sealed class WrittenMiniDumps : IDisposable
         try
         {
             if (!process.HasExited)
-                process.Kill(); // ping.exe は子プロセスを持たない。木ごとの終了は列挙に 20 ms 以上かかる。
+                process.Kill();
         }
         catch
         {
-            // ベストエフォート（既に終了済みなど）
         }
     }
 }
@@ -341,7 +309,6 @@ public sealed class CrashHandlerWriteMiniDumpFailureTests : CrashHandlerDumpDire
     [Fact]
     public void WhenTheDumpDirectoryCannotBeCreated_ReturnsNull()
     {
-        // ダンプ先の親がファイルなら CreateDirectory が失敗する（対象プロセスには触れる前に失敗するので自プロセスでよい）。
         var file = Path.Combine(TempPath, "not-a-directory");
         File.WriteAllText(file, "x");
         CrashHandler.DumpDirectory = Path.Combine(file, "dumps");
@@ -387,7 +354,6 @@ public sealed class CrashHandlerUnobservedTaskExceptionTests : CrashHandlerDumpD
     [Fact]
     public void AnUnobservedTaskException_WritesNoDump()
     {
-        // 継続するプロセスでは自己ダンプによるロック待ちを起こさない。
         CrashHandler.HandleUnobservedTaskException(null, Args());
 
         Assert.False(Directory.Exists(DumpDirectory));

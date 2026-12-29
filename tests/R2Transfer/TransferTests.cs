@@ -17,7 +17,6 @@ using Kagayoi.R2;
 
 namespace Kagayoi.R2.Tests
 {
-    // 実 HttpClient の transport 境界を置換し、外部ネットワークを一切使用しない。
     public static class Probe
     {
         public const string Account = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Bucket = "test-bucket";
@@ -58,7 +57,6 @@ namespace Kagayoi.R2.Tests
                 listener.Start();
                 int port = ((IPEndPoint)listener.LocalEndpoint).Port;
                 HttpClient.DefaultProxy = new WebProxy("http://127.0.0.1:" + port) { BypassProxyOnLocal = false };
-                // Mock が外れても外へ転送しない。loopback proxy は固定502だけを返す。
                 worker = Task.Run(async () =>
                 {
                     while (!stopping)
@@ -222,8 +220,6 @@ namespace Kagayoi.R2.Tests
         }
         private static void SignatureVector()
         {
-            // 中核と独立にBunのcryptoで導出した固定期待値。header順序は手動で固定する。
-            // scope=20261104/auto/s3/aws4_request, access=TESTACCESS, secret=example-secret。
             string canonical = "PUT\n/test-bucket/dir/caf%C3%A9%20%2B.bin\n\n"
                 + "cache-control:no-store\nhost:" + Account + ".r2.cloudflarestorage.com\nif-none-match:*\n"
                 + "x-amz-content-sha256:" + Transfer.EmptyHash + "\nx-amz-date:20261104T120000Z\n\n"

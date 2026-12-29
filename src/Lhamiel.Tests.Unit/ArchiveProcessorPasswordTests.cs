@@ -36,10 +36,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
         ArchiveProcessor.PasswordDialogImpl = _origPwd;
     }
 
-    // --- スタブ ---
-
-    // メッセージサービス・UI ディスパッチャのスタブは TestDoubles.cs の共有実装を使う。
-
     private sealed class StubPasswordDialog : IPasswordDialogService
     {
         public string? Plaintext { get; init; }
@@ -99,8 +95,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
         return (state is null ? null : new Resolved(state.Password, state.EncryptFileNames), messages);
     }
 
-    // --- 保護 OFF / 非対応形式 ---
-
     [Fact]
     public async Task ProtectionOff_ReturnsEmptyState_WithoutPrompt()
     {
@@ -119,10 +113,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
     public async Task PasswordUnsupportedFormat_WithProtectionOn_SkipsPassword_WithoutPrompt(
         string format, string archiveName)
     {
-        // 明示 `--format TAR/LZH` (シェル/CLI) は ZIP/7z 用の保護選好が ON のままでも到達する正規経路。
-        // throw すると「ZIP の保護設定を OFF にしないと圧縮できない」誤爆になるため、
-        // UI ドロップ経路 (VM の強制 false) と同じく「保護なし」へ coerce し、プロンプトも出さない。
-        // 「非 null password が圧縮バックエンドに届く」本物のバグは ArchiveCompressor の fail-loud guard が検知する。
         var dialog = new StubPasswordDialog { Plaintext = "should-not-be-asked" };
 
         var (result, messages) = await ResolveAsync(PromptEachTime(), dialog, archiveName, format);
@@ -131,8 +121,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
         Assert.Empty(dialog.Calls);
         Assert.Empty(messages.Errors);
     }
-
-    // --- PromptEachTime ---
 
     [Fact]
     public async Task PromptEachTime_UserEntersPassword_ReturnsResolvedState()
@@ -158,8 +146,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
         Assert.Empty(messages.Errors);
     }
 
-    // --- Remember ---
-
     [Fact]
     public async Task Remember_ValidCiphertext_DecryptsAndReturns_WithoutPrompt()
     {
@@ -177,8 +163,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
     [Fact]
     public async Task Remember_GarbageCiphertext_NotifiesDecryptFailed_ThenReprompts()
     {
-        // ciphertext がガベージ → 復号失敗 → 通知後に再プロンプト。再プロンプトの結果を保存する
-        // MutateAndSave 経路は SettingsManager.Instance に副作用が出るので、キャンセル (null) させて到達させない。
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI は Windows 限定");
         var garbage = new byte[64];
         for (var i = 0; i < garbage.Length; i++) garbage[i] = (byte)(i * 11 + 5);
@@ -194,8 +178,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
     [Fact]
     public async Task Remember_SavedPasswordBelowMinLength_NotifiesTooShort_ThenReprompts()
     {
-        // codex P2 #3390183195: 4 文字フロア導入前のビルドで保存された 1〜3 文字のパスワードは
-        // redaction 不能のまま圧縮スコープに入るため、復号できても使用せず通知 + 再プロンプトで移行する。
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI は Windows 限定");
         var dialog = new StubPasswordDialog { Plaintext = null };
 
@@ -209,7 +191,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
     [Fact]
     public async Task Remember_NoCiphertextSaved_PromptsWithoutErrorNotification()
     {
-        // ciphertext 未保存 (初回 Remember 利用) なので、復号失敗の通知は出さない。
         var dialog = new StubPasswordDialog { Plaintext = null };
 
         var (result, messages) = await ResolveAsync(Remember(null), dialog);
@@ -219,12 +200,9 @@ public class ArchiveProcessorPasswordTests : IDisposable
         Assert.Equal([PasswordDialogMode.CompressNew], dialog.Calls);
     }
 
-    // --- ZIP ASCII パスワード制約 (同梱 7-Zip 26.00 の upstream regression 対応) ---
-
     [Fact]
     public async Task PromptEachTime_ZipHint_NonAsciiPassword_RepromptedThenAccepted()
     {
-        // 1 回目に日本語パスワード → エラー通知 + isRetry=true で再プロンプト → 2 回目の ASCII を採用。
         var dialog = new StubPasswordDialog { Sequence = new Queue<string?>(["にほんごパスワード", "ascii-pass"]) };
 
         var (result, messages) = await ResolveAsync(PromptEachTime(), dialog, "test.zip", "ZIP");
@@ -259,7 +237,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
     [Fact]
     public async Task PromptEachTime_ZipHint_PersistentNonAscii_AbortsAfterFiveAttempts()
     {
-        // 非 ASCII 入力が続く場合は上限 (5 回) でキャンセル扱いにして無限ループを防ぐ。
         var dialog = new StubPasswordDialog { Plaintext = "ずっと日本語" };
 
         var (result, messages) = await ResolveAsync(PromptEachTime(), dialog, "test.zip", "ZIP");
@@ -272,7 +249,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
     [Fact]
     public async Task PromptEachTime_SevenZipHint_NonAsciiPassword_AcceptedWithoutValidation()
     {
-        // 7z は非 ASCII パスワードで正常動作するため検証しない (ライブラリ実機確認済み)。
         var dialog = new StubPasswordDialog { Plaintext = "にほんごパスワード" };
 
         var (result, messages) = await ResolveAsync(PromptEachTime(), dialog, "test.7z", "7z");
@@ -285,8 +261,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
     [Fact]
     public async Task Remember_SavedNonAsciiPassword_ZipHint_NotifiesAndPromptsTemporaryPassword()
     {
-        // 保存済みパスワードが非 ASCII + ZIP → 通知して一時パスワードを再プロンプト。
-        // 7z 用に有効な保存値は上書きしない (MutateAndSave に到達しないこともこの経路の仕様)。
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI は Windows 限定");
         var dialog = new StubPasswordDialog { Plaintext = "temp-ascii" };
 
@@ -301,7 +275,6 @@ public class ArchiveProcessorPasswordTests : IDisposable
     [Fact]
     public async Task Remember_SavedNonAsciiPassword_SevenZipHint_UsedDirectly()
     {
-        // 7z なら保存済みの非 ASCII パスワードをそのまま使う (プロンプト・通知なし)。
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI は Windows 限定");
         var dialog = new StubPasswordDialog { Plaintext = "SHOULD-NOT-BE-CALLED" };
 

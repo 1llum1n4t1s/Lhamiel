@@ -11,15 +11,14 @@ internal static class CompressionOutputRegistry
             try
             {
                 var attributes = File.GetAttributes(fullPath);
-                // 出力 leaf の directory link は置換前後で実体キーが変わるため拒否する。
-                // 利用者が選んだ親の link と、通常の directory/file leaf は維持する。
                 if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) ==
                     (FileAttributes.Directory | FileAttributes.ReparsePoint))
                     throw new IOException(App.Text("Error.DirectoryLinkCompressionOutput", fullPath));
             }
             catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3) { }
-            return new(fullPath, Path.Combine(Path.GetDirectoryName(fullPath)!, "Lhamiel_Temp_" + Guid.NewGuid().ToString("N")),
-                fullPath + ".lhamiel-bak-" + Guid.NewGuid().ToString("N"));
+            var directory = Path.GetDirectoryName(fullPath)!;
+            return new(fullPath, Path.Combine(directory, "Lhamiel_Temp_" + Guid.NewGuid().ToString("N")),
+                Path.Combine(directory, ".lhamiel-bak-" + Guid.NewGuid().ToString("N")));
         }
         internal string TemporaryPath => Path.Combine(StagingDirectory, Path.GetFileName(FinalPath));
         internal IEnumerable<string> Paths => [FinalPath, StagingDirectory, BackupPath];
@@ -28,6 +27,8 @@ internal static class CompressionOutputRegistry
             if (!TempCleanup.RegisterTrackedDirectory(StagingDirectory))
                 throw new IOException("圧縮用一時ディレクトリを追跡できませんでした。");
             Directory.CreateDirectory(StagingDirectory);
+            if (File.Exists(FinalPath) || Directory.Exists(FinalPath))
+                Logger.Log($"上書き時の退避名: {FinalPath} -> {BackupPath}");
         }
         internal void Cleanup()
         {
@@ -48,7 +49,6 @@ internal static class CompressionOutputRegistry
         {
             Paths = paths;
             CleanupPaths = cleanupPaths;
-            // v1 の保存表記は旧 scanner のため保持し、照合キーだけ共通化する。
             PathKeys = new(legacy ? paths.Select(OutputPathIdentity.GetCanonicalPath) : paths, StringComparer.OrdinalIgnoreCase);
             CleanupKeys = new(legacy ? cleanupPaths.Select(OutputPathIdentity.GetCanonicalPath) : cleanupPaths, StringComparer.OrdinalIgnoreCase);
         }
@@ -68,7 +68,6 @@ internal static class CompressionOutputRegistry
         internal HashSet<string> Scanners = [];
         internal List<Output> Outputs = [];
     }
-    // gate 内でだけ触る。不変 payload と照合集合を各走査・登録で再構築しない。
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Payload> PayloadCache = new(StringComparer.OrdinalIgnoreCase);
     private static string RegistryPath => Path.Combine(Settings.AppDataDirectory, "compression-outputs", "state.bin");
     private static string LeasePath(string registry, string id) => Path.Combine(Path.GetDirectoryName(registry)!, id + ".lease");
@@ -99,7 +98,7 @@ internal static class CompressionOutputRegistry
             Write(registry, state);
             return new OutputLease(registry, id, stream);
         }
-        catch { stream.Dispose(); File.Delete(LeasePath(registry, id)); throw; }
+        catch { stream.Dispose(); TryDelete(LeasePath(registry, id)); throw; }
     }
 
     internal static ScanLease BeginScan(CancellationToken token)
@@ -118,7 +117,7 @@ internal static class CompressionOutputRegistry
             Write(registry, state);
             return new ScanLease(registry, id, stream, exclusions);
         }
-        catch { stream.Dispose(); File.Delete(LeasePath(registry, id)); throw; }
+        catch { stream.Dispose(); TryDelete(LeasePath(registry, id)); throw; }
     }
 
     internal sealed class Exclusions
@@ -133,8 +132,6 @@ internal static class CompressionOutputRegistry
             var small = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var set in sets)
             {
-                // 大量 batch の集合は再コピーしない。長寿命 scanner に積み重なった
-                // 単体要求の小集合は一つにまとめ、各ファイルの履歴全件比較を防ぐ。
                 if (set.Count >= sharedSetThreshold) shared.Add(set);
                 else small.UnionWith(set);
             }
@@ -143,7 +140,6 @@ internal static class CompressionOutputRegistry
         }
         internal bool Contains(string path)
         {
-            // 退避対象がディレクトリでも、全出力との線形比較を行わず祖先集合で判定する。
             for (string? current = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar); current != null; current = Path.GetDirectoryName(current))
                 foreach (var set in _sets)
                     if (set.Contains(current)) return true;
@@ -170,8 +166,6 @@ internal static class CompressionOutputRegistry
         public void Dispose()
         {
             if (_disposed) return;
-            // 他の走査の IsAlive が gate 内で .lease を開くため、削除も Finish と同じく gate 内で行う。
-            // gate の取得に失敗しても stream だけは確実に閉じる。
             try
             {
                 using var gate = CrossProcessResourceGate.EnterMetadata(registry);
@@ -180,7 +174,7 @@ internal static class CompressionOutputRegistry
             }
             finally { _disposed = true; stream.Dispose(); }
         }
-        private void DisposeStream() { _disposed = true; stream.Dispose(); File.Delete(LeasePath(registry, id)); }
+        private void DisposeStream() { _disposed = true; stream.Dispose(); TryDelete(LeasePath(registry, id)); }
     }
 
     private sealed class OutputLease(string registry, string id, FileStream stream) : IDisposable
@@ -190,16 +184,21 @@ internal static class CompressionOutputRegistry
         {
             if (_disposed) return;
             _disposed = true;
-            using var gate = CrossProcessResourceGate.EnterMetadata(registry);
             try
             {
-                var state = Read(registry);
-                var output = state.Outputs.Find(o => o.Id == id);
-                if (output != null) output.Active = false;
-                state.Outputs.RemoveAll(o => !o.Active && o.Scanners.Count == 0 && !o.HasResidue);
-                Write(registry, state);
+                using var gate = CrossProcessResourceGate.EnterMetadata(registry);
+                try
+                {
+                    var state = Read(registry);
+                    var output = state.Outputs.Find(o => o.Id == id);
+                    if (output != null) output.Active = false;
+                    state.Outputs.RemoveAll(o => !o.Active && o.Scanners.Count == 0 && !o.HasResidue);
+                    Write(registry, state);
+                }
+                finally { stream.Dispose(); TryDelete(LeasePath(registry, id)); }
             }
-            finally { stream.Dispose(); File.Delete(LeasePath(registry, id)); }
+            catch (Exception ex) { Logger.Log($"圧縮出力登録の解除に失敗: {ex.Message}", LogLevel.Warning); }
+            finally { stream.Dispose(); }
         }
     }
 
@@ -207,7 +206,6 @@ internal static class CompressionOutputRegistry
     {
         var sets = state.Outputs.Where(o => o.Scanners.Contains(scanner) || !o.Active)
             .Select(o => o.Scanners.Contains(scanner) ? o.Payload.PathKeys : o.Payload.CleanupKeys);
-        // 利用者が AppData を圧縮しても、今回作る登録・生存確認ファイルを入力へ混ぜない。
         return Exclusions.FromSets(sets.Append(new HashSet<string>([OutputPathIdentity.GetCanonicalPath(Path.GetDirectoryName(registry)!)], StringComparer.OrdinalIgnoreCase)));
     }
 
@@ -220,11 +218,19 @@ internal static class CompressionOutputRegistry
         try
         {
             using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read)) { }
-            File.Delete(path); // 排他所有者が退出した sidecar だけを回収する。
-            return false;
         }
         catch (FileNotFoundException) { return false; }
         catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33) { return true; }
+        catch (UnauthorizedAccessException) { return true; }
+        TryDelete(path);
+        return false;
+    }
+
+    /// <summary>登録の不要ファイルを消す。一時的なロックは短く再試行し、失敗はログに残して呼び出し元へ伝えない。</summary>
+    private static void TryDelete(string path)
+    {
+        try { LockedFileRetryPolicy.Execute(() => File.Delete(path), path, maxAttempts: 4); }
+        catch (Exception ex) { Logger.Log($"圧縮出力登録の不要ファイルを削除できません: {path}, {ex.Message}", LogLevel.Warning); }
     }
 
     private static State Read(string path)
@@ -253,7 +259,6 @@ internal static class CompressionOutputRegistry
             }
             EnsureEnd(reader);
         }
-        // 全データの検証後にだけ、退出した lease の回収・状態変更へ進む。
         state.Scanners.RemoveWhere(id => !IsAlive(path, id));
         foreach (var output in state.Outputs)
         {
@@ -261,7 +266,6 @@ internal static class CompressionOutputRegistry
             if (output.Active && !IsAlive(path, output.Id)) output.Active = false;
         }
         state.Outputs.RemoveAll(o => !o.Active && o.Scanners.Count == 0 && !o.HasResidue);
-        // 旧 worker の生存中は v1 を維持。退出済みの残骸は payload へ移せる。
         if (state.Version == 1 && state.Scanners.Count == 0 && state.Outputs.All(o => !o.Active))
         {
             state.Version = 2;
@@ -314,15 +318,11 @@ internal static class CompressionOutputRegistry
 
     private static void SavePayload(string path, Payload payload, bool overwrite)
     {
-        // v1 が正本の移行は、前回の中途終了で残った payload も毎回再確定する。
-        // state より先に原子的に確定し、partial payload を v2 から参照させない。
         var next = path + ".next";
         using (var fs = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.None))
         using (var writer = new BinaryWriter(fs))
         {
             WritePayload(writer, payload);
-            // rename（Commit）より先に実データをディスクへ確定させる。OS キャッシュに残ったまま
-            // rename だけが永続化されると、電源断後に 0 バイト・途中までの payload が正本になり得るため。
             writer.Flush();
             fs.Flush(flushToDisk: true);
         }
@@ -341,8 +341,6 @@ internal static class CompressionOutputRegistry
     private static int ReadCount(BinaryReader reader)
     {
         var count = reader.ReadInt32();
-        // writer の各要素は最低 1 byte を使う。正常な大量計画を固定上限で拒否せず、
-        // 残りデータから成立しない件数だけを、配列確保や列挙より先に拒否する。
         var remainingBytes = reader.BaseStream.Length - reader.BaseStream.Position;
         return count >= 0 && count <= remainingBytes
             ? count : throw new InvalidDataException("圧縮出力登録の件数が不正です。");
@@ -357,7 +355,6 @@ internal static class CompressionOutputRegistry
                 if (!output.Payload.Persisted) SavePayload(payloadPath, output.Payload, overwrite: true);
                 PayloadCache[payloadPath] = output.Payload;
             }
-        // 更新途中に worker が終了しても、最後に確定した登録を破損させない。
         var next = path + ".next";
         using (var fs = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.None))
         using (var writer = new BinaryWriter(fs))
@@ -372,7 +369,6 @@ internal static class CompressionOutputRegistry
                 writer.Write(output.Scanners.Count);
                 foreach (var scanner in output.Scanners) writer.Write(scanner);
             }
-            // payload と同じく、rename より先に登録本体の実データをディスクへ確定させる。
             writer.Flush();
             fs.Flush(flushToDisk: true);
         }
@@ -384,21 +380,24 @@ internal static class CompressionOutputRegistry
             var name = Path.GetFileName(stalePath);
             var id = name.EndsWith(".payload.next", StringComparison.Ordinal) ? name[..^13]
                 : name.EndsWith(".payload", StringComparison.Ordinal) ? name[..^8] : "";
-            // 同じ gate 内で登録が確定し、全 scanner の参照が消えた payload だけ回収する。
-            // Dispose 呼び出し元の lease handle は、この時点ではまだ生存している。
             if (retained.Contains(PayloadPath(path, id)) || !Guid.TryParseExact(id, "N", out _)) continue;
             PayloadCache.TryRemove(stalePath, out _);
-            File.Delete(stalePath);
+            TryDelete(stalePath);
         }
-        // 別 process が回収済みの payload も、この process の集合から解放する。
+        var referenced = state.Scanners.Concat(state.Outputs.Select(o => o.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var leasePath in Directory.EnumerateFiles(directory, "*.lease"))
+        {
+            var id = Path.GetFileNameWithoutExtension(leasePath);
+            if (referenced.Contains(id) || !Guid.TryParseExact(id, "N", out _)) continue;
+            try { File.Delete(leasePath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
         foreach (var cachedPath in PayloadCache.Keys.Where(p => string.Equals(Path.GetDirectoryName(p), directory, StringComparison.OrdinalIgnoreCase) && !retained.Contains(p)))
             PayloadCache.TryRemove(cachedPath, out _);
     }
 
     private static void Commit(string next, string path, bool overwrite)
     {
-        // 小さな metadata の連続置換で一時的な ACCESS_DENIED を実測したため、
-        // 原子的な確定操作だけを短く再試行する。恒常的な拒否は呼び出し元へ返す。
         for (var attempt = 0; ; attempt++)
         {
             try { File.Move(next, path, overwrite); return; }

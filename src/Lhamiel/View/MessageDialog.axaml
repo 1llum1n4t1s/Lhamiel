@@ -21,7 +21,6 @@
                     TintColor="{DynamicResource Color.Window}" />
             </ExperimentalAcrylicBorder.Material>
         </ExperimentalAcrylicBorder>
-        <!-- 白いデスクトップが透けても文字とのコントラストを保つテーマ色のスクリム -->
         <Border
             Background="{DynamicResource Brush.Window}"
             IsHitTestVisible="False"

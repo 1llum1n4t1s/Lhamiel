@@ -15,8 +15,6 @@ public class LockedFileRetryPolicyTests
     private static IOException Locked(string message = "locked") =>
         new(message) { HResult = WindowsHResults.ErrorSharingViolation };
 
-    // === IsTransientLockError ===
-
     [Fact]
     public void IsTransientLockError_ASharingViolation()
     {
@@ -34,7 +32,6 @@ public class LockedFileRetryPolicyTests
     [Fact]
     public void IsTransientLockError_ASharingViolationOnANonIOException()
     {
-        // HResult の判定は例外の型の判定より先に行う。
         Assert.True(LockedFileRetryPolicy.IsTransientLockError(
             new InvalidOperationException("locked") { HResult = WindowsHResults.ErrorSharingViolation }));
     }
@@ -108,8 +105,6 @@ public class LockedFileRetryPolicyTests
         Assert.False(LockedFileRetryPolicy.IsTransientLockError(
             new UnauthorizedAccessException("disk full") { HResult = WindowsHResults.ErrorDiskFull }));
     }
-
-    // === Execute ===
 
     [Fact]
     public void Execute_AnActionThatSucceedsAtOnce()
@@ -193,7 +188,6 @@ public class LockedFileRetryPolicyTests
     [Fact]
     public void Execute_ACancellationDuringTheWait()
     {
-        // 待機は 10 秒だが、キャンセル済みなら待たずに OperationCanceledException になる。
         using var cts = new CancellationTokenSource();
         var callCount = 0;
 

@@ -21,9 +21,9 @@ public sealed class FileIconHelperTests
     private static extern bool DestroyIcon(IntPtr hIcon);
 
     [Theory]
-    [InlineData(24, 0)]   // 24bpp の旧形式アイコン（変換後の hbmColor は α が全 0）
-    [InlineData(32, 0)]   // α が全 0 の 32bpp アイコン
-    [InlineData(32, 255)] // α を持つ通常の 32bpp アイコン（マスクは α に影響しない）
+    [InlineData(24, 0)]
+    [InlineData(32, 0)]
+    [InlineData(32, 255)]
     public void ReadIconPixels_ReturnsTopDownPixelsWithAlphaRecoveredFromMask(int bitsPerPixel, byte sourceAlpha)
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "GDI アイコン API は Windows 限定");
@@ -43,7 +43,6 @@ public sealed class FileIconHelperTests
             DestroyIcon(hIcon);
         }
 
-        // マスクで透明にした左上は、α が全 0 のアイコンでも 0。α を持つ 32bpp アイコンはソースの値のまま。
         var topLeftIsOpaque = bitsPerPixel == 32 && sourceAlpha == 255;
         Assert.Equal((Size, Size), (width, height));
         Assert.Equal(ExpectedPixels(topLeftIsOpaque), pixels);
@@ -135,7 +134,6 @@ public sealed class FileIconHelperTests
 
         for (var storedRow = 0; storedRow < Size; storedRow++)
         {
-            // AND マスク（1 = 透明）。トップダウンの y=0 の左端（先頭バイトの最上位ビット）だけ透明にする。
             var isTopRow = storedRow == Size - 1;
             writer.Write(isTopRow ? 0x80 : 0);
         }

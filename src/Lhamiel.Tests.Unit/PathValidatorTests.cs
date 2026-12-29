@@ -12,12 +12,9 @@ public class PathValidatorTests
 {
     private static HashSet<string> Set(params string[] paths) => new(paths, StringComparer.OrdinalIgnoreCase);
 
-    // === IsAnyCandidateProtected（照合規則） ===
-
     [Fact]
     public void IsAnyCandidateProtected_ADriveRoot()
     {
-        // 候補は末尾の区切りを除いた形（C:\ は "C:"）で渡される。
         Assert.True(PathValidator.IsAnyCandidateProtected(Set("C:"), Set(), matchSubdirectories: false));
     }
 
@@ -59,7 +56,6 @@ public class PathValidatorTests
     [Fact]
     public void IsAnyCandidateProtected_ASiblingThatOnlySharesThePrefix()
     {
-        // C:\Windows2 は C:\Windows の配下ではない。
         Assert.False(PathValidator.IsAnyCandidateProtected(
             Set(@"C:\Windows2"), Set(@"C:\Windows"), matchSubdirectories: true));
     }
@@ -67,7 +63,6 @@ public class PathValidatorTests
     [Fact]
     public void IsAnyCandidateProtected_OnlyTheLinkTargetIsProtected()
     {
-        // 字句上のパスは安全でも、ジャンクションの実体が保護対象なら保護する。
         Assert.True(PathValidator.IsAnyCandidateProtected(
             Set(@"C:\Work\link", @"C:\Windows"), Set(@"C:\Windows"), matchSubdirectories: true));
     }
@@ -78,14 +73,11 @@ public class PathValidatorTests
         Assert.False(PathValidator.IsAnyCandidateProtected(Set(), Set(@"C:\Windows"), matchSubdirectories: true));
     }
 
-    // === IsProtectedDirectory ===
-
     [Theory]
     [InlineData(null, TestDisplayName = "null")]
     [InlineData("   ", TestDisplayName = "whitespace")]
     public void IsProtectedDirectory_ABlankPath(string? path)
     {
-        // null/空の場合は安全のために保護されているとみなす。
         Assert.True(PathValidator.IsProtectedDirectory(path!));
     }
 
@@ -127,8 +119,6 @@ public class PathValidatorTests
     {
         Assert.False(PathValidator.IsProtectedDirectory(Path.Combine(Path.GetTempPath(), "test_subfolder_" + Guid.NewGuid())));
     }
-
-    // === IsSystemCriticalDirectory ===
 
     [Theory]
     [InlineData(null, TestDisplayName = "null")]
@@ -174,8 +164,6 @@ public class PathValidatorTests
     [Fact]
     public void IsSystemCriticalDirectory_ASubfolderOfSystem32()
     {
-        // 回帰防止: Windows/System32/drivers 等のサブフォルダーも保護対象であること。
-        // 旧実装は完全一致のみで、settings.json 改竄経由で `C:\Windows\System32\drivers` を出力先に設定できた。
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         Assert.SkipWhen(string.IsNullOrEmpty(windows), "Windows フォルダーが解決できない");
 

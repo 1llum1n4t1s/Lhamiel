@@ -33,7 +33,6 @@ internal static partial class AcrylicFallbackHelper
 
     private static void Apply(Window window)
     {
-        // 全ウィンドウ共通構造: root Panel 直下に ExperimentalAcrylicBorder
         if (window.Content is not Panel rootPanel)
             return;
         var acrylic = rootPanel.Children.OfType<ExperimentalAcrylicBorder>().FirstOrDefault();
@@ -45,9 +44,8 @@ internal static partial class AcrylicFallbackHelper
         if (fallback is null)
         {
             if (!useFallback)
-                return; // アクリルが効く環境では何も足さない
+                return;
             fallback = new Border { Name = FallbackBorderName, IsHitTestVisible = false };
-            // Brush.Window はテーマ切替で Color が差し替わる共有ブラシ（ライト/ダーク追従はこれで足りる）
             fallback.Bind(Border.BackgroundProperty, window.GetResourceObservable("Brush.Window"));
             rootPanel.Children.Insert(rootPanel.Children.IndexOf(acrylic), fallback);
         }
@@ -72,7 +70,6 @@ internal static partial class AcrylicFallbackHelper
     {
         if (!acrylicGranted)
             return true;
-        // Windows は透過効果 OFF / RDP でも acrylicGranted=true を返すので OS 状態で補正する
         return isWindows && (isRemoteSession || !transparencyEnabled);
     }
 
@@ -96,7 +93,6 @@ internal static partial class AcrylicFallbackHelper
                 @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize",
                 "EnableTransparency",
                 1);
-            // 値が無い / 想定外の型なら透過有効とみなして従来動作（アクリル）を維持
             return value is not int enabled || enabled != 0;
         }
         catch (Exception)
@@ -105,7 +101,6 @@ internal static partial class AcrylicFallbackHelper
         }
     }
 
-    // 引数・戻り値とも blittable な int のみ。旧 DllImport と同じく SetLastError なし。
     [LibraryImport("user32.dll")]
     private static partial int GetSystemMetrics(int nIndex);
 }

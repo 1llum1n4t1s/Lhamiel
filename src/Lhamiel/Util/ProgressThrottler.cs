@@ -32,7 +32,6 @@ internal sealed class ProgressThrottler
         {
             var isBoundary = percentage <= 0 || percentage >= 100;
 
-            // 中間値は単調増加を保証し、スロットリングを適用
             if (!isBoundary)
             {
                 if (percentage <= _lastPercentage) return false;

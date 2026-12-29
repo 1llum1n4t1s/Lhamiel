@@ -25,7 +25,6 @@ public static class IpcService
     /// </summary>
     private const int ConnectTotalTimeoutMs = 2000;
 
-    // 接続できても読み取りを停止した相手への送信で起動を無期限に止めない。
     private const int SendTimeoutMs = 2000;
 
     /// <summary>
@@ -85,7 +84,6 @@ public static class IpcService
     internal static Task<bool> SendArgsToExistingInstanceAsync(string[] args, Action<uint> onConnected, CancellationToken cancellationToken = default) =>
         SendArgsToExistingInstanceAsync(args, PipeName, cancellationToken, onConnected);
 
-    // テスト用の通信先は引数で分離し、実行中の製品インスタンスへ流さない。
     internal static Task<bool> SendArgsToExistingInstanceAsync(string[] args, string pipeName, CancellationToken cancellationToken = default) =>
         SendArgsToExistingInstanceAsync(args, pipeName, cancellationToken, null);
 
@@ -93,9 +91,6 @@ public static class IpcService
     {
         var startedAt = Environment.TickCount64;
         var attempt = 0;
-        // 指数バックオフ: サーバー再生成中の競合や AV/EDR の一時干渉が連続するケースで
-        // 固定 50ms のスピンを避け、CPU と Named Pipe の競合を緩和する。
-        // 初回 50ms → 100ms → 200ms → 400ms (上限) で、合計 750ms 程度の窓内に収まる。
         const int InitialRetryDelayMs = 50;
         const int MaxRetryDelayMs = 400;
         var retryDelayMs = InitialRetryDelayMs;
@@ -105,14 +100,11 @@ public static class IpcService
             attempt++;
             try
             {
-                // PipeOptions.CurrentUserOnly: 同名のパイプを別ユーザーが先回りして
-                // 作成していた場合の接続・書き込みを拒否する（悪意ある待ち伏せへの保険）。
                 using var client = new NamedPipeClientStream(
                     ".", pipeName, PipeDirection.Out,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await client.ConnectAsync(ConnectAttemptTimeoutMs, cancellationToken);
 
-                // 権限は JSON を渡す前に実際の IPC 受信者へ付与する。取得失敗時も送信は維持する。
                 if (onConnected is not null && OperatingSystem.IsWindows())
                 {
                     if (NativeMethods.GetNamedPipeServerProcessId(client.SafePipeHandle, out var serverPid))
@@ -124,9 +116,6 @@ public static class IpcService
                 var json = JsonSerializer.Serialize(args, AppJsonContext.Default.StringArray);
                 var buffer = Encoding.UTF8.GetBytes(json);
 
-                // 事前 size チェック: サーバー側 MaxRequestJsonBytes を超えると
-                // truncate された JSON でサーバーが Deserialize 失敗 → リクエスト破棄となる。
-                // クライアント側で先に拒否することで、送信成功を返した後に handoff が消える事故を防ぐ。
                 if (buffer.Length > MaxRequestJsonBytes)
                 {
                     Logger.Log(
@@ -140,12 +129,6 @@ public static class IpcService
                 sendTimeout.CancelAfter(SendTimeoutMs);
                 await client.WriteAsync(buffer, sendTimeout.Token);
 
-                // FlushAsync でキャンセルトークンを伝搬させたうえで、
-                // WaitForPipeDrain でパイプ他端が受信完了するまで同期待機。
-                // 通常はローカル Named Pipe なので即時返るが、対向側（既存インスタンス）が
-                // ハングしているケースに備えて Task.Run でバックグラウンドへオフロード + WaitAsync で
-                // PipeDrainTimeoutMs の上限を設ける。タイムアウトしても送信自体は完了済みなので
-                // 起動を継続して問題ない（既存インスタンスのフォアグラウンド化は失敗扱い）。
                 await client.FlushAsync(sendTimeout.Token);
                 try
                 {
@@ -162,7 +145,6 @@ public static class IpcService
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                // 呼び出し側からの明示キャンセル。リトライせず即終了。
                 Logger.Log("IPC引数送信がキャンセルされました", LogLevel.Debug);
                 return false;
             }
@@ -173,17 +155,12 @@ public static class IpcService
             }
             catch (TimeoutException)
             {
-                // サーバー再生成の瞬間に落ちた可能性があるのでリトライ（指数バックオフ）
                 try { await Task.Delay(retryDelayMs, cancellationToken); }
                 catch (OperationCanceledException) { return false; }
                 retryDelayMs = Math.Min(retryDelayMs * 2, MaxRetryDelayMs);
             }
             catch (IOException ex)
             {
-                // broken pipe / 接続拒否 / サーバー再生成の隙間などは
-                // ConnectTotalTimeoutMs の窓が残っている限りリトライし続ける。
-                // 旧実装は attempt < 5 の when ガードで 5 回目以降を generic catch に
-                // 落として即 false を返しており、実質 ~200ms で打ち切られていた。
                 Logger.Log($"IPC送信リトライ({attempt}回目): {ex.Message}");
                 try { await Task.Delay(retryDelayMs, cancellationToken); }
                 catch (OperationCanceledException) { return false; }
@@ -191,7 +168,6 @@ public static class IpcService
             }
             catch (Exception ex)
             {
-                // IOException 以外の例外（シリアライズ失敗等）はリトライしても解決しないため即失敗
                 Logger.Log($"IPC引数送信エラー: {ex.Message}");
                 return false;
             }
@@ -214,12 +190,11 @@ public static class IpcService
 
     internal static async Task StartServerAsync(Action<string[]> onArgsReceived, string pipeName, CancellationToken cancellationToken)
     {
+        var failures = 0;
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
-                // PipeOptions.CurrentUserOnly: 同一ログオンユーザーのプロセスからの接続のみ許可
-                // （悪意ある別ユーザープロセスや低権限アカウントからのコマンド注入を防ぐ）
                 using var server = new NamedPipeServerStream(
                     pipeName,
                     PipeDirection.In,
@@ -227,24 +202,12 @@ public static class IpcService
                     PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
-                // 接続を待機
                 await server.WaitForConnectionAsync(cancellationToken);
+                failures = 0;
 
-                // PipeOptions.CurrentUserOnly で外部ユーザーの攻撃は防げるが、同一ユーザーの
-                // バグったプロセスや誤動作による大量送信でメモリ枯渇するのを防ぐため、
-                // クラスレベル定数 MaxRequestJsonBytes (1MB) で読み取りサイズに上限を設ける。
-                // ArrayPool 経由で長期生存・再利用される。
                 var buffer = ArrayPool<byte>.Shared.Rent(MaxRequestJsonBytes);
                 try
                 {
-                    // 個別リクエスト処理は専用 try/catch で囲む。
-                    // 不正な JSON / Deserialize 失敗 / onArgsReceived ハンドラ内例外などが
-                    // 外側 catch まで伝搬すると、構造的エラー（パイプ破損等）と同じく 100ms 待機経路に
-                    // 落ちて応答性が悪化するため、リクエスト単位で握って次接続待ちに進む。
-                    //
-                    // 読み取りタイムアウト: クライアントが接続だけして送信しない（ハング / 悪意）
-                    // ケースに備え、外側 cancellationToken に RequestReadTimeoutMs を上乗せした
-                    // linked CTS を ReadAsync に渡す。タイムアウトしたリクエストは握って次接続へ進む。
                     using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     readCts.CancelAfter(RequestReadTimeoutMs);
                     try
@@ -253,16 +216,10 @@ public static class IpcService
                         while (totalRead < MaxRequestJsonBytes)
                         {
                             var n = await server.ReadAsync(buffer.AsMemory(totalRead, MaxRequestJsonBytes - totalRead), readCts.Token);
-                            if (n == 0) break; // EOF
+                            if (n == 0) break;
                             totalRead += n;
                         }
 
-                        // オーバーフロー検知:
-                        // 上限に到達してループを抜けた場合、まだ送信側にデータが残っている可能性がある。
-                        // そのまま Deserialize すると JSON 末尾が切れて JsonException → 接続切り直し
-                        // となるが、送信側は WriteAsync 成功で true を返しているため引数 handoff が
-                        // サイレントに失われる。プローブ読み取り 1 バイトで残データの有無を判定し、
-                        // オーバーフロー時は明示的に警告ログを出してリクエストを破棄する。
                         var overflowed = false;
                         if (totalRead == MaxRequestJsonBytes)
                         {
@@ -278,14 +235,11 @@ public static class IpcService
                             }
                         }
 
-                        // ReadOnlySpan<byte> オーバーロードに直接渡すことで、中間 string アロケーションを回避する。
-                        // System.Text.Json は UTF-8 バイト列を直接デシリアライズ可能。
                         if (!overflowed && totalRead > 0)
                         {
                             var args = JsonSerializer.Deserialize(buffer.AsSpan(0, totalRead), AppJsonContext.Default.StringArray);
                             if (args != null)
                             {
-                                // JSON の配列要素は null を許すが、CLI 引数の契約では受け付けない。
                                 if (Array.Exists(args, static argument => argument is null))
                                     throw new InvalidDataException("IPC 引数に null 要素が含まれています。");
                                 onArgsReceived(args);
@@ -294,10 +248,6 @@ public static class IpcService
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
-                        // readCts のタイムアウト発火（外側 cancellationToken は未キャンセル）。
-                        // 「クライアントが接続だけして送信しないハング」シナリオなので、
-                        // 握って次接続待ちに進む。外側 cancellationToken のキャンセルは握らずに
-                        // 外側 catch (OperationCanceledException) → break 経路に通す。
                         Logger.Log(
                             $"IPC リクエスト読み取りが {RequestReadTimeoutMs}ms でタイムアウト（送信なし）。次接続待ちに進む。",
                             LogLevel.Warning);
@@ -309,12 +259,9 @@ public static class IpcService
                 }
                 finally
                 {
-                    // clearArray:true → JSON にコマンドライン引数（パス等）が含まれるため
-                    // 次の Rent ユーザーが残骸を読まないよう確実にゼロクリア
                     ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
                 }
 
-                // クライアントが切断されるのを待つか、サーバーを再作成するためにループを回す
                 if (server.IsConnected)
                 {
                     server.Disconnect();
@@ -326,12 +273,11 @@ public static class IpcService
             }
             catch (Exception ex)
             {
-                // OperationCanceledException 以外のエラーのみログ出力
                 if (!cancellationToken.IsCancellationRequested)
                 {
-                    Logger.Log($"IPCサーバーエラー: {ex.Message}");
-                    // エラー時は少し待機してリトライ（頻繁なリトライを防ぐ）
-                    await Task.Delay(100, cancellationToken);
+                    if (failures == 0)
+                        Logger.Log($"IPCサーバーエラー（回復するまで再試行し、同じ失敗は記録しない）: {ex.Message}", LogLevel.Warning);
+                    await Task.Delay(Math.Min(100 << Math.Min(failures++, 6), 5000), cancellationToken);
                 }
             }
         }

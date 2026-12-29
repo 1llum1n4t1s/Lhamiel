@@ -25,10 +25,6 @@ public class ArchiveExtractorAdversarialTests
         Assert.Equal("preserve", File.ReadAllText(outsideFile));
     }
 
-    // ==============================
-    // 境界値 — GetBaseOutputDirectory
-    // ==============================
-
     /// <summary>
     /// outputToSameDirectory=true でアーカイブパスにディレクトリがない → defaultOutputDir にフォールバック
     /// （Path.GetDirectoryName("test.zip") は "" で、空白なら既定の出力先を使う）。
@@ -40,10 +36,6 @@ public class ArchiveExtractorAdversarialTests
 
         Assert.Equal(@"C:\output", result);
     }
-
-    // ==============================
-    // 境界値 — SupportedExtensions
-    // ==============================
 
     /// <summary>
     /// SupportedExtensions が文書化された 19 形式と完全一致する（展開・関連付けの公開互換）。
@@ -59,10 +51,6 @@ public class ArchiveExtractorAdversarialTests
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), ArchiveExtractor.SupportedExtensions.Order(StringComparer.Ordinal));
     }
-
-    // ==============================
-    // 境界値・極端入力 — GetArchiveBaseName
-    // ==============================
 
     /// <summary>複合拡張子・重複拡張子・大文字・ドット多数・未知拡張子・空入力の変換。</summary>
     [Theory]
@@ -100,18 +88,14 @@ public class ArchiveExtractorAdversarialTests
 
     /// <summary>
     /// アーカイブ由来の出力先は常に基準ディレクトリの子になる。
+    /// 名前ごとの分類は <see cref="GetArchiveBaseName_UnsafeOutputName_UsesSafeFallback"/> が持つ。
     /// </summary>
-    [Theory]
-    [InlineData("...zip")]
-    [InlineData("..tar.gz")]
-    [InlineData("...tar.gz")]
-    [InlineData("CON.zip")]
-    [InlineData(".zip")]
-    public void ResolveArchiveOutputDirectory_UnsafeArchiveName_StaysInsideBase(string archiveName)
+    [Fact]
+    public void ResolveArchiveOutputDirectory_UnsafeArchiveName_StaysInsideBase()
     {
-        var baseDirectory = Path.Combine(Path.GetTempPath(), "Lhamiel-OutputBase-" + archiveName.Length);
+        var baseDirectory = Path.Combine(Path.GetTempPath(), "Lhamiel-OutputBase");
 
-        var result = ArchiveExtractor.ResolveArchiveOutputDirectory(baseDirectory, archiveName);
+        var result = ArchiveExtractor.ResolveArchiveOutputDirectory(baseDirectory, ".zip");
 
         Assert.Equal(Path.Combine(Path.GetFullPath(baseDirectory), "archive"), result);
     }

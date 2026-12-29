@@ -45,8 +45,6 @@
       <Extensions>
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
-            <!-- 展開・圧縮は「Lhamiel」見出しのサブコマンドとして DLL が返す。複数 verb を Shell に自動でまとめさせると、
-                 見出しのアイコンをパッケージのロゴから解決して白紙になることがあるため、見出しも自前の COM コマンドにする。 -->
             <desktop5:ItemType Type="*">
               <desktop5:Verb Id="LhamielGroupCommand" Clsid="634F73EC-3A0C-4652-957D-657105C8B864" />
             </desktop5:ItemType>

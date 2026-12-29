@@ -39,8 +39,6 @@ internal static class ExtractionDestinationGate
             entry = Entries.GetOrAdd(key, static _ => new Entry());
             lock (entry.SyncRoot)
             {
-                // 参照数 0 の解放処理が辞書から削除する直前のエントリを取得した場合は、
-                // 削除完了後に新しいエントリを取り直す。
                 if (entry.Removed)
                     continue;
 
@@ -81,7 +79,6 @@ internal static class ExtractionDestinationGate
         List<FileStream> handles,
         CancellationToken cancellationToken)
     {
-        // TEMP の上書きに左右されず、同じユーザーの全 worker が同じ場所を使う。
         var lockDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Temp", "Lhamiel-extraction-locks");
@@ -95,14 +92,11 @@ internal static class ExtractionDestinationGate
             {
                 var normalized = Path.TrimEndingDirectorySeparator(path);
                 hierarchy.TryGetValue(normalized, out var exclusive);
-                // 同じキーが片方の祖先と他方の末端なら、末端の排他を優先する。
                 hierarchy[normalized] = exclusive || isDestination;
                 isDestination = false;
             }
         }
 
-        // 旧 root→leaf の鎖もこの全順序の部分列。実パスと旧表記の鎖を合わせても
-        // 循環待ちを作らず、旧 worker の同じ字句表記との保護を維持する。
         foreach (var (path, isDestination) in hierarchy.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase))
         {
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
@@ -121,7 +115,6 @@ internal static class ExtractionDestinationGate
                 }
                 catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
                 {
-                    // 共有/ロック違反だけを待つ。アクセス拒否や容量不足は隠さない。
                     await Task.Delay(50, cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -146,8 +139,6 @@ internal static class ExtractionDestinationGate
                 return;
 
             entry.Removed = true;
-            // Removed=true を見た取得側はこのエントリを使用しないため、キーだけの TryRemove でも
-            // 新しいエントリを誤って消す競合は起きない（新規追加は本エントリの削除後のみ）。
             Entries.TryRemove(key, out _);
         }
     }

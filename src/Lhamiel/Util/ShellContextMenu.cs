@@ -72,7 +72,6 @@ internal static class ShellContextMenu
         Func<bool, bool, bool>? setEnabled = null)
     {
         ArgumentNullException.ThrowIfNull(readCurrentSettings);
-        // 起動直後の切替を待たせないよう、適用中なら譲って保留（マーカー）を残す。
         if (!Monitor.TryEnter(ApplyGate, 0))
             return PendingRefreshResult.Busy;
         try
@@ -146,13 +145,18 @@ internal static class ShellContextMenu
     {
         try
         {
-            RemoveRegistration(
-                Registry.CurrentUser,
-                ClassesRootPath,
-                AppPathResolver.ExecutablePath,
-                UnregisterModernPackageNative);
-
-            FileAssociation.NotifyExplorer();
+            try
+            {
+                RemoveRegistration(
+                    Registry.CurrentUser,
+                    ClassesRootPath,
+                    AppPathResolver.ExecutablePath,
+                    UnregisterModernPackageNative);
+            }
+            finally
+            {
+                FileAssociation.NotifyExplorer();
+            }
             Logger.Log("右クリックメニューの登録を解除しました。", LogLevel.Debug);
             return true;
         }
@@ -180,21 +184,16 @@ internal static class ShellContextMenu
 
         if (!extractEnabled && !compressEnabled)
         {
-            // sparse パッケージを削除すると、Explorer が DLL を使用中の間は削除保留になり、
-            // 直後の再有効化やアプリ更新による再登録が ERROR_BLOCKED_BY_PENDING_PACKAGE_REMOVAL で失敗する。
-            // 通常の設定変更ではパッケージを維持し、ネイティブ拡張の表示フラグだけを無効にする。
             Unregister(root, classesRootPath);
             WriteState(root, classesRootPath, extractEnabled: false, compressEnabled: false);
             return;
         }
 
-        // モダン登録の失敗時は、従来型と公開済みの表示状態を変更しない。
         var useSelectionHandler = preferModernMenu
             && TryRegisterModernPackage(appPath, registerModernPackage, isModernPackageCurrent);
 
         if (useSelectionHandler && checkSelectionCommandActivation != null)
         {
-            // 配置成功だけでは旧 COM サーバーの終了を保証しない。未対応時は従来コマンドを使う。
             var extensionPath = GetModernArtifacts(appPath).ExtensionPath;
             if (extractEnabled)
                 useSelectionHandler &= CanUseSelectionHandler(extensionPath, ExtractCommandClsid, checkSelectionCommandActivation);
@@ -202,8 +201,6 @@ internal static class ShellContextMenu
                 useSelectionHandler &= CanUseSelectionHandler(extensionPath, CompressCommandClsid, checkSelectionCommandActivation);
         }
 
-        // 従来型の verb 名もネイティブ拡張の canonical GUID に揃え、旧名から移行する。
-        // 生の command は COM 非対応のファイルマネージャーや未登録環境向けに維持する。
         Register(root, classesRootPath, appPath, extractEnabled, compressEnabled, useSelectionHandler);
         WriteState(root, classesRootPath, extractEnabled, compressEnabled);
     }
@@ -240,10 +237,12 @@ internal static class ShellContextMenu
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(unregisterModernPackage);
 
-        // DLL が Explorer に残っていても即座に項目を隠せるよう、状態を先に削除する。
-        Unregister(root, classesRootPath);
-        DeleteState(root, classesRootPath);
-        _ = TryUnregisterModernPackage(appPath, unregisterModernPackage);
+        FileAssociation.RunAllSteps(
+        [
+            () => Unregister(root, classesRootPath),
+            () => DeleteState(root, classesRootPath),
+            () => _ = TryUnregisterModernPackage(appPath, unregisterModernPackage),
+        ]);
     }
 
     internal static bool TryRegisterModernPackage(
@@ -270,7 +269,6 @@ internal static class ShellContextMenu
             externalLocationUri);
         if (hResult == PackagePendingRemovalHResult)
         {
-            // 削除保留による配置拒否は登録成功ではない。既存の verb と表示状態を保持する。
             Logger.Log(
                 "右クリックメニューのパッケージは削除保留中のため登録できません。ログオフ・再ログオン後に再試行してください。",
                 LogLevel.Warning);
@@ -304,13 +302,11 @@ internal static class ShellContextMenu
 
     private static unsafe bool IsModernPackageCurrentNative(string extensionPath, string directory, ulong version)
     {
-        // EffectiveExternalPath は末尾区切り付き。配布 DLL の完全比較にも同じ表記を渡す。
         if (!Path.EndsInDirectorySeparator(directory))
             directory += Path.DirectorySeparatorChar;
         var module = NativeLibrary.Load(extensionPath);
         try
         {
-            // 古い配布 DLL には照合 API が無いため、従来の登録経路で更新する。
             if (!NativeLibrary.TryGetExport(module, "LhamielIsSparsePackageCurrent", out var address))
                 return false;
             var query = (delegate* unmanaged[Stdcall]<char*, char*, ulong, int>)address;
@@ -468,14 +464,16 @@ internal static class ShellContextMenu
     /// <summary>GUID への移行前を含め、新旧すべての Lhamiel verb を削除する。</summary>
     internal static void Unregister(RegistryKey root, string classesRootPath)
     {
-        foreach (var targetClass in LegacyTargetClasses)
+        var verbPaths = LegacyTargetClasses.SelectMany(targetClass => new[]
         {
-            root.DeleteSubKeyTree(BuildLegacyVerbPath(classesRootPath, targetClass), throwOnMissingSubKey: false);
-            root.DeleteSubKeyTree(BuildVerbPath(classesRootPath, targetClass, ContextMenuOperation.Extract), throwOnMissingSubKey: false);
-            root.DeleteSubKeyTree(BuildVerbPath(classesRootPath, targetClass, ContextMenuOperation.Compress), throwOnMissingSubKey: false);
-            root.DeleteSubKeyTree($@"{classesRootPath}\{targetClass}\shell\{PreviousExtractVerbName}", throwOnMissingSubKey: false);
-            root.DeleteSubKeyTree($@"{classesRootPath}\{targetClass}\shell\{PreviousCompressVerbName}", throwOnMissingSubKey: false);
-        }
+            BuildLegacyVerbPath(classesRootPath, targetClass),
+            BuildVerbPath(classesRootPath, targetClass, ContextMenuOperation.Extract),
+            BuildVerbPath(classesRootPath, targetClass, ContextMenuOperation.Compress),
+            $@"{classesRootPath}\{targetClass}\shell\{PreviousExtractVerbName}",
+            $@"{classesRootPath}\{targetClass}\shell\{PreviousCompressVerbName}",
+        });
+        FileAssociation.RunAllSteps(verbPaths.Select<string, Action>(
+            path => () => root.DeleteSubKeyTree(path, throwOnMissingSubKey: false)));
     }
 
     internal static void WriteState(

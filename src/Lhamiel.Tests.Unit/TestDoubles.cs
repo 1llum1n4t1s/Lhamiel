@@ -2,12 +2,6 @@ using Lhamiel.Util;
 
 namespace Lhamiel.Tests.Unit;
 
-// ArchiveProcessor の static seam（MessageServiceImpl / UiDispatcherImpl）を差し替えるテストで
-// 共通に使うテストダブル。以前は ArchiveProcessorTests / ArchiveProcessorAdversarialTests /
-// ArchiveProcessorPasswordTests / HeaderEncryptedArchiveTests がそれぞれ同等の private 入れ子クラスを持っていた。
-// 差し替えたテストは従来どおり [Collection("ArchiveProcessor")] で直列実行し、Dispose で元の実装へ戻すこと
-// （このファイルは seam の差し替え・復元を行わない）。
-
 /// <summary>
 /// エラー通知を記録するメッセージサービスのスタブ。
 /// 並列展開・並列圧縮から同時に呼ばれても記録が壊れないよう、追加時に <see cref="Errors"/> をロックする。
@@ -21,10 +15,17 @@ internal sealed class RecordingMessageService : IMessageService
     /// <summary>ShowInfo に渡されたメッセージを呼び出し順に保持する。</summary>
     public List<string> Infos { get; } = [];
 
+    /// <summary>全体取消でも閉じない案内として依頼されたメッセージ。</summary>
+    public List<string> KeptOpen { get; } = [];
+
     public Task ShowError(string message, string? title = null)
     {
         lock (Errors)
+        {
             Errors.Add(message);
+            if (MessageService.IsKeepingOpen)
+                KeptOpen.Add(message);
+        }
         return Task.CompletedTask;
     }
 

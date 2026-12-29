@@ -6,7 +6,7 @@
 
 ```powershell
 dotnet build scripts/WorkerOutcomeE2E/Probe.csproj -c Release -o scripts/WorkerOutcomeE2E/bin/e2e
-$env:LHAMIEL_OUTCOME_TEST_ROOT = 'C:\absolute\fresh-artifacts-directory'
+$env:LHAMIEL_OUTCOME_TEST_ROOT = '<空の絶対パス>'
 & scripts/WorkerOutcomeE2E/bin/e2e/Lhamiel.Tests.Unit.exe --observe
 ```
 

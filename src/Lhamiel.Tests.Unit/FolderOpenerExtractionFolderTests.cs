@@ -13,7 +13,6 @@ public sealed class FolderOpenerExtractionFolderTests : IDisposable
 {
     private const string RootName = "ArchiveRoot";
 
-    // 一時ディレクトリの削除は共通ヘルパー TestDirectory の Dispose（best-effort）に任せる。
     private readonly TestDirectory _temp = TestDirectory.Create("Lhamiel_open_folder");
 
     public void Dispose() => _temp.Dispose();

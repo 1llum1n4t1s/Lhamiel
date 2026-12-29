@@ -69,8 +69,6 @@ public class ArchiveErrorHandlerTests
     private static Classification ExpectIoError(string exceptionMessage)
         => Expect(ArchiveErrorType.Unknown, "IOError", exceptionMessage, recoverable: true);
 
-    // === AnalyzeError: 型による分類 ===
-
     [Fact]
     public void AnalyzeError_FileNotFound()
     {
@@ -96,8 +94,6 @@ public class ArchiveErrorHandlerTests
     [Fact]
     public void AnalyzeError_EncryptionException_IsEncryptedNotGenericIoError()
     {
-        // EncryptionException は IOException を継承しているため、IOException ケースより先に
-        // マッチしなければ本来の案内（「パスワードが必要」）ではなく「I/O エラー」になってしまう。
         var actual = Classify(new EncryptionException());
 
         Assert.Equal(ExpectEncrypted(), actual);
@@ -124,18 +120,12 @@ public class ArchiveErrorHandlerTests
     [Fact]
     public void AnalyzeError_OperationCanceled_IsNotMisclassifiedAsEncrypted()
     {
-        // パスワード入力キャンセル経路は ArchiveExtractor で OperationCanceledException に
-        // 変換され、上位 ArchiveProcessor の when (ex is not OperationCanceledException) で
-        // AnalyzeError 経路から除外される。万一直接渡された場合も「パスワードが違います」
-        // と誤分類されないことが重要。現状は default 分岐の「想定外」になる。
         var actual = Classify(new OperationCanceledException("user cancelled"));
 
         Assert.Equal(
             Expect(ArchiveErrorType.Unknown, "Unexpected", "user cancelled", recoverable: true),
             actual);
     }
-
-    // === AnalyzeError: IOException（HResult → メッセージの順） ===
 
     [Theory]
     [InlineData(WindowsHResults.ErrorDiskFull, TestDisplayName = "ERROR_DISK_FULL")]
@@ -184,8 +174,6 @@ public class ArchiveErrorHandlerTests
         Assert.Equal(ExpectIoError("something else"), actual);
     }
 
-    // === AnalyzeError: InvalidOperationException（破損の判定: HResult → キーワード） ===
-
     [Theory]
     [InlineData("File is corrupted", TestDisplayName = "English: corrupt")]
     [InlineData("Data is damaged", TestDisplayName = "English: damaged")]
@@ -198,7 +186,6 @@ public class ArchiveErrorHandlerTests
     [InlineData("チェックサムが一致しません", TestDisplayName = "Japanese: チェックサム")]
     public void AnalyzeError_InvalidOperation_CorruptionKeyword(string message)
     {
-        // 日本語は、日本語 OS で CLR が例外メッセージを翻訳したケースのフォールバック。
         var actual = Classify(new InvalidOperationException(message));
 
         Assert.Equal(ExpectCorrupted(message), actual);
@@ -207,7 +194,6 @@ public class ArchiveErrorHandlerTests
     [Fact]
     public void AnalyzeError_InvalidOperation_CorruptionHResultWithoutKeyword()
     {
-        // メッセージに破損キーワードが無くても HResult で破損判定できる。
         var ex = new InvalidOperationException("Unknown error occurred.") { HResult = WindowsHResults.ErrorCrc };
 
         var actual = Classify(ex);
@@ -218,7 +204,7 @@ public class ArchiveErrorHandlerTests
     [Fact]
     public void AnalyzeError_InvalidOperation_NeitherHResultNorKeyword()
     {
-        var ex = new InvalidOperationException("Something went wrong.") { HResult = unchecked((int)0x80004005) }; // E_FAIL
+        var ex = new InvalidOperationException("Something went wrong.") { HResult = unchecked((int)0x80004005) };
 
         var actual = Classify(ex);
 
@@ -227,7 +213,42 @@ public class ArchiveErrorHandlerTests
             actual);
     }
 
-    // === AnalyzeError: SevenZipException（Code → 内部例外の順に細分類） ===
+    private static readonly string[] MisleadingBackups = [@"C:\out\crc32.c.bak", @"C:\out\corrupt.bak"];
+
+    private static string WithBackups(string details)
+        => string.Join(Environment.NewLine, [details, App.Text("Error.OriginalKeptAt"), .. MisleadingBackups]);
+
+    [Fact]
+    public void AnalyzeError_RetainedBackup_PathWordsDoNotMeanCorruption()
+    {
+        var info = Classify(new RetainedBackupException(new InvalidOperationException("move failed"), MisleadingBackups));
+
+        Assert.Equal(
+            Expect(ArchiveErrorType.Unknown, "InvalidOperation", WithBackups("move failed"), recoverable: true),
+            info);
+    }
+
+    [Fact]
+    public void AnalyzeError_RetainedBackup_CorruptedCauseStaysCorrupted()
+    {
+        var info = Classify(new RetainedBackupException(new InvalidOperationException("CRC mismatch"), MisleadingBackups));
+
+        Assert.Equal(
+            Expect(ArchiveErrorType.CorruptedFile, "Corrupted",
+                WithBackups(CorruptedDetails("CRC mismatch").TrimEnd()), recoverable: false),
+            info);
+    }
+
+    [Fact]
+    public void ExtractionDetails_ShortPasswordHidesTheMessageButKeepsTheBackups()
+    {
+        var ex = new RetainedBackupException(new InvalidOperationException("secret abc"), MisleadingBackups);
+        var info = ArchiveErrorHandler.AnalyzeError(ex, Archive, Output);
+
+        var details = ArchiveProcessor.FormatExtractionErrorDetails(ex, info, sanitize: true);
+
+        Assert.Equal(WithBackups($"InvalidOperationException (HResult=0x{ex.InnerException!.HResult:X8})"), details);
+    }
 
     [Fact]
     public void AnalyzeError_SevenZip_WrongPassword()
@@ -302,7 +323,6 @@ public class ArchiveErrorHandlerTests
     [Fact]
     public void AnalyzeError_SevenZip_WrappedSevenZip_IsNotUnwrapped()
     {
-        // 自前の例外型 (SevenZip / Encryption) の内部例外は救済対象から除外する。
         var inner = new SevenZipException(SevenZipCode.WrongPassword) { HResult = WindowsHResults.ErrorDiskFull };
         var ex = new SevenZipException(SevenZipCode.UnsupportedMethod, inner);
 
@@ -310,8 +330,6 @@ public class ArchiveErrorHandlerTests
 
         Assert.Equal(ExpectUnsupported(), actual);
     }
-
-    // === AnalyzeError: UnLhaRe（Kind による分類。LZH 系は cccc 基準以下のため既存の例のみ） ===
 
     [Theory]
     [InlineData(LzhArchiveErrorKind.Format)]
@@ -361,8 +379,6 @@ public class ArchiveErrorHandlerTests
                 @"C:\input.lzh"),
             Snapshot(info));
     }
-
-    // === AnalyzeLzhCreateError ===
 
     [Fact]
     public void AnalyzeLzhCreateError_UnLhaReLimit_UsesLocalizedClassification()

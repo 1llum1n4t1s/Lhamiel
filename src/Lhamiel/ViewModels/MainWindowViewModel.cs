@@ -1,4 +1,3 @@
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -56,12 +55,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private const int DefaultCompressionLevel = 5;
 
     private readonly SettingsManager _settingsManager;
-    private readonly Func<Task<string?>> _pickExtractionFolder;
-    private readonly Func<Task<string?>> _pickCompressionFolder;
+    private Func<Task<string?>> _pickExtractionFolder;
+    private Func<Task<string?>> _pickCompressionFolder;
     private readonly Action<ProgressWindow> _showProgressWindow;
 
-    // PasswordModeRadioSyncCallback は CodeRabbit #3381138457 を受けて廃止し、
-    // MainWindow 側で INotifyPropertyChanged を購読する一般化された方式へ移行した。
     private bool _isLoading;
     private CancellationTokenSource? _autoSaveCts;
 
@@ -125,10 +122,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool HasInvalidSourceIgnoreFileNames =>
         !TryParseSourceIgnoreFileNamesText(SourceIgnoreFileNamesText, out _);
 
-    // ──────────────────────────────────────────────
-    // パスワード保護 (v1.0.181+)
-    // ──────────────────────────────────────────────
-
     /// <summary>
     /// パスワード保護を有効化するかどうか。OFF→ON 遷移時に <see cref="EncryptFileNames"/> を
     /// true にリセットする（decision #4: 「パスワード ON のたび強制 true」）。
@@ -153,8 +146,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsRememberModeActive))]
     private string _passwordMode = "PromptEachTime";
-
-    // === 派生プロパティ (XAML compiled binding 用) ===
 
     public bool IsZipFormat => string.Equals(SelectedCompressionFormat, "ZIP", StringComparison.OrdinalIgnoreCase);
     public bool IsSevenZipFormat => string.Equals(SelectedCompressionFormat, "7z", StringComparison.OrdinalIgnoreCase);
@@ -308,34 +299,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (hasValidSourceIgnoreFileNames)
                 s.SourceIgnoreFileNames = sourceIgnoreFileNames;
             s.Check4UpdatesOnStartup = Check4UpdatesOnStartup;
-            // 登録の適用中は、未適用の UI 値ではなく適用済みの値を保存する（終了時のフラッシュと登録状態を一致させる）。
             s.AddExtractToContextMenu = _contextMenuApplying ? _appliedExtractToContextMenu : AddExtractToContextMenu;
             s.AddCompressToContextMenu = _contextMenuApplying ? _appliedCompressToContextMenu : AddCompressToContextMenu;
             s.DirectoryStructureMode = (DirectoryStructureMode)SelectedDirectoryStructureMode;
             s.ZipCompressionLevel = ZipCompressionLevel;
             s.SevenZipCompressionLevel = SevenZipCompressionLevel;
             s.LzhCompressionMethod = LzhCompressionMethod;
-            // パスワード保護: 永続化するのは ON/OFF と Mode のみ。
-            // EncryptFileNames は実行時のみの選択値（パスワード ON のたびに true 強制リセット、
-            // decision #4）で、永続化は [JsonIgnore] が防ぐが、in-memory の Settings には同期する
-            // (codex P2 #3385301556)。シェル/IPC 圧縮 (App.ProcessCommandLineFiles) は
-            // FlushPendingAutoSave → CreateSnapshot (MemberwiseClone) で本メソッドの結果を
-            // そのまま見るため、ここで同期しないと UI でチェックを外しても snapshot が
-            // 古い値 (デフォルト true) を引きずり he=on で圧縮される。
-            // EncryptedCompressionPassword は ArchiveProcessor 側で MutateAndSave 経由で更新する。
-            //
-            // codex P2 #3384524013: TAR 選択中は false で永続化する (ドロップ経路の Snapshot 押し下げ
-            // と同じ coerce を永続層にも適用)。永続層に「TAR + 保護 ON」という矛盾状態を残すと、
-            // シェル/CLI 圧縮 (App.axaml.cs) が永続設定をそのまま使い、
-            // TryResolveCompressionPasswordAsync の TAR fail-loud guard に当たって
-            // アーカイブ作成前に必ず失敗する。VM 側の値は保持されるので、セッション内で
-            // ZIP/7z に戻せば次の AutoSave で true が復活する (TAR 選択のままアプリを
-            // 再起動した場合のみ保護 OFF からの再有効化が必要になる、許容トレードオフ)。
             s.IsPasswordProtectionEnabled = IsPasswordProtectionEnabled
                 && IsZipOrSevenZipFormat;
             s.PasswordMode = PasswordMode;
             s.EncryptFileNames = EncryptFileNames;
-            // 除外パターンは .lhaignore ファイルが真の源なので、settings.json には書き出さない。
         });
     }
 
@@ -344,13 +317,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         try
         {
             await Task.Delay(300, token).ConfigureAwait(false);
-            // VM の設定は UI スレッドでまとめて読み、待機中に取り消された保存は実行しない。
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 token.ThrowIfCancellationRequested();
                 ApplySettingsToManager();
             }, DispatcherPriority.Default, token).GetTask().ConfigureAwait(false);
-            // ディスク保存は背景で続け、設定変更や終了時フラッシュによる取消を再確認する。
             token.ThrowIfCancellationRequested();
             _settingsManager.Save();
         }
@@ -371,14 +342,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         App.SetLocale(value);
 
-        // ロケール変更後、App.Text() で動的に表示名を取得するドロップダウンを再描画
-        OnPropertyChanged(nameof(ThemeOptions));
-        OnPropertyChanged(nameof(FileIconOptions));
-        OnPropertyChanged(nameof(AppIconOptions));
+        RefreshLocalizedChoices();
         RefreshCompressionLevels();
-        // 保存済みパスワード状態ラベル ("設定済み" / "未設定 (次回...)") も App.Text() ベースなので
-        // ロケール変更で再評価が必要 (CodeRabbit outside-diff、MainWindowViewModel.cs:292-300)。
         OnPropertyChanged(nameof(SavedPasswordStatusText));
+        OnPropertyChanged(nameof(IgnoredUpdateTagDisplay));
+        RefreshLocalizedVersionTexts();
 
         AutoSave();
     }
@@ -409,13 +377,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (_isLoading)
             return;
 
-        // 空値 (ComboBox 初期化中の一時的な書き戻し) と同値は無視し、
-        // 実際にアイコンバリアントが変わったときだけ関連付けを再適用する。
         var normalized = Settings.NormalizeFileIconVariant(value);
         if (string.IsNullOrEmpty(value) || string.Equals(normalized, _appliedFileIconVariant, StringComparison.Ordinal))
             return;
 
-        // 適用できなかったときは適用済みの値を進めず、選び直しで再適用できるようにする。
         var previousApplied = _appliedFileIconVariant;
         _appliedFileIconVariant = normalized;
         if (!ApplyAssociationSettings(refreshAssociatedIcons: true))
@@ -435,11 +400,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         _appliedAppIconVariant = normalized;
         AppIconManager.ApplyToOpenWindows(normalized);
-        // 開いているウィンドウのアイコンはメモリ上の表示だけなので適用する。ショートカット（外部ファイル）は、
-        // 設定を読めていないセッションでは書き換えない。
         if (RefuseExternalChangeWhenSettingsUnreadable())
             return;
-        ShortcutCreator.RefreshKnownApplicationShortcutIcons(normalized);
+        if (!ShortcutCreator.RefreshKnownApplicationShortcutIcons(normalized, retry: false))
+            Program.MarkShortcutIconRestorePending();
     }
 
     /// <summary>
@@ -479,10 +443,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private static bool TryParseSourceIgnoreFileNamesText(string text, out string[] fileNames) =>
         Settings.TryNormalizeSourceIgnoreFileNames(text.Split('\n'), out fileNames);
 
-    // ──────────────────────────────────────────────
-    // パスワード保護のハンドラ + コマンド
-    // ──────────────────────────────────────────────
-
     private bool _suppressPasswordModeWipe;
 
     /// <summary>
@@ -493,7 +453,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (value)
         {
-            // パスワード ON にしたら毎回ファイル名暗号化も ON（decision #4）。
             EncryptFileNames = true;
         }
         AutoSave();
@@ -501,23 +460,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnEncryptFileNamesChanged(bool value)
     {
-        // 永続化しないので AutoSave は呼ばない（実行時のみの選択値）。
-        // 派生 UI への通知は [ObservableProperty] が自動発行する。
-        // in-memory の Settings への同期は、ドロップ経路は snapshot 直前の Mutate、
-        // シェル/IPC 経路は FlushPendingAutoSave → ApplySettingsToManager が担う
-        // (codex P2 #3385301556)。どちらも圧縮開始時に必ず通るため、ここでの即時同期は不要。
     }
 
     partial void OnPasswordModeChanged(string value)
     {
-        // 抑制フラグ ON（UI ロールバック中）は無視
         if (_suppressPasswordModeWipe)
         {
             AutoSave();
             return;
         }
 
-        // Remember → PromptEachTime 遷移 + 保存済みパスワードあり: ConfirmDialog で確認
         if (string.Equals(value, "PromptEachTime", StringComparison.Ordinal)
             && SettingsManager.Instance.Current.EncryptedCompressionPassword is { Length: > 0 })
         {
@@ -533,7 +485,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var owner = GetMainWindowSafe();
         if (owner is null)
         {
-            // MainWindow が無い経路（起動直後の race など）は安全側に倒して AutoSave のみ。
             AutoSave();
             return;
         }
@@ -550,7 +501,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            // 確認を経ないままモードだけが PromptEachTime で保存されないよう、画面を Remember へ戻す。
             RevertPasswordModeToRemember();
             Logger.LogException("保存済みパスワード削除の確認ダイアログでエラーが発生", ex);
             return;
@@ -558,7 +508,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         if (confirmed)
         {
-            // 1 トランザクションで mode + ciphertext を更新（中間状態を作らない、critique security #3）
             try
             {
                 SettingsManager.Instance.MutateAndSave(s =>
@@ -569,7 +518,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
             catch (Exception ex)
             {
-                // 保存中止・失敗時のメモリは SettingsManager が変更前へ戻し済み。UI だけを Remember へ戻す。
                 RevertPasswordModeToRemember();
                 Logger.LogException("保存済みパスワードの削除に失敗", ex);
                 _ = MessageService.ShowError(App.Text("Error.SaveSettingsFailed", ex.Message));
@@ -579,10 +527,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         else
         {
-            // RadioButton を Remember に戻す（_suppressPasswordModeWipe で再帰防止）
-            // PasswordMode セッターは ObservableProperty が PropertyChanged を発火するので、
-            // MainWindow 側で購読している InitPasswordModeRadioButtons が UI 上の radio も Remember に戻す
-            // (CodeRabbit #3381138457: PropertyChanged 購読方式に統一)。
             RevertPasswordModeToRemember();
         }
     }
@@ -617,7 +561,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            // 保存失敗時のメモリは SettingsManager が変更前へ戻し済み（表示と実体は一致している）。
             Logger.LogException("保存済みパスワードの削除に失敗", ex);
             _ = MessageService.ShowError(App.Text("Error.SaveSettingsFailed", ex.Message));
         }
@@ -630,10 +573,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private async Task ChangeSavedPasswordAsync()
     {
         var owner = GetMainWindowSafe();
-        // codex P2 #3384761806: ZIP 選択中は圧縮時 (TryResolveCompressionPasswordAsync) と
-        // 同じ ASCII 制約を入力時に検証する。バイパスすると「設定済」表示なのに ZIP 圧縮の
-        // たびに一時パスワードを要求される使えない保存値ができる。7z 選択中は非 ASCII も
-        // 有効なので制限しない (後で ZIP に切り替えた場合は圧縮時の再プロンプトで救済される)。
         var isZip = string.Equals(SelectedCompressionFormat, "ZIP", StringComparison.OrdinalIgnoreCase);
         var newPassword = await ArchiveProcessor.PromptCompressionPasswordAsync(
             App.Text("Settings.Compression.ChangeSavedPassword"), isZip, owner, CancellationToken.None);
@@ -642,11 +581,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            // 平文を扱う try スコープでログ redaction を掛ける (CodeRabbit #3381138482)。
-            // Protect 内部やこの try の catch で平文混入経路があってもマスクされる。
             using var _ = Logger.RegisterRedactionToken(newPassword);
             var ciphertext = CompressionPasswordSession.Protect(newPassword);
-            // 保存失敗時のメモリは SettingsManager が変更前へ戻す。
             SettingsManager.Instance.MutateAndSave(s => s.EncryptedCompressionPassword = ciphertext);
             OnPropertyChanged(nameof(HasSavedPassword));
             OnPropertyChanged(nameof(SavedPasswordStatusText));
@@ -658,12 +594,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>アクティブな MainWindow を取得する（取れない場合は null）。</summary>
+    /// <summary>ダイアログの親にできる MainWindow を取得する（閉じた・非表示なら null）。</summary>
     private static Window? GetMainWindowSafe()
     {
         try
         {
-            return (Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.MainWindow;
+            return MessageService.GetVisibleMainWindow();
         }
         catch { return null; }
     }
@@ -686,14 +622,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (_isLoading)
             return;
 
-        // 設定を読めていないセッションでは、既定値を根拠に登録を変えない（適用前に拒否して UI を戻す）。
         if (RefuseExternalChangeWhenSettingsUnreadable())
         {
-            RunWithoutSideEffects(rollback);
+            Dispatcher.UIThread.Post(() => RunWithoutSideEffects(rollback));
             return;
         }
 
-        // 登録中の切替は、実行中の適用ループが完了後に最新の UI 値を再確認して直列に処理する。
         if (_contextMenuApplying)
             return;
 
@@ -725,7 +659,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         try
         {
-            // UI の最新値が適用済みの値と違う間、1 件ずつ適用する。
             while (AddExtractToContextMenu != _appliedExtractToContextMenu
                    || AddCompressToContextMenu != _appliedCompressToContextMenu)
             {
@@ -736,7 +669,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 var succeeded = await work.ConfigureAwait(true);
                 _contextMenuRegistrationWork = null;
 
-                // 終了処理が結果を反映済み（または待ちきれず放棄）なので、二重の適用・保存・通知をしない。
                 if (_exiting)
                     return;
 
@@ -748,7 +680,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     continue;
                 }
 
-                // 適用に失敗した場合は、UI と永続設定を実際の適用済みの状態へ戻す。
                 RevertContextMenuToApplied();
                 _ = MessageService.ShowError(App.Text("Error.ApplyAssociation"));
             }
@@ -885,7 +816,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var savedSevenZipLevel = SevenZipCompressionLevel;
         var savedLzhMethod = LzhCompressionMethod;
 
-        // 呼び出し元（LoadFromSettings 中のロケール設定など）が読み込み中なら、その状態を壊さず元へ戻す。
         var wasLoading = _isLoading;
         _isLoading = true;
         try
@@ -899,7 +829,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             for (var i = 0; i < LzhCompressionMethods.Count; i++)
                 LzhCompressionMethods[i] = new LzhCompressionMethodItem(LzhCompressionMethods[i].Method);
 
-            // 選択状態を復元
             SelectedZipLevel = CompressionLevels.FirstOrDefault(l => l.Level == savedZipLevel);
             SelectedSevenZipLevel = CompressionLevels.FirstOrDefault(l => l.Level == savedSevenZipLevel);
             SelectedLzhMethod = LzhCompressionMethods.FirstOrDefault(m => m.Method == savedLzhMethod);
@@ -954,15 +883,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>
     /// テーマの選択肢（キー: 設定値、値: 表示名）
     /// </summary>
-    private static readonly ThemeItem[] _themeOptions =
+    public ObservableCollection<ThemeItem> ThemeOptions { get; } =
     [
         new("System", "Settings.Theme.System"),
         new("Dark", "Settings.Theme.Dark"),
         new("Light", "Settings.Theme.Light")
     ];
-    public ThemeItem[] ThemeOptions => _themeOptions;
 
-    private static readonly FileIconOption[] _fileIconOptions =
+    public ObservableCollection<FileIconOption> FileIconOptions { get; } =
     [
         new(Settings.FileIconVariantClassic, "Settings.Association.IconClassic"),
         new(Settings.FileIconVariantFolder, "Settings.Association.IconFolder"),
@@ -971,16 +899,41 @@ public sealed partial class MainWindowViewModel : ObservableObject
         new(Settings.FileIconVariantIceCube, "Settings.Association.IconIceCube"),
         new(Settings.FileIconVariantLeather, "Settings.Association.IconLeather")
     ];
-    public FileIconOption[] FileIconOptions => _fileIconOptions;
 
-    private static readonly AppIconOption[] _appIconOptions =
+    public ObservableCollection<AppIconOption> AppIconOptions { get; } =
     [
         new(Settings.AppIconVariantClassic, "Settings.AppIcon.Classic"),
         new(Settings.AppIconVariantCrystal, "Settings.AppIcon.Crystal"),
         new(Settings.AppIconVariantLegacy, "Settings.AppIcon.Legacy"),
         new(Settings.AppIconVariantPrism, "Settings.AppIcon.Prism")
     ];
-    public AppIconOption[] AppIconOptions => _appIconOptions;
+
+    /// <summary>
+    /// 要素を同じ位置で作り直す。同じ配列参照の再通知では ComboBox が表示名を読み直さないため。
+    /// </summary>
+    internal static void ReplaceItems<T>(ObservableCollection<T> items, Func<T, T> recreate)
+    {
+        for (var i = 0; i < items.Count; i++)
+            items[i] = recreate(items[i]);
+    }
+
+    /// <summary>テーマ・アイコンの選択肢を作り直し、選択値を保つ（保存や再適用は起こさない）。</summary>
+    private void RefreshLocalizedChoices()
+    {
+        var theme = SelectedTheme;
+        var fileIcon = SelectedFileIconVariant;
+        var appIcon = SelectedAppIconVariant;
+
+        RunWithoutSideEffects(() =>
+        {
+            ReplaceItems(ThemeOptions, o => new ThemeItem(o.Key, o.ResourceKey));
+            ReplaceItems(FileIconOptions, o => new FileIconOption(o.Key, o.ResourceKey));
+            ReplaceItems(AppIconOptions, o => new AppIconOption(o.Key, o.ResourceKey));
+            SelectedTheme = theme;
+            SelectedFileIconVariant = fileIcon;
+            SelectedAppIconVariant = appIcon;
+        });
+    }
 
     private static readonly Dictionary<string, Avalonia.Media.Imaging.Bitmap?> _appIconPreviewCache = new(StringComparer.Ordinal);
 
@@ -1031,7 +984,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (_fileIconPreviewCache.TryGetValue(variant, out var cached))
                 return cached;
 
-            // 表示は 80px 論理サイズだが、高 DPI (150%/200%) でぼやけないよう 128px で取得する
             var bitmap = FileIconHelper.LoadIconFile(FileAssociation.ResolveFileIconPath(variant), size: 128);
             _fileIconPreviewCache[variant] = bitmap;
             return bitmap;
@@ -1055,8 +1007,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// </summary>
     public ObservableCollection<string> CompressionExcludedFilePatterns { get; } = [];
 
-    // .lhaignore ファイルを外部エディタで編集した場合に UI に反映するための監視。
-    // VM はアプリ全体で 1 インスタンスのため Dispose せず leak させる前提。
     private FileSystemWatcher? _lhaignoreWatcher;
     private System.Threading.Timer? _lhaignoreReloadDebounce;
 
@@ -1091,26 +1041,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
         LoadVersionInfo();
         InitializeLhaignoreWatcher();
 
-        // 更新チェックの進行状態を購読してアップデート確認ボタンの IsEnabled を駆動する。
-        // 起動時自動チェックも反映されるため、auto check 中はボタンが押せない（並走実行を未然に防止）。
-        // ※ MainWindowViewModel はアプリ全体で 1 インスタンスなので unsubscribe しなくてもリークしない。
         App.UpdateCheckStateChanged += OnAppUpdateCheckStateChanged;
         IsCheckingUpdate = App.IsUpdateCheckInProgress;
 
-        // ArchiveProcessor (Remember 初回保存) で SettingsManager の
-        // EncryptedCompressionPassword が外部更新されたとき、設定パネルの
-        // 「設定済 / 未設定」と Clear ボタン enable 状態を即時更新する
-        // (codex P2 #3382276703)。UI スレッドに必ず post する。
-        // round 7 adversarial: 再構築シナリオでの duplicate handler 蓄積を防ぐため
-        // -= してから += で idempotent に subscribe する。
         SavedPasswordExternallyChanged -= OnSavedPasswordExternallyChanged;
         SavedPasswordExternallyChanged += OnSavedPasswordExternallyChanged;
 
-        // 初期選択状態を設定
         OnZipCompressionLevelChanged(ZipCompressionLevel);
         OnSevenZipCompressionLevelChanged(SevenZipCompressionLevel);
         OnLzhCompressionMethodChanged(LzhCompressionMethod);
         _isLoading = false;
+    }
+
+    /// <summary>閉じた MainWindow を作り直したとき、フォルダー選択を新しい窓へ差し替える。</summary>
+    internal void AttachFolderPickers(
+        Func<Task<string?>> pickExtractionFolder, Func<Task<string?>> pickCompressionFolder)
+    {
+        _pickExtractionFolder = pickExtractionFolder;
+        _pickCompressionFolder = pickCompressionFolder;
     }
 
     /// <summary>
@@ -1128,15 +1076,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _lhaignoreWatcher = new FileSystemWatcher(dir, Path.GetFileName(LhaignoreFile.FilePath))
             {
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
-                // EnableRaisingEvents は debounce タイマー生成とハンドラ登録の後で true にする
-                // (先に有効化すると、登録前の変更イベント取りこぼしや未生成タイマー参照が起き得る)。
-                // RTK レビュー #C2-004 対応: 既定 8KB だと %LocalAppData%\Lhamiel 直下の他ファイル
-                // (settings.json AutoSave / Lhamiel_yyyyMMdd.log ローテーション / dumps/) の
-                // 書込みイベントでバッファ溢れて InternalBufferOverflowException → .lhaignore 変更を
-                // silent に取りこぼす経路がある。64KB に拡大して non-paged pool 消費は許容範囲に収める。
                 InternalBufferSize = 64 * 1024,
             };
-            // 変更イベントの debounce 先。ハンドラ (Changed/Error) が参照するため先に生成しておく。
             _lhaignoreReloadDebounce = new System.Threading.Timer(_ =>
             {
                 Dispatcher.UIThread.Post(ReloadExcludedFilePatternsFromFile);
@@ -1144,19 +1085,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _lhaignoreWatcher.Changed += OnLhaignoreChanged;
             _lhaignoreWatcher.Created += OnLhaignoreChanged;
             _lhaignoreWatcher.Renamed += OnLhaignoreChanged;
-            // バッファ overflow など Watcher 内部エラーをサイレントに握り潰さずログに残す。
-            // CodeRabbit 指摘対応 (#3305116091): InternalBufferOverflowException 等で
-            // イベント取りこぼしが発生すると CompressionExcludedFilePatterns が stale になるため、
-            // 再読み込み debounce を発火して resync を予約する（ログ出力のみだと UI が古いまま残る）。
+            _lhaignoreWatcher.Deleted += OnLhaignoreChanged;
             _lhaignoreWatcher.Error += (_, e) =>
             {
                 try { Logger.LogException(".lhaignore 監視で内部エラー発生 (Watcher を再初期化推奨)", e.GetException()); }
-                catch { /* Logger 未初期化のケース */ }
-                // イベント取りこぼし時の再同期を debounce 経由でスケジュール
+                catch { }
                 try { _lhaignoreReloadDebounce?.Change(250, System.Threading.Timeout.Infinite); }
-                catch { /* timer disposed */ }
+                catch { }
             };
-            // タイマーとハンドラが揃ってからイベント通知を開始する。
             _lhaignoreWatcher.EnableRaisingEvents = true;
         }
         catch (Exception ex)
@@ -1167,7 +1103,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void OnLhaignoreChanged(object sender, FileSystemEventArgs e)
     {
-        // 250ms デバウンス（エディタが保存中に複数イベントを撃つので）
         _lhaignoreReloadDebounce?.Change(250, System.Threading.Timeout.Infinite);
     }
 
@@ -1201,7 +1136,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         catch
         {
-            // Avalonia 未初期化 (テスト環境等) では UI 更新を諦める。
         }
     }
 
@@ -1219,8 +1153,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ? Settings.SupportedCompressionFormats.FirstOrDefault(f => f.Equals(format, StringComparison.OrdinalIgnoreCase))
             : null) ?? "ZIP";
         SelectedFileIconVariant = Settings.NormalizeFileIconVariant(s.FileIconVariant);
-        // 起動時の ComboBox 書き戻しで OnSelectedFileIconVariantChanged が誤発火しても
-        // 関連付けを再適用しないよう、読み込んだバリアントを「適用済み」として記録する。
         _appliedFileIconVariant = Settings.NormalizeFileIconVariant(s.FileIconVariant);
         SelectedAppIconVariant = Settings.NormalizeAppIconVariant(s.AppIconVariant);
         _appliedAppIconVariant = Settings.NormalizeAppIconVariant(s.AppIconVariant);
@@ -1244,15 +1176,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ZipCompressionLevel = s.ZipCompressionLevel;
         SevenZipCompressionLevel = s.SevenZipCompressionLevel;
         LzhCompressionMethod = s.LzhCompressionMethod;
-        // パスワード保護: 永続値から復元。EncryptFileNames は毎回 true で初期化（decision #4）。
         IsPasswordProtectionEnabled = s.IsPasswordProtectionEnabled;
         PasswordMode = string.Equals(s.PasswordMode, "Remember", StringComparison.Ordinal)
             ? "Remember" : "PromptEachTime";
         EncryptFileNames = true;
-        // 派生プロパティ通知（HasSavedPassword は SettingsManager 直読みのため AutoSave に反応しない手動 OnPropertyChanged）
         OnPropertyChanged(nameof(HasSavedPassword));
         OnPropertyChanged(nameof(SavedPasswordStatusText));
-        // 除外パターンは settings.json ではなく .lhaignore から読み込む。
         ReloadExcludedFilePatternsFromFile();
     }
 
@@ -1296,6 +1225,32 @@ public sealed partial class MainWindowViewModel : ObservableObject
             CompressionOutputDirectory = path;
     }
 
+    /// <summary>.lhaignore を書き換える。読み書きできなければその例外を返し、成功なら null。</summary>
+    internal static Exception? TryUpdateLhaignore(Action update)
+    {
+        try
+        {
+            update();
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Log($".lhaignore の更新に失敗: {ex.Message}", LogLevel.Warning);
+            return ex;
+        }
+    }
+
+    /// <summary>除外ルールの操作を適用する。失敗したら 1 回通知して false（画面は変えない）。</summary>
+    private static bool ApplyLhaignoreUpdate(Action update)
+    {
+        var failure = TryUpdateLhaignore(update);
+        if (failure is null)
+            return true;
+
+        _ = MessageService.ShowError(App.Text("Error.SaveSettingsFailed", failure.Message));
+        return false;
+    }
+
     [RelayCommand]
     private void AddExcludedPattern()
     {
@@ -1303,7 +1258,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (pattern.Length == 0)
             return;
 
-        LhaignoreFile.AppendPattern(pattern);
+        if (!ApplyLhaignoreUpdate(() => LhaignoreFile.AppendPattern(pattern)))
+            return;
         ReloadExcludedFilePatternsFromFile();
         SelectedExcludedFilePattern = CompressionExcludedFilePatterns
             .FirstOrDefault(p => string.Equals(p, pattern, StringComparison.OrdinalIgnoreCase));
@@ -1316,7 +1272,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (SelectedExcludedFilePattern is null)
             return;
 
-        LhaignoreFile.RemovePattern(SelectedExcludedFilePattern);
+        var selected = SelectedExcludedFilePattern;
+        if (!ApplyLhaignoreUpdate(() => LhaignoreFile.RemovePattern(selected)))
+            return;
         ReloadExcludedFilePatternsFromFile();
         SelectedExcludedFilePattern = null;
     }
@@ -1324,10 +1282,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void ResetExcludedPatterns()
     {
-        LhaignoreFile.ResetToDefaults();
-        ReloadExcludedFilePatternsFromFile();
+        if (ApplyLhaignoreUpdate(LhaignoreFile.ResetToDefaults))
+            ReloadExcludedFilePatternsFromFile();
     }
-
 
     /// <summary>
     /// .lhaignore ファイルを既定のテキストエディタで開く。
@@ -1339,13 +1296,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         try
         {
-            // 開いた瞬間にファイルが存在することを保証する（初回起動でユーザーが先に押した場合の保険）
             LhaignoreFile.EnsureExists();
             var path = LhaignoreFile.FilePath;
 
-            // Issue #54 対策: Process.Start(UseShellExecute=true) を UI スレッドから直接呼ぶと、
-            // ShellExecuteEx の内部処理 (シェル拡張初期化・関連付け解決等) が UI スレッドを
-            // blocking して操作不能に見える経路がある。Task.Run で別スレッドへ逃がす。
             await Task.Run(() =>
             {
                 try
@@ -1354,10 +1307,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 }
                 catch
                 {
-                    // .lhaignore に関連付けが無い環境では notepad で開く
-                    // ⚠️ セキュリティ: "notepad.exe" 単独だと PATH 環境変数経由で悪意あるバイナリを掴むリスクがある
-                    // (例: %LocalAppData%\Microsoft\WindowsApps はユーザー書込可で PATH に入っている)
-                    // System32 のフルパス + ArgumentList で防御深度を確保する。
                     var systemDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
                     var notepadPath = Path.Combine(systemDir, "notepad.exe");
                     var fallbackInfo = new ProcessStartInfo
@@ -1377,8 +1326,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
-    /// .lhaignore からパターンを読み直して ObservableCollection を更新する。
+    /// 画面表示用にパターンを読む。ファイルが無ければ空、読めなければ null（呼び出し側は今の一覧を保つ）。
     /// </summary>
+    internal static List<string>? TryReadExcludedPatterns(string filePath)
+    {
+        try
+        {
+            return LhaignoreFile.ExtractPatterns(LhaignoreFile.ReadLinesAt(filePath, LhaignoreFile.UiMaxAttempts));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            try { Logger.Log($".lhaignore の再読込に失敗: {ex.Message}", LogLevel.Warning); }
+            catch { }
+            return null;
+        }
+    }
+
     /// <summary>
     /// .lhaignore からパターンを読み直して ObservableCollection を更新する。
     /// FileSystemWatcher 経由で UI スレッドから呼ばれるため、読込失敗で UI 例外にならないよう
@@ -1386,19 +1349,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// </summary>
     internal void ReloadExcludedFilePatternsFromFile()
     {
-        List<string> latest;
-        try
-        {
-            latest = LhaignoreFile.ReadPatterns();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            try { Logger.Log($".lhaignore の再読込に失敗: {ex.Message}", LogLevel.Warning); }
-            catch { /* Logger 未初期化のケース */ }
+        if (TryReadExcludedPatterns(LhaignoreFile.FilePath) is not { } latest)
             return;
-        }
 
-        // Clear でバインド先の選択が外れるため、先に退避し、再読込後も残っていれば選択を維持する。
         var previousSelection = SelectedExcludedFilePattern;
         CompressionExcludedFilePatterns.Clear();
         foreach (var pattern in latest)
@@ -1409,7 +1362,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>再読込後のリストに <paramref name="previous"/> が残っていればそれを、無ければ null を返す。</summary>
     internal static string? RetainSelection(string? previous, IReadOnlyCollection<string> latest)
         => previous is not null && latest.Contains(previous) ? previous : null;
-
 
     [RelayCommand]
     private void CreateIntegratedShortcut() => CreateShortcut(DesktopShortcutKind.Integrated);
@@ -1422,7 +1374,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void CreateShortcut(DesktopShortcutKind kind)
     {
-        // アイコンの種類が既定値になり、利用者の選択と食い違うショートカットを作らない。
         if (RefuseExternalChangeWhenSettingsUnreadable())
             return;
 
@@ -1479,8 +1430,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (validPaths.Length == 0) return;
             var isExtraction = ArchiveExtractor.AreAllSupportedArchives(validPaths);
 
-            // 受付時に全 UI 設定を確定する。worker の起動待ちや別のドロップで
-            // format / output / password / EncryptFileNames が差し替わらないようにする。
             FlushPendingAutoSave();
             var settings = _settingsManager.CreateSnapshot();
             if (!isExtraction)
@@ -1495,7 +1444,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 return;
             }
 
-            // 複数書庫は独立 worker に分け、全体のキャンセルだけを共有する。
             progressWindow = new ProgressWindow(App.Text("Progress.Extracting"), settings.AppIconVariant)
             {
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
@@ -1547,8 +1495,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         catch (Exception ex)
         {
             Logger.LogException("関連付け設定の読み込みでエラーが発生", ex);
-            // 読めなかっただけで実際の関連付けは不明なので、表示だけを未選択にし、適用（解除）は起動しない。
-            // 表示は実状態ではないため、次の操作では適用せず先に読み直す。
             _associationDisplayUnverified = true;
             _suppressAssociationApply = true;
             try
@@ -1577,8 +1523,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>関連付けの表示が実際の登録状態から読み込めていない間は true。この間は適用せず、先に読み直す。</summary>
     private bool _associationDisplayUnverified;
 
+    /// <summary>
+    /// チェックボックスの変更通知の中で値を戻しても画面へ反映されないため、戻す処理を後へ回す。
+    /// 戻るまでの間の操作が拒否中の表示値を適用しないよう、未検証の印は先に立てる。
+    /// </summary>
+    internal static void DeferAssociationRestore(Action markUnverified, Action restore, Action<Action> post)
+    {
+        markUnverified();
+        post(restore);
+    }
+
+    private void ScheduleAssociationDisplayRestore() => DeferAssociationRestore(
+        () => _associationDisplayUnverified = true,
+        RestoreAssociationDisplayFromSystem,
+        action => Dispatcher.UIThread.Post(action));
+
     /// <summary>適用を拒否したあと、チェックボックスを実際の関連付け状態へ戻す（戻す操作自体は適用を起動しない）。</summary>
-    private bool RestoreAssociationDisplayFromSystem()
+    private void RestoreAssociationDisplayFromSystem()
     {
         _suppressAssociationApply = true;
         try
@@ -1587,14 +1548,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             foreach (var item in Associations)
                 item.IsAssociated = status.GetValueOrDefault(item.Extension, false);
             _associationDisplayUnverified = false;
-            return true;
         }
         catch (Exception ex)
         {
-            // 表示が実状態と一致している保証が無いので、次の適用の前に読み直させる。
             _associationDisplayUnverified = true;
             Logger.LogException("関連付けの表示を戻せませんでした", ex);
-            return false;
         }
         finally
         {
@@ -1653,18 +1611,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>関連付けを適用する。すべて適用できたら true、拒否・読み直しのみ・失敗なら false。</summary>
     private bool ApplyAssociationSettings(bool refreshAssociatedIcons = false)
     {
-        // 設定を読めていないセッションでは、関連付けを書き換えず、画面の表示を実際の登録状態へ戻す。
         if (RefuseExternalChangeWhenSettingsUnreadable())
         {
-            RestoreAssociationDisplayFromSystem();
+            ScheduleAssociationDisplayRestore();
             return false;
         }
 
-        // 表示が実状態から読めていない間は、差分で既存の関連付けを解除しないよう、適用せず読み直しだけ行い、
-        // 操作が適用されなかったことを 1 回通知する。
         if (_associationDisplayUnverified)
         {
-            RestoreAssociationDisplayFromSystem();
+            ScheduleAssociationDisplayRestore();
             _ = MessageService.ShowError(App.Text("Error.ApplyAssociation"));
             return false;
         }
@@ -1683,10 +1638,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             FileAssociation.NotifyExplorer();
             Logger.Log("関連付け設定の適用が完了しました");
 
-            // 失敗した項目があれば、表示を実際の登録状態へ戻し、1 回だけ通知する。
             if (anyFailed)
             {
-                RestoreAssociationDisplayFromSystem();
+                ScheduleAssociationDisplayRestore();
                 _ = MessageService.ShowError(App.Text("Error.ApplyAssociation"));
             }
 
@@ -1694,11 +1648,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            // 途中まで適用した可能性があるため、表示を実状態へ戻す（読めなければ未検証として次回に読み直す）。
-            RestoreAssociationDisplayFromSystem();
+            ScheduleAssociationDisplayRestore();
             _ = MessageService.ShowException(App.Text("Error.ApplyAssociation"), ex);
             return false;
         }
+    }
+
+    private bool _versionUnknown;
+    private bool _sevenZipVersionUnknown;
+    private bool _licenseLoadFailed;
+
+    private void RefreshLocalizedVersionTexts()
+    {
+        if (_versionUnknown)
+            VersionText = App.Text("Info.Unknown");
+        if (_sevenZipVersionUnknown)
+            SevenZipVersionText = App.Text("Info.Unknown");
+        if (_licenseLoadFailed)
+            LicenseText = App.Text("Info.LicenseLoadFailed");
     }
 
     private void LoadVersionInfo()
@@ -1707,22 +1674,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             var assembly = typeof(MainWindowViewModel).Assembly;
             var rawVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.0.0";
-            // ビルドメタデータ（'+' 以降）を除去して表示用バージョンを取得
             VersionText = rawVersion.Contains('+') ? rawVersion.Split('+')[0] : rawVersion;
             CopyrightText = assembly.GetCustomAttribute<AssemblyCopyrightAttribute>()?.Copyright ?? "Copyright © 2025-2026 ゆろち";
 
-            // 7z.dll（7-Zip本家）のバージョンを取得
             var dllPath = Path.Combine(AppContext.BaseDirectory, "7z.dll");
-            if (File.Exists(dllPath))
-            {
-                var fileVersion = FileVersionInfo.GetVersionInfo(dllPath);
-                SevenZipVersionText = fileVersion.FileVersion ?? App.Text("Info.Unknown");
-            }
-            else
-            {
-                SevenZipVersionText = App.Text("Info.Unknown");
-            }
-            // LICENSEファイルを埋め込みリソースから読み込み
+            var sevenZipVersion = File.Exists(dllPath)
+                ? FileVersionInfo.GetVersionInfo(dllPath).FileVersion
+                : null;
+            _sevenZipVersionUnknown = sevenZipVersion is null;
+            SevenZipVersionText = sevenZipVersion ?? App.Text("Info.Unknown");
             using var stream = assembly.GetManifestResourceStream("Lhamiel.LICENSE");
             if (stream is not null)
             {
@@ -1737,6 +1697,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
             else
             {
+                _licenseLoadFailed = true;
                 LicenseText = App.Text("Info.LicenseLoadFailed");
             }
             Logger.Log($"バージョン情報を読み込みました: Version {VersionText}");
@@ -1744,6 +1705,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         catch (Exception ex)
         {
             Logger.LogException("バージョン情報の読み込みでエラーが発生", ex);
+            _versionUnknown = true;
             VersionText = App.Text("Info.Unknown");
             CopyrightText = "Copyright © 2024";
         }
@@ -1772,7 +1734,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 「このバージョンをスキップ」で保存された <see cref="Settings.IgnoreUpdateTag"/> を取り消すコマンド。
+    /// 以前の版の更新画面の「このバージョンをスキップ」で保存された <see cref="Settings.IgnoreUpdateTag"/> を取り消すコマンド。
     /// バージョンタブの「取り消し」ボタンから呼ばれる。誤クリックの復旧導線。
     /// </summary>
     [RelayCommand]
@@ -1781,7 +1743,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (string.IsNullOrEmpty(IgnoredUpdateTag)) return;
         try
         {
-            // 失敗時はメモリが変更前へ戻り、UI の表示（IgnoredUpdateTag）も変えない。
             _settingsManager.MutateAndSave(s => s.IgnoreUpdateTag = "");
             IgnoredUpdateTag = "";
             Logger.Log("IgnoreUpdateTag をユーザー操作によりクリアしました", LogLevel.Warning);

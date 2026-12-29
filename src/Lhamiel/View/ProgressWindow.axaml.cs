@@ -32,18 +32,13 @@ public partial class ProgressWindow : Window
     /// <param name="appIconVariant">表示するアプリアイコン。null の場合は保存済み設定から解決する。</param>
     public ProgressWindow(string operationType, string? appIconVariant = null)
     {
-        // コンポーネントの初期化
         InitializeComponent();
-        // アクリル代替背景 → 共通枠 → アイコンの順で初期化する（順序は DialogChrome.InitializeDialog が固定）。
         DialogChrome.InitializeDialog(this, actionsName: "CancelButton", appIconVariant: appIconVariant);
 
-        // 操作タイプに応じたタイトルとラベルを設定
         Title = $"{operationType} - Lhamiel";
         OperationLabel.Text = operationType;
-        // 進行状況バーの読み上げ名は操作種別（展開/圧縮など）に合わせる。
         AutomationProperties.SetName(ProgressBar, operationType);
 
-        // キャンセル処理用のトークンソースを初期化
         _cancellationTokenSource = new CancellationTokenSource();
     }
 
@@ -249,7 +244,6 @@ public partial class ProgressWindow : Window
     /// </summary>
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        // まだキャンセルされていない場合は、ウィンドウを閉じることをキャンセル指示とみなす
         if (TryCancel())
             CancelRequested?.Invoke(this, EventArgs.Empty);
 
@@ -261,12 +255,8 @@ public partial class ProgressWindow : Window
     /// </summary>
     protected override void OnClosed(EventArgs e)
     {
-        // 基本クラスの処理を実行
         base.OnClosed(e);
 
-        // バックグラウンド処理が完了しているので、CTS を安全に破棄する。
-        // 他スレッドの GetCancellationToken() が「Dispose 後・null 代入前」の隙間で
-        // 解放済みトークンに触れないよう、先にフィールドを null に差し替えてから Dispose する。
         var cts = _cancellationTokenSource;
         _cancellationTokenSource = null;
         cts?.Dispose();

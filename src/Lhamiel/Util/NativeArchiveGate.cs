@@ -29,7 +29,6 @@ namespace Lhamiel.Util;
 /// </remarks>
 internal static class NativeArchiveGate
 {
-    // プロセス全体で 1 つの直列化スロット。
     private static readonly SemaphoreSlim s_gate = new(1, 1);
 
     /// <summary>

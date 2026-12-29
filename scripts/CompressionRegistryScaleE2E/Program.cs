@@ -160,7 +160,6 @@ static class Probe
     static void Scale(int count)
     {
         Isolate("scale-" + count);
-        // 前の失敗時 lease を通常の回収経路で解消し、計測開始を同じ空状態にする。
         using (var warm = CompressionOutputRegistry.BeginScan(default)) { warm.Finish(); }
         var plans = Enumerable.Range(0, count).Select(i => FixedPlan("scale-" + count, i)).ToArray();
         var fixture = string.Join('\n', plans.SelectMany(p => p.Paths).Select(p => Path.GetRelativePath(Root, p)));
@@ -181,7 +180,6 @@ static class Probe
         }
         Measure(() => batch!.Dispose()); timer.Stop();
         GetProcessIoCounters(Process.GetCurrentProcess().Handle, out var ioAfter);
-        // payload は metadata と異なり登録ごとに一度だけ出力する。fixtureの全N pathsのbatchと各itemが同量。
         long payloadBytes = 0;
         if (Canonical)
             foreach (var payloadPlans in new[] { plans }.Concat(plans.Select(p => new[] { p })))
@@ -243,7 +241,6 @@ static class Probe
         Assert(BitConverter.ToInt32(File.ReadAllBytes(StatePath)) == 2, "legacy empty not migrated");
         Isolate("v1-residue"); plan = FixedPlan("v1-residue", 1); id = Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(plan.StagingDirectory); WriteLegacy(id, plan);
-        // v1 正本がある間の中途終了を再現し、partial .payload を再利用しないことを確認する。
         var partial = Path.Combine(Path.GetDirectoryName(StatePath)!, id + ".payload");
         File.WriteAllBytes(partial, [1, 2, 3]); File.WriteAllBytes(partial + ".next", [4, 5]);
         using (var fresh = CompressionOutputRegistry.BeginScan(default))

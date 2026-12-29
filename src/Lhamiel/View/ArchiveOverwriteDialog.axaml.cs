@@ -17,7 +17,6 @@ public partial class ArchiveOverwriteDialog : Window
 {
     private readonly IReadOnlyList<string> _sourcePaths;
     private readonly string _destinationPath;
-    // ダイアログを閉じたら合計の列挙とアイコン取得を止める。
     private readonly CancellationTokenSource _cts = new();
 
     public ArchiveOverwriteDialog() : this([], "", default) { }
@@ -32,7 +31,6 @@ public partial class ArchiveOverwriteDialog : Window
         _destinationPath = destinationPath;
 
         InitializeComponent();
-        // アクリル代替背景 → 共通枠 → アイコンの順で初期化する（順序は DialogChrome.InitializeDialog が固定）。
         DialogChrome.InitializeDialog(this);
 
         PopulateStaticText(preview);
@@ -140,7 +138,6 @@ public partial class ArchiveOverwriteDialog : Window
             Logger.Log($"上書き確認の合計計算に失敗: {ex.GetType().Name}");
         }
 
-        // リソース参照（App.Text）は UI スレッドで行う。
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (token.IsCancellationRequested) return;
@@ -158,12 +155,14 @@ public partial class ArchiveOverwriteDialog : Window
     /// 上書き確認をバックグラウンドスレッドから表示する。
     /// 親ウィンドウなし・出力先が存在しないときは確認せず true。
     /// </summary>
+    /// <exception cref="OperationCanceledException">開く前に取り消されていたとき。</exception>
     public static async Task<bool> CanOverwriteFromBackgroundAsync(
-        IReadOnlyList<string> sourcePaths, string destinationPath, Window? parentWindow)
+        IReadOnlyList<string> sourcePaths, string destinationPath, Window? parentWindow,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (parentWindow == null) return true;
 
-        // 存在確認と日時・サイズの取得は UI スレッドの外で行う（呼出しが UI スレッドでも固まらない）。
         var (exists, preview) = await Task.Run(() =>
             (File.Exists(destinationPath) || Directory.Exists(destinationPath),
              ArchiveOverwriteInfo.Gather(sourcePaths, destinationPath))).ConfigureAwait(false);
@@ -171,6 +170,7 @@ public partial class ArchiveOverwriteDialog : Window
 
         return await Dispatcher.UIThread.InvokeAsync(async () =>
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var dialog = new ArchiveOverwriteDialog(sourcePaths, destinationPath, preview);
             return await dialog.ShowDialog<bool?>(parentWindow) ?? false;
         });

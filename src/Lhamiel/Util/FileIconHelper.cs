@@ -32,10 +32,6 @@ file static class ThumbnailExtensions
 /// </summary>
 public static partial class FileIconHelper
 {
-    // LibraryImport（ソース生成マーシャリング）は ref 渡しの構造体が blittable であることを要求する。
-    // 旧定義の ByValTStr（string フィールド）は非 blittable なので、同じレイアウトの固定長 UTF-16 バッファへ置き換える。
-    // MAX_PATH(260) / 80 文字の WCHAR 配列で、CharSet.Unicode + ByValTStr と同一のメモリ配置・サイズになる。
-    // 両フィールドは参照していない（hIcon だけを使う）ため、文字列化のコードは不要。
     [StructLayout(LayoutKind.Sequential)]
     private unsafe struct SHFILEINFO
     {
@@ -49,8 +45,6 @@ public static partial class FileIconHelper
     [StructLayout(LayoutKind.Sequential)]
     private struct ICONINFO
     {
-        // Win32 の BOOL（4 バイト）。旧定義の bool フィールドは既定で 4 バイト BOOL としてマーシャリングされていたが、
-        // bool は非 blittable で LibraryImport の out 渡しに使えないため、同じ幅の int で表す（未使用フィールド）。
         public int fIcon;
         public int xHotspot;
         public int yHotspot;
@@ -93,20 +87,14 @@ public static partial class FileIconHelper
         public uint biClrImportant;
     }
 
-    // PreserveSig = false（失敗 HRESULT を例外へ変換する）は LibraryImport では表現できないため、
-    // この 1 件だけ DllImport のまま残す。LibraryImport へ移すと戻り値の HRESULT を自前で
-    // Marshal.ThrowExceptionForHR する必要があり、GetThumbnail の例外経路（catch してログ・null 返却）の
-    // 例外型・メッセージが変わり得る。string 引数は CharSet.Unicode で UTF-16 のまま渡す。
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     private static extern void SHCreateItemFromParsingName(
         string pszPath, IntPtr pbc, ref Guid riid, out IntPtr ppv);
 
     private static readonly Guid IID_IShellItemImageFactory = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
 
-    // IShellItemImageFactory::GetImage は vtable のインデックス 3（IUnknown の3メソッド後）
     private delegate int GetImageDelegate(IntPtr pThis, SIZE size, int flags, out IntPtr phbm);
 
-    // 実値 0x00 は SIIGBF_RESIZETOFIT（SIIGBF_BIGGERSIZEOK は 0x01）。挙動を変えないため値は 0x00 のまま名前だけ合わせる。
     private const int SIIGBF_RESIZETOFIT = 0x00;
 
     private const uint SHGFI_ICON = 0x000000100;
@@ -116,7 +104,6 @@ public static partial class FileIconHelper
     private const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
     private const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
 
-    // 旧 DllImport(CharSet.Unicode) は W 版へ解決されていたため、LibraryImport では EntryPoint で W 版を明示する。
     [LibraryImport("shell32.dll", EntryPoint = "SHGetFileInfoW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbSizeFileInfo, uint uFlags);
 
@@ -124,7 +111,6 @@ public static partial class FileIconHelper
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool DestroyIcon(IntPtr hIcon);
 
-    // CharSet.Unicode の旧定義と同じく W 版・UTF-16 文字列・SetLastError を維持する。
     [LibraryImport("user32.dll", EntryPoint = "LoadImageW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     private static partial IntPtr LoadImage(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
 
@@ -135,13 +121,9 @@ public static partial class FileIconHelper
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
 
-    // gdi32 には "GetObject" という名前のエクスポートが無く A/W 版のみ存在する。旧 DllImport（既定 CharSet.Ansi）は
-    // 実行時に A 版へ解決していた。LibraryImport は名前を補完しないため EntryPoint で同じ A 版を明示する
-    // （BITMAP 構造体の取得は文字列を含まないので A/W で結果は変わらない）。
     [LibraryImport("gdi32.dll", EntryPoint = "GetObjectA")]
     private static partial int GetObject(IntPtr hObject, int nCount, ref BITMAP lpObject);
 
-    // 出力バッファなので [Out] を明示する（旧 DllImport では blittable 配列のピン留めにより書き戻されていた）。
     [LibraryImport("gdi32.dll")]
     private static partial int GetDIBits(IntPtr hdc, IntPtr hbmp, uint start, uint cLines, [Out] byte[] lpvBits, ref BITMAPINFOHEADER lpbmi, uint usage);
 
@@ -180,7 +162,6 @@ public static partial class FileIconHelper
 
             try
             {
-                // vtable[3] = GetImage (IUnknown: 0=QI, 1=AddRef, 2=Release, 3=GetImage)
                 var vtable = Marshal.ReadIntPtr(pShellItem);
                 var getImagePtr = Marshal.ReadIntPtr(vtable, 3 * IntPtr.Size);
                 var getImage = Marshal.GetDelegateForFunctionPointer<GetImageDelegate>(getImagePtr);
@@ -276,8 +257,6 @@ public static partial class FileIconHelper
     /// </remarks>
     public static Bitmap? GetFileIcon(string filePath, bool largeIcon = true)
     {
-        // 実ファイルが存在しない場合は拡張子キャッシュを利用して P/Invoke を省略する。
-        // 存在する実ファイル自体のアイコンは埋め込みアイコンが優先されるためキャッシュ対象外。
         var shouldCache = !ExistsOnDisk(filePath);
         if (shouldCache)
         {
@@ -287,30 +266,13 @@ public static partial class FileIconHelper
                 return cached;
 
             var loaded = LoadFileIcon(filePath, largeIcon);
-            // 失敗（null）はキャッシュしない。後で別条件で成功するかもしれないため毎回再試行する。
             if (loaded is not null)
             {
-                // 上限到達時はエントリを半数ずつ破棄する（全クリアだと頻繁に上限到達する環境で
-                // P/Invoke のスパイクが再発しやすい。ConcurrentDictionary の Keys は順序
-                // 保証がないため厳密な LRU ではないが、全クリアよりは UI のブロック周期が長くなる）。
-                //
-                // evict した Bitmap は **ここで Dispose しない**。ConflictCellViewModel 等が
-                // GetFileIcon の戻り値を強参照として保持しており、ダイアログ表示中にも
-                // 256 以上のユニーク拡張子で evict が走りうる。Dispose するとまだ画面に
-                // 表示中の行でレンダリング失敗 / 白抜きアイコンが起きる。
-                // 参照が UI から切れたあとは .NET の GC + Bitmap のファイナライザが
-                // unmanaged ハンドル（GDI+）を回収するのに任せる（多少遅れるが安全側）。
-                // 一度に 1 スレッドだけ eviction を実行。他スレッドは超過分を次回呼び出しに任せる。
-                // CompareExchange は 0→1 に成功したスレッドだけが本体に入り、失敗した側は単に
-                // TryAdd に進む（上限を数エントリ超過する可能性はあるが許容範囲）。
-                // _cacheCount は独立カウンタ（ConcurrentDictionary.Count は O(N) ロックのため回避）。
                 if (_cacheCount >= MaxExtensionIconCacheEntries &&
                     Interlocked.CompareExchange(ref _evictionInProgress, 1, 0) == 0)
                 {
                     try
                     {
-                        // 挿入順キューから FIFO で古い半数を削除。_extensionIconCache.Keys の
-                        // O(N) スナップショット生成を回避し、TryDequeue は O(1)。
                         var targetRemove = _cacheCount / 2;
                         var removed = 0;
                         while (removed < targetRemove && _insertionOrder.TryDequeue(out var oldKey))
@@ -320,8 +282,6 @@ public static partial class FileIconHelper
                                 Interlocked.Decrement(ref _cacheCount);
                                 removed++;
                             }
-                            // TryRemove 失敗 = 既に誰かが削除済み。カウンタは他スレッドで
-                            // 減算済みなのでスキップして次のキーを試す。
                         }
                     }
                     finally
@@ -330,9 +290,6 @@ public static partial class FileIconHelper
                     }
                 }
 
-                // 並行スレッドが同じキーで先に設定していたら、自分の loaded を Dispose して
-                // 既存を返す。この loaded はまだ UI にバインドされておらず呼び出し元にも
-                // 返していないので、Dispose しても安全（race 敗者だけのローカル参照）。
                 if (!_extensionIconCache.TryAdd(cacheKey, loaded))
                 {
                     loaded.Dispose();
@@ -444,14 +401,10 @@ public static partial class FileIconHelper
         if (width <= 0 || height <= 0 || bmpStruct.bmBitsPixel != 32)
             return null;
 
-        // GetBitmapBits は DIB セクションの向きに関わらずトップダウンで返す（実測で確認済み）。
-        // 以前は bmHeight > 0（GetObject は常に正）をボトムアップとみなして反転し、上下逆になっていた。
-        // GetDIBits の負の高さで向きを契約として固定する。
         var pixels = ReadTopDownPixels(hBitmap, width, height);
         if (pixels is null)
             return null;
 
-        // IShellItemImageFactory が返す α はストレート（非プリマルチプライ。α=128 で B=255 を実測）。
         return CreateBitmap(pixels, width, height, Avalonia.Platform.AlphaFormat.Unpremul);
     }
 
@@ -479,7 +432,7 @@ public static partial class FileIconHelper
         {
             biSize = Marshal.SizeOf<BITMAPINFOHEADER>(),
             biWidth = width,
-            biHeight = -height, // 負値 = トップダウンで取得
+            biHeight = -height,
             biPlanes = 1,
             biBitCount = 32,
             biCompression = BI_RGB,
@@ -501,7 +454,6 @@ public static partial class FileIconHelper
     private static Bitmap? HIconToBitmap(IntPtr hIcon)
     {
         var pixels = ReadIconPixels(hIcon, out var width, out var height);
-        // GetIconInfo の hbmColor もストレート α（実アイコンで色成分 > α の画素を多数実測）。
         return pixels is null ? null : CreateBitmap(pixels, width, height, Avalonia.Platform.AlphaFormat.Unpremul);
     }
 
@@ -526,7 +478,6 @@ public static partial class FileIconHelper
             if (GetObject(hbmp, Marshal.SizeOf<BITMAP>(), ref bmpStruct) == 0)
                 return null;
 
-            // 32bpp BGRA を期待。32bpp でない場合はフォールバック（null）。
             if (bmpStruct.bmBitsPixel != 32 || bmpStruct.bmWidth <= 0 || bmpStruct.bmHeight <= 0)
                 return null;
 

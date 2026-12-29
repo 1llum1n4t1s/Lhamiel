@@ -55,7 +55,6 @@ public partial class DialogChrome : UserControl
         if (actions is StackPanel stack)
             stack.Spacing = 8;
 
-        // 列幅・可視性・イベントは維持し、旧ボタン寸法だけを共通スタイルへ移す。
         var buttons = actions is Button button ? new[] { button } : actions.GetLogicalDescendants().OfType<Button>();
         foreach (var action in buttons)
         {

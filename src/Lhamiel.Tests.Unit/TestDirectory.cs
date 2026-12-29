@@ -54,9 +54,6 @@ internal sealed class TestDirectory : IDisposable
         }
         catch
         {
-            // テスト終了時の cleanup なので best-effort。
-            // テストランナハング時に %TEMP% に残骸が出る可能性はあるが、
-            // OS 側の %TEMP% cleanup や Lhamiel.TempCleanup で吸収される。
         }
     }
 }

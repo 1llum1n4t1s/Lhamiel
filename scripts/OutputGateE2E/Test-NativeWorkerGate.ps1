@@ -4,7 +4,6 @@ $AppPath=(Resolve-Path -LiteralPath $AppPath).Path
 $root=[IO.Path]::GetFullPath($ArtifactDirectory)
 if(Test-Path -LiteralPath $root){throw 'Use an unused artifact directory'}
 New-Item -ItemType Directory -Path $root | Out-Null
-# 失敗モード: 実workerが他種出力保護をすり抜ける、待機解除後に出力できない、token残存、内容変化。
 $processes=[Collections.Generic.List[Diagnostics.Process]]::new()
 $markers=[Collections.Generic.List[string]]::new()
 $tokens=[Collections.Generic.List[string]]::new()
@@ -19,7 +18,7 @@ function Wait-File([string]$Path){
  while(!(Test-Path -LiteralPath $Path)){if((Get-Date) -gt $deadline){throw 'Marker timeout'};Start-Sleep -Milliseconds 40}
 }
 $gateDll=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'bin/Release/net11.0/OutputGateE2E.dll'))
-$settings=@{CompressionFormat='ZIP';CompressionOutputToSameDirectory=$false;ExtractionOutputToSameDirectory=$false;CreateArchiveNameFolder=$false;OpenCompressionOutputFolder=$false;OpenExtractionOutputFolder=$false;Check4UpdatesOnStartup=$false;IsPasswordProtectionEnabled=$false;ShowOverwriteConfirm=$false}
+$settings=@{CompressionFormat='ZIP';CompressionOutputToSameDirectory=$false;ExtractionOutputToSameDirectory=$false;CreateArchiveNameFolder=$false;OpenCompressionOutputFolder=$false;OpenExtractionOutputFolder=$false;Check4UpdatesOnStartup=$false;IsPasswordProtectionEnabled=$false}
 try{
  foreach($mode in @('compression','extraction')){
   $case=Join-Path $root $mode; $output=Join-Path $case 'output'; $data=Join-Path $case 'source'
@@ -62,6 +61,5 @@ try{
 }finally{
  foreach($marker in $markers){if(!(Test-Path ($marker+'.release'))){[IO.File]::WriteAllText($marker+'.release','release on exit')}}
  foreach($child in $processes){if(!$child.HasExited -and !$child.WaitForExit(1000)){$child.Kill($true);$child.WaitForExit()};$child.Dispose()}
- # 未消費tokenは正確な作成パスを台帳へ残し、親が共通ごみ箱helperで清掃する。
  @($tokens | Where-Object {Test-Path -LiteralPath $_}) | ConvertTo-Json | Set-Content (Join-Path $root 'remaining-tokens.json')
 }

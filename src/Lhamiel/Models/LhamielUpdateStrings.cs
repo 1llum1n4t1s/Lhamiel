@@ -43,8 +43,26 @@ public sealed class LhamielUpdateStrings : IUpdateDialogStrings, INotifyProperty
     /// <inheritdoc />
     public string Title => App.Text("SelfUpdate.Title");
 
+    /// <summary>
+    /// 更新の適用が、動作中の圧縮・展開の終了を待っているか。待つ間は見出しをその案内に替える。UI スレッドで設定する。
+    /// </summary>
+    internal bool IsWaitingForOperations
+    {
+        get => _isWaitingForOperations;
+        set
+        {
+            if (_isWaitingForOperations == value) return;
+            _isWaitingForOperations = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AvailableHeader)));
+        }
+    }
+
+    private bool _isWaitingForOperations;
+
     /// <inheritdoc />
-    public string AvailableHeader => App.Text("SelfUpdate.Available");
+    public string AvailableHeader => _isWaitingForOperations
+        ? App.Text("SelfUpdate.WaitingForOperations")
+        : App.Text("SelfUpdate.Available");
 
     /// <inheritdoc />
     public string DownloadAndInstall => App.Text("SelfUpdate.DownloadAndInstall");

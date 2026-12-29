@@ -23,9 +23,6 @@ namespace
 {
     constexpr wchar_t ExtractMenuText[] = L"Lhamielで展開";
     constexpr wchar_t CompressMenuText[] = L"Lhamielで圧縮";
-    // 展開・圧縮を束ねる親コマンドの見出し。Shell が同じパッケージの複数 verb を自動でまとめると、
-    // 見出しのアイコンをパッケージのロゴから解決しようとして白紙になることがあるため、
-    // 親コマンドを自前で持ち、見出しのアイコンも GetIcon で返す。
     constexpr wchar_t GroupMenuText[] = L"Lhamiel";
     constexpr wchar_t ApplicationFileName[] = L"Lhamiel.exe";
     constexpr wchar_t ContextMenuStateKey[] = L"Software\\Classes\\Lhamiel.ContextMenu";
@@ -127,7 +124,6 @@ namespace
             && enabled != 0;
     }
 
-    // 実行ファイルの先頭アイコン（"<exe>,0"）を返す。子コマンドと親コマンドで同じ解決経路を使う。
     HRESULT DuplicateApplicationIcon(LPWSTR* icon)
     {
         if (icon == nullptr)
@@ -154,10 +150,8 @@ namespace
         }
     }
 
-    // 選択にフォルダーが含まれるか。ZIP などの圧縮フォルダーは SFGAO_STREAM を持つため実フォルダーとして数えない。
     bool ContainsDirectory(IShellItemArray* selectedItems, DWORD itemCount) noexcept
     {
-        // まず選択全体で一度だけ確かめ、フォルダー属性がどれにも無ければ 1 件ずつの確認を省く。
         SFGAOF combined = 0;
         const HRESULT combinedResult = selectedItems->GetAttributes(SIATTRIBFLAGS_OR, SFGAO_FOLDER, &combined);
         if (SUCCEEDED(combinedResult) && (combined & SFGAO_FOLDER) == 0)
@@ -178,7 +172,6 @@ namespace
         return false;
     }
 
-    // 展開はファイルだけ、圧縮はファイルとフォルダーを対象にする。
     EXPCMDSTATE GetOperationState(OperationMode mode, IShellItemArray* selectedItems) noexcept
     {
         DWORD itemCount = 0;
@@ -193,7 +186,6 @@ namespace
         return ECS_ENABLED;
     }
 
-    // 起動失敗時は送信側が削除し、成功時は受信側が DeleteOnClose で回収する。
     struct SelectionFile
     {
         std::wstring path;
@@ -432,7 +424,6 @@ namespace
             }
         }
 
-        // 従来メニューでも Shell が渡す選択集合を一度の起動で処理する。
         IFACEMETHODIMP SetSelection(IShellItemArray* selectedItems) override
         {
             winrt::com_ptr<IShellItemArray> selection;
@@ -489,7 +480,6 @@ namespace
 
     constexpr OperationMode GroupedOperations[] = { OperationMode::Extract, OperationMode::Compress };
 
-    // 親コマンドの子（展開・圧縮）を順に返す。
     class SubCommandEnumerator final : public IEnumExplorerCommand
     {
     public:
@@ -593,7 +583,6 @@ namespace
         size_t position_;
     };
 
-    // Explorer のメニューに出る「Lhamiel」見出し。展開と圧縮をサブメニューにまとめる。
     class ExplorerCommandGroup final : public IExplorerCommand
     {
     public:
@@ -657,7 +646,6 @@ namespace
             return S_OK;
         }
 
-        // 子が一つでも表示対象なら見出しを出す。
         IFACEMETHODIMP GetState(IShellItemArray* selectedItems, BOOL, EXPCMDSTATE* state) override
         {
             if (state == nullptr)
@@ -675,7 +663,6 @@ namespace
             return S_OK;
         }
 
-        // 見出し自体は実行できない。実行は子コマンドが担う。
         IFACEMETHODIMP Invoke(IShellItemArray*, IBindCtx*) override
         {
             return E_NOTIMPL;
@@ -707,7 +694,6 @@ namespace
         long referenceCount_ = 1;
     };
 
-    // 子コマンドと見出しのどちらを生成するか。
     enum class CommandKind
     {
         Extract,
@@ -840,8 +826,6 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void*)
 {
     if (reason == DLL_PROCESS_ATTACH)
     {
-        // 静的 CRT（/MT）の DLL では、CRT がスレッド終了時の後始末を DLL_THREAD_DETACH で行うため
-        // DisableThreadLibraryCalls を呼ばない（Microsoft Learn の Remarks）。
         moduleHandle = instance;
     }
     return TRUE;
@@ -928,7 +912,6 @@ extern "C" __declspec(dllexport) HRESULT WINAPI LhamielCheckSelectionCommandActi
             if (FAILED(result))
                 return result;
 
-            // 配置が保留されて旧サーバーが残っている間は、新しい verb を公開しない。
             winrt::com_ptr<IExecuteCommand> command;
             result = CoCreateInstance(commandClassId, nullptr, CLSCTX_LOCAL_SERVER,
                 __uuidof(IExecuteCommand), command.put_void());

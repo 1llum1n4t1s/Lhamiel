@@ -62,7 +62,6 @@ internal static partial class TaskbarIdentity
 
     private static unsafe string? ReadProcessAppId()
     {
-        // AUMID の上限は 128 文字。終端を含めたバッファで受け取る。
         uint length = 130;
         var buffer = stackalloc char[(int)length];
         return GetCurrentApplicationUserModelId(ref length, buffer) == 0 ? new string(buffer) : null;
@@ -88,7 +87,6 @@ internal static partial class TaskbarIdentity
             {
                 var fullName = new string((char*)names[i]);
                 uint pathLength = 0;
-                // PackagePathType_EffectiveExternal = 5。別の開発配置先を登録済みアプリと混同しない。
                 if (GetPackagePathByFullName2(fullName, 5, ref pathLength, null) != InsufficientBuffer
                     || pathLength == 0 || pathLength > 32768)
                     continue;

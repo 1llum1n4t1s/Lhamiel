@@ -63,13 +63,9 @@ public class ArchiveCompressorPasswordTests : IDisposable
         await CompressAsync("aes-check.zip", Format.Zip, "mypassword");
         var bytes = await File.ReadAllBytesAsync(Path.Combine(_temp.Path, "aes-check.zip"), TestContext.Current.CancellationToken);
 
-        // local file header: PK\x03\x04
         Assert.Equal([0x50, 0x4B, 0x03, 0x04], bytes[..4]);
-        // general purpose bit flag bit0 = encrypted
         Assert.Equal(1, BitConverter.ToUInt16(bytes, 6) & 0x0001);
-        // compression method 99 = AE-x (AES)。ZipCrypto なら元 method (8=Deflate) のまま。
         Assert.Equal(99, BitConverter.ToUInt16(bytes, 8));
-        // extra field 0x9901 (AE-x): vendorVersion(2) + vendorId(2,'AE') + strength(1) + actualMethod(2)。強度 3 = 256bit（1=128, 2=192）。
         Assert.Equal(3, ReadAesStrength(bytes));
     }
 

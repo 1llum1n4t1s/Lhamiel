@@ -35,25 +35,12 @@ public sealed class TrackedTempCleanupTests : IDisposable
 
     private void WriteManifest(params string[] entries) => File.WriteAllLines(Manifest, entries);
 
-    // ==============================
-    // RegisterTrackedDirectory
-    // ==============================
-
     [Fact]
-    public void Register_ANewDirectory_ReturnsTrue()
+    public void Register_ANewDirectory_ReturnsTrueAndIsWrittenToTheManifest()
     {
         var directory = CreateGenerated(TimeSpan.Zero);
 
         Assert.True(TempCleanup.RegisterTrackedDirectory(directory, Manifest));
-    }
-
-    [Fact]
-    public void Register_ANewDirectory_IsWrittenToTheManifest()
-    {
-        var directory = CreateGenerated(TimeSpan.Zero);
-
-        TempCleanup.RegisterTrackedDirectory(directory, Manifest);
-
         Assert.Equal([directory], ManifestLines());
     }
 
@@ -91,22 +78,28 @@ public sealed class TrackedTempCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Register_AnInvalidPath_ReturnsFalse()
+    public void Register_AnInvalidPath_ReturnsFalseAndWritesNoManifest()
     {
         Assert.False(TempCleanup.RegisterTrackedDirectory("bad\0path", Manifest));
-    }
-
-    [Fact]
-    public void Register_AnInvalidPath_WritesNoManifest()
-    {
-        TempCleanup.RegisterTrackedDirectory("bad\0path", Manifest);
-
         Assert.False(File.Exists(Manifest));
     }
 
-    // ==============================
-    // UnregisterTrackedDirectory
-    // ==============================
+    [Fact]
+    public async Task Register_WhileTheManifestIsBrieflyLocked_Succeeds()
+    {
+        var first = CreateGenerated(TimeSpan.Zero);
+        var second = CreateGenerated(TimeSpan.Zero);
+        TempCleanup.RegisterTrackedDirectory(first, Manifest);
+        var handle = new FileStream(Manifest, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var release = Task.Delay(200, TestContext.Current.CancellationToken)
+            .ContinueWith(_ => handle.Dispose(), TaskScheduler.Default);
+
+        var registered = TempCleanup.RegisterTrackedDirectory(second, Manifest);
+        await release;
+
+        Assert.True(registered);
+        Assert.Equal(new[] { first, second }.Order(StringComparer.OrdinalIgnoreCase), ManifestLines());
+    }
 
     [Fact]
     public void Unregister_ARegisteredDirectory_IsRemovedAndTheOthersStay()
@@ -158,10 +151,6 @@ public sealed class TrackedTempCleanupTests : IDisposable
         Assert.Null(exception);
     }
 
-    // ==============================
-    // CleanupTrackedDirectories
-    // ==============================
-
     [Fact]
     public void Cleanup_AnOldRegisteredDirectory_IsDeletedAndCounted()
     {
@@ -174,15 +163,6 @@ public sealed class TrackedTempCleanupTests : IDisposable
         Assert.Equal(1, deleted);
         Assert.False(Directory.Exists(tracked));
         Assert.True(Directory.Exists(untracked));
-    }
-
-    [Fact]
-    public void Cleanup_AnOldRegisteredDirectory_IsForgottenByTheManifest()
-    {
-        WriteManifest(CreateGenerated(TimeSpan.FromHours(1)));
-
-        TempCleanup.CleanupTrackedDirectories(Manifest, Now);
-
         Assert.False(File.Exists(Manifest));
     }
 
@@ -268,6 +248,51 @@ public sealed class TrackedTempCleanupTests : IDisposable
     }
 
     [Fact]
+    public void Cleanup_AnEntryOnADetachedDrive_StaysInTheManifest()
+    {
+        var drives = Directory.GetLogicalDrives();
+        var letter = "ZYXWVUTSRQPONMLKJIHGFEDBA".First(c => !drives.Contains($@"{c}:\", StringComparer.OrdinalIgnoreCase));
+        var entry = Path.Combine($@"{letter}:\out", GeneratedName());
+        WriteManifest(entry);
+
+        var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
+
+        Assert.Equal(0, deleted);
+        Assert.Equal([entry], ManifestLines());
+    }
+
+    [Fact]
+    public void Cleanup_AnEntryOnAnUnreachableShare_StaysInTheManifest()
+    {
+        var entry = Path.Combine($@"\\127.0.0.1\LhamielNoShare{Guid.NewGuid():N}\out", GeneratedName());
+        WriteManifest(entry);
+
+        var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
+
+        Assert.Equal(0, deleted);
+        Assert.Equal([entry], ManifestLines());
+    }
+
+    [Fact]
+    public void Cleanup_WaitingForAnUnreachableRoot_DoesNotBlockRegistration()
+    {
+        var entry = Path.Combine(@"\\unreachable\share", GeneratedName());
+        WriteManifest(entry);
+        var added = CreateGenerated(TimeSpan.Zero);
+        var registered = false;
+
+        TempCleanup.CleanupTrackedDirectories(Manifest, Now, isRootReachable: _ =>
+        {
+            registered = Task.Run(() => TempCleanup.RegisterTrackedDirectory(added, Manifest)).Wait(TimeSpan.FromSeconds(20));
+            return false;
+        });
+
+        Assert.True(registered);
+        Assert.Equal(new[] { entry, added }.Order(), ManifestLines().Order());
+        TempCleanup.UnregisterTrackedDirectory(added, Manifest);
+    }
+
+    [Fact]
     public void Cleanup_WithoutAManifest_DeletesNothingAndCreatesNone()
     {
         var deleted = TempCleanup.CleanupTrackedDirectories(Manifest, Now);
@@ -327,7 +352,7 @@ public sealed class TempCleanupOrphanedDirectoryTests
         }
         finally
         {
-            try { if (Directory.Exists(oldDir)) Directory.Delete(oldDir, recursive: true); } catch { /* best-effort */ }
+            try { if (Directory.Exists(oldDir)) Directory.Delete(oldDir, recursive: true); } catch { }
         }
     }
 }

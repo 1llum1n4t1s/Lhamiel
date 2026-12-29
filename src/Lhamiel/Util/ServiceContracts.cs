@@ -27,9 +27,9 @@ internal interface IUiDispatcher
 /// </summary>
 internal interface IConflictDialogService
 {
-    Task<bool> CanOverwriteFromBackgroundAsync(IReadOnlyList<string> sourcePaths, string destinationPath, Window? parentWindow);
+    Task<bool> CanOverwriteFromBackgroundAsync(IReadOnlyList<string> sourcePaths, string destinationPath, Window? parentWindow, CancellationToken cancellationToken = default);
     Task<(FileConflictResult result, List<(string fullPath, string relativePath)> selectedFiles)>
-        ShowFromBackgroundAsync(List<FileConflictGroup> groups, Window? parentWindow, bool isTwoPane = true);
+        ShowFromBackgroundAsync(List<FileConflictGroup> groups, Window? parentWindow, bool isTwoPane = true, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -47,8 +47,6 @@ internal interface IPasswordDialogService
         CancellationToken cancellationToken);
 }
 
-// --- デフォルト実装（既存の静的クラスへの薄いラッパー） ---
-
 internal sealed class DefaultMessageService : IMessageService
 {
     public Task ShowError(string message, string? title = null) => MessageService.ShowError(message, title);
@@ -64,12 +62,12 @@ internal sealed class DefaultUiDispatcher : IUiDispatcher
 
 internal sealed class DefaultConflictDialogService : IConflictDialogService
 {
-    public Task<bool> CanOverwriteFromBackgroundAsync(IReadOnlyList<string> sourcePaths, string destinationPath, Window? parentWindow)
-        => View.ArchiveOverwriteDialog.CanOverwriteFromBackgroundAsync(sourcePaths, destinationPath, parentWindow);
+    public Task<bool> CanOverwriteFromBackgroundAsync(IReadOnlyList<string> sourcePaths, string destinationPath, Window? parentWindow, CancellationToken cancellationToken = default)
+        => View.ArchiveOverwriteDialog.CanOverwriteFromBackgroundAsync(sourcePaths, destinationPath, parentWindow, cancellationToken);
 
     public Task<(FileConflictResult result, List<(string fullPath, string relativePath)> selectedFiles)>
-        ShowFromBackgroundAsync(List<FileConflictGroup> groups, Window? parentWindow, bool isTwoPane = true)
-        => View.FileConflictDialog.ShowFromBackgroundAsync(groups, parentWindow, isTwoPane);
+        ShowFromBackgroundAsync(List<FileConflictGroup> groups, Window? parentWindow, bool isTwoPane = true, CancellationToken cancellationToken = default)
+        => View.FileConflictDialog.ShowFromBackgroundAsync(groups, parentWindow, isTwoPane, cancellationToken);
 }
 
 internal sealed class DefaultPasswordDialogService : IPasswordDialogService

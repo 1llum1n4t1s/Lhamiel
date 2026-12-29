@@ -26,7 +26,6 @@ internal static class LegacyCrossProcessResourceGate
             }
             catch (AbandonedMutexException)
             {
-                // 終了したプロセスから所有権を引き継ぎ、出力の存在は取得後に再確認する。
             }
             return new MutexLease(mutex);
         }
@@ -41,8 +40,6 @@ internal static class LegacyCrossProcessResourceGate
     {
         var acquired = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        // Mutex の所有権はスレッドに属する。取得から解放まで専用スレッドで保持し、
-        // 圧縮の await や UI スレッドへの復帰で所有者が変わらないようにする。
         _ = Task.Factory.StartNew(() =>
         {
             try

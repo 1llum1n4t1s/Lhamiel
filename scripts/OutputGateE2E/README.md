@@ -9,4 +9,4 @@
 - `pwsh -NoProfile -File scripts/OutputGateE2E/Test-NativeWorkerGate.ps1 -AppPath <Lhamiel.exe絶対パス> -ArtifactDirectory <未使用絶対パス>`: 実workerの圧縮/展開が相手の出力保護を待ち、解除後の内容が一致することを確認。
 - `pwsh -NoProfile -File scripts/OutputGateE2E/Test-NativeParallelCompression.ps1 -AppPath <Lhamiel.exe絶対パス> -ArtifactDirectory <未使用絶対パス>`: 同じ親の別ファイルへの実圧縮が並列に進み、後発が先に終わることとZIP内SHA256を確認。
 
-result.json、ログ、ソースを保持する。生成データだけを共通ごみ箱helperで清掃する。安定名の製品lock cacheは削除しない。
+結果は result.json とログに残る。安定名の製品lock cacheは削除しない。

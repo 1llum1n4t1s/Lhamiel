@@ -1,5 +1,4 @@
 #requires -Version 7.2
-# 公開関数の互換入口。署名・転送・検証の正本は同梱 R2Transfer.Core.cs。
 $coreSource = Join-Path $PSScriptRoot 'R2Transfer.Core.cs'
 $coreHash = (Get-FileHash -LiteralPath $coreSource -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
 $coreType = 'Kagayoi.R2.Transfer' -as [type]

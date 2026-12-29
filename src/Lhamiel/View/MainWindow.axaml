@@ -27,7 +27,6 @@
     WindowStartupLocation="CenterScreen"
     mc:Ignorable="d">
     <Panel>
-        <!--  ウィンドウ背景：アクリルブラー  -->
         <ExperimentalAcrylicBorder IsHitTestVisible="False">
             <ExperimentalAcrylicBorder.Material>
                 <ExperimentalAcrylicMaterial
@@ -35,22 +34,14 @@
                     TintColor="{DynamicResource Color.Window}" />
             </ExperimentalAcrylicBorder.Material>
         </ExperimentalAcrylicBorder>
-        <!-- 白いデスクトップが透けても文字とのコントラストを保つテーマ色のスクリム -->
         <Border
             Background="{DynamicResource Brush.Window}"
             IsHitTestVisible="False"
             Opacity="0.5" />
         <Grid>
-            <!--  ═══ サイドバー + コンテンツ ═══  -->
             <TabControl Margin="16,36,16,16" Classes="sidebar">
 
-                <!--  ━━━ 全般設定タブ ━━━  -->
-                <!--
-                  サイドバーと見出しには Microsoft Fluent UI System Icons のカラー版を使う（MIT、Resources/FluentSystemIcons/LICENSE.txt）。
-                  選択状態は TabItem の背景で示す。
-                  ヘッダーは Grid（Auto,*）にしてラベル列だけを可変にし、長い翻訳を省略記号で畳む。
-                -->
-                <TabItem>
+                <TabItem AutomationProperties.Name="{DynamicResource Text.Sidebar.General}">
                     <TabItem.Header>
                         <Grid ColumnDefinitions="Auto,*">
                             <Image Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"
@@ -64,7 +55,6 @@
                     </TabItem.Header>
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="8,0">
-                            <!--  見出しアイコンはサイドバーと同じ画像を使う  -->
                             <StackPanel Margin="4,0,0,12" Orientation="Horizontal">
                                 <Image Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"
                                 Source="avares://Lhamiel/Resources/FluentSystemIcons/settings.png" RenderOptions.BitmapInterpolationMode="HighQuality" />
@@ -75,7 +65,6 @@
                                     Text="{DynamicResource Text.Settings.Tab.General}" />
                             </StackPanel>
 
-                            <!--  テーマ選択  -->
                             <primitives:HeaderedContentControl Header="{DynamicResource Text.Settings.Theme.Header}">
                                 <StackPanel Orientation="Horizontal">
                                     <ComboBox
@@ -94,7 +83,6 @@
                                 </StackPanel>
                             </primitives:HeaderedContentControl>
 
-                            <!--  言語選択  -->
                             <primitives:HeaderedContentControl Header="{DynamicResource Text.Settings.Language.Header}">
                                 <StackPanel Orientation="Horizontal">
                                     <ComboBox
@@ -112,14 +100,12 @@
                                 </StackPanel>
                             </primitives:HeaderedContentControl>
 
-                            <!--  アップデート確認  -->
                             <primitives:HeaderedContentControl Header="{DynamicResource Text.Settings.Update.Header}">
                                 <CheckBox
                                     Content="{DynamicResource Text.Settings.Update.Check4UpdatesOnStartup}"
                                     IsChecked="{Binding Check4UpdatesOnStartup}" />
                             </primitives:HeaderedContentControl>
 
-                            <!--  説明テキスト  -->
                             <TextBlock
                                 Margin="4,4,0,0"
                                 FontSize="12"
@@ -129,8 +115,7 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!--  ━━━ 展開用設定タブ ━━━  -->
-                <TabItem>
+                <TabItem AutomationProperties.Name="{DynamicResource Text.Sidebar.Extraction}">
                     <TabItem.Header>
                         <Grid ColumnDefinitions="Auto,*">
                             <Image Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"
@@ -205,8 +190,7 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!--  ━━━ 圧縮用設定タブ ━━━  -->
-                <TabItem>
+                <TabItem AutomationProperties.Name="{DynamicResource Text.Sidebar.Compression}">
                     <TabItem.Header>
                         <Grid ColumnDefinitions="Auto,*">
                             <Image Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"
@@ -230,7 +214,6 @@
                                     Text="{DynamicResource Text.Settings.Tab.Compression}" />
                             </StackPanel>
 
-                            <!--  デフォルトの圧縮形式  -->
                             <primitives:HeaderedContentControl Header="{DynamicResource Text.Settings.CompressionFormat.Header}">
                                 <ComboBox
                                     x:Name="CompressionFormatComboBox"
@@ -390,10 +373,8 @@
                                 </Grid>
                             </primitives:HeaderedContentControl>
 
-                            <!--  パスワード保護 (v1.0.181+)  -->
                             <primitives:HeaderedContentControl Header="{DynamicResource Text.Settings.Compression.PasswordHeader}">
                                 <StackPanel Spacing="8">
-                                    <!--  親チェックボックス (TAR では IsEnabled=false)  -->
                                     <CheckBox
                                         x:Name="EnablePasswordCheckBox"
                                         Content="{DynamicResource Text.Settings.Compression.EnablePassword}"
@@ -406,7 +387,6 @@
                                         Text="{DynamicResource Text.Settings.Compression.EnablePasswordDescription}"
                                         TextWrapping="Wrap" />
 
-                                    <!--  パスワード非対応形式の警告  -->
                                     <TextBlock
                                         Margin="28,-2,0,0"
                                         FontSize="12"
@@ -415,7 +395,6 @@
                                         Text="{DynamicResource Text.Settings.Compression.UnsupportedEncryptionNote}"
                                         TextWrapping="Wrap" />
 
-                                    <!--  ZIP Explorer 非互換注意 (format = ZIP かつ ON のときだけ表示)  -->
                                     <TextBlock
                                         Margin="28,-2,0,0"
                                         FontSize="12"
@@ -424,13 +403,11 @@
                                         Text="{DynamicResource Text.Settings.Compression.ZipAesExplorerNote}"
                                         TextWrapping="Wrap" />
 
-                                    <!--  サブパネル: ON + format が ZIP/7z のときのみ可視  -->
                                     <StackPanel
                                         Margin="24,4,0,0"
                                         IsVisible="{Binding IsPasswordSubPanelVisible}"
                                         Spacing="6">
 
-                                        <!--  ファイル名暗号化 (7z 専用、ZIP では disabled + 説明)  -->
                                         <CheckBox
                                             x:Name="EncryptFileNamesCheckBox"
                                             Content="{DynamicResource Text.Settings.Compression.EncryptFileNames}"
@@ -452,7 +429,6 @@
 
                                         <Separator Margin="0,4,0,4" />
 
-                                        <!--  パスワード入力モード  -->
                                         <TextBlock
                                             Margin="0,0,0,2"
                                             FontWeight="SemiBold"
@@ -470,7 +446,6 @@
                                             IsCheckedChanged="PasswordModeRadio_Changed"
                                             Tag="Remember" />
 
-                                        <!--  保存済みパスワードの状態 + 変更/削除ボタン (Remember モード時のみ)  -->
                                         <StackPanel
                                             Margin="24,4,0,0"
                                             IsVisible="{Binding IsRememberModeActive}"
@@ -497,8 +472,7 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!--  ━━━ 圧縮除外設定タブ ━━━  -->
-                <TabItem>
+                <TabItem AutomationProperties.Name="{DynamicResource Text.Sidebar.CompressionExclusions}">
                     <TabItem.Header>
                         <Grid ColumnDefinitions="Auto,*">
                             <Image Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"
@@ -529,7 +503,6 @@
                                         Text="{DynamicResource Text.Settings.ExcludedPatterns.Description}"
                                         TextWrapping="Wrap" />
 
-                                    <!--  全圧縮へ直接適用する共通ルール  -->
                                     <Border
                                         Padding="12"
                                         Background="{DynamicResource Brush.Container}"
@@ -607,7 +580,6 @@
                                         </StackPanel>
                                     </Border>
 
-                                    <!--  読み込み方針はグローバル、ルール内容は圧縮元フォルダー別  -->
                                     <Border
                                         Padding="12"
                                         Background="{DynamicResource Brush.Container}"
@@ -663,8 +635,7 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!--  ━━━ 関連付け設定タブ ━━━  -->
-                <TabItem>
+                <TabItem AutomationProperties.Name="{DynamicResource Text.Sidebar.Association}">
                     <TabItem.Header>
                         <Grid ColumnDefinitions="Auto,*">
                             <Image Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"
@@ -705,9 +676,6 @@
                                             </DataTemplate>
                                         </ComboBox.ItemTemplate>
                                     </ComboBox>
-                                    <!--  選択中バリアントのサンプルプレビュー（128px 取得を 80px 論理サイズで表示）。
-                                          負マージンでヘッダー行の右側余白まで引き上げ、カードの間延びを防ぐ
-                                          （-28 = ヘッダー TextBlock 高さ ~18px + ヘッダー下マージン 10px）  -->
                                     <Image
                                         Width="80"
                                         Height="80"
@@ -718,7 +686,6 @@
                                 </StackPanel>
                             </primitives:HeaderedContentControl>
 
-                            <!--  全選択 / 全解除  -->
                             <StackPanel
                                 Margin="0,0,0,12"
                                 Orientation="Horizontal"
@@ -733,7 +700,6 @@
                                     Content="{DynamicResource Text.Settings.Association.DeselectAll}" />
                             </StackPanel>
 
-                            <!--  Apple 式カード内リスト  -->
                             <Border
                                 Padding="4,0"
                                 Background="{DynamicResource Brush.Container}"
@@ -753,7 +719,6 @@
                                                         VerticalAlignment="Center"
                                                         FontSize="13"
                                                         Text="{Binding Description}" />
-                                                    <!--  On/Off の表示文言が空のため、読み上げ名は隣の拡張子説明を使う  -->
                                                     <ToggleSwitch
                                                         Grid.Column="1"
                                                         Margin="0"
@@ -773,8 +738,7 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!--  ━━━ ショートカット設定タブ ━━━  -->
-                <TabItem>
+                <TabItem AutomationProperties.Name="{DynamicResource Text.Settings.Shortcut.Header}">
                     <TabItem.Header>
                         <Grid ColumnDefinitions="Auto,*">
                             <Image Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"
@@ -798,7 +762,6 @@
                                     Text="{DynamicResource Text.Settings.Shortcut.Header}" />
                             </StackPanel>
 
-                            <!--  アプリアイコン選択  -->
                             <primitives:HeaderedContentControl Header="{DynamicResource Text.Settings.AppIcon.Header}">
                                 <StackPanel Spacing="6">
                                     <StackPanel Orientation="Horizontal" Spacing="12">
@@ -830,7 +793,6 @@
                                 </StackPanel>
                             </primitives:HeaderedContentControl>
 
-                            <!--  ショートカット作成  -->
                             <primitives:HeaderedContentControl Header="{DynamicResource Text.Settings.Shortcut.Header}">
                                 <StackPanel Spacing="8">
                                     <TextBlock
@@ -853,7 +815,6 @@
                                 </StackPanel>
                             </primitives:HeaderedContentControl>
 
-                            <!--  エクスプローラーの右クリックメニュー  -->
                             <primitives:HeaderedContentControl Header="{DynamicResource Text.Settings.ContextMenu.Header}">
                                 <StackPanel Spacing="6">
                                     <CheckBox
@@ -868,8 +829,7 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!--  ━━━ バージョン情報タブ ━━━  -->
-                <TabItem>
+                <TabItem AutomationProperties.Name="{DynamicResource Text.Sidebar.Version}">
                     <TabItem.Header>
                         <Grid ColumnDefinitions="Auto,*">
                             <Image Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"
@@ -883,7 +843,6 @@
                     </TabItem.Header>
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="8,0,8,12">
-                            <!--  アプリアイコン + タイトル (横並び)  -->
                             <StackPanel
                                 Margin="4,0,0,20"
                                 Orientation="Horizontal">
@@ -906,7 +865,6 @@
                                 </StackPanel>
                             </StackPanel>
 
-                            <!--  バージョン情報パネル  -->
                             <Border
                                 Margin="0,0,0,12"
                                 Padding="16"
@@ -991,7 +949,6 @@
                                 </Grid>
                             </Border>
 
-                            <!--  お問い合わせ  -->
                             <Border
                                 Margin="0,0,0,12"
                                 Padding="16"
@@ -1012,7 +969,6 @@
                                 </StackPanel>
                             </Border>
 
-                            <!--  コピーライト  -->
                             <Border
                                 Margin="0,0,0,12"
                                 Padding="16"
@@ -1035,7 +991,6 @@
                                 </StackPanel>
                             </Border>
 
-                            <!--  ライセンス  -->
                             <Border
                                 Padding="16"
                                 Background="{DynamicResource Brush.Container}"
@@ -1070,7 +1025,6 @@
 
         </Grid>
 
-        <!--  ═══ デバッグ用トリプルクリックエリア（右下隅、DEBUG ビルドのみ有効） ═══  -->
         <Border
             x:Name="DebugTapArea"
             Width="48"
@@ -1080,7 +1034,6 @@
             Background="Transparent"
             IsVisible="False" />
 
-        <!--  ═══ ドラッグオーバーレイ（ドラッグ中のみ表示） ═══  -->
         <Border
             x:Name="DropOverlay"
             Background="#1C1C1E"

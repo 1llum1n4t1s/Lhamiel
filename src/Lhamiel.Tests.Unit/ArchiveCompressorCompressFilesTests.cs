@@ -26,8 +26,6 @@ public class CompressFilesAsyncTests
             sources, output, format, progress, cancellationToken,
             resolvedFiles, settings ?? IncludeRootSettings(), password);
 
-    // === 入力と出力 ===
-
     [Fact]
     public async Task NoSourcePaths()
     {
@@ -119,7 +117,30 @@ public class CompressFilesAsyncTests
         Assert.Equal(["Source/logs"], ArchiveDirectoryNames(output).Where(n => n.EndsWith("logs", StringComparison.Ordinal)));
     }
 
-    // === スキップ（戻り値） ===
+    /// <summary>空フォルダーの印は追跡対象の staging 内に作り、処理後に残さない。staging が無ければ %TEMP% に作る。</summary>
+    [Fact]
+    public async Task TheEmptyFolderMarkerStaysInsideTheStagingDirectory()
+    {
+        using var temp = TestDirectory.Create("lhamiel_compress");
+        var staging = Directory.CreateDirectory(Path.Combine(temp.Path, $"Lhamiel_Temp_{Guid.NewGuid():N}")).FullName;
+        var output = Path.Combine(staging, "out.zip");
+
+        var inStaging = ArchiveCompressor.CreateEmptyDirectoryMarker(output);
+        var direct = ArchiveCompressor.CreateEmptyDirectoryMarker(Path.Combine(temp.Path, "out.zip"));
+        Directory.Delete(inStaging);
+        Directory.Delete(direct);
+
+        Assert.Equal(staging, Path.GetDirectoryName(inStaging));
+        Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), Path.GetDirectoryName(direct));
+
+        var empty = Directory.CreateDirectory(Path.Combine(temp.Path, "Source", "Empty")).FullName;
+        await ArchiveCompressor.CompressFilesCoreAsync(
+            [empty], output, Format.Zip, cancellationToken: TestContext.Current.CancellationToken,
+            resolvedFiles: [(empty, "Empty/")], settingsOverride: IncludeRootSettings());
+
+        Assert.Equal([output], Directory.GetFileSystemEntries(staging));
+        Assert.Equal(["Empty"], ArchiveDirectoryNames(output));
+    }
 
     /// <summary>FileShare.None で他プロセスが握るファイル（Visual Studio の .vsidx 等）は、ライブラリが AccessException を投げる。1 件で全体を止めず、残りで続ける。</summary>
     [Fact]
@@ -134,7 +155,6 @@ public class CompressFilesAsyncTests
 
         var skipped = await CompressAsync([source], output, cancellationToken: TestContext.Current.CancellationToken);
 
-        // 呼び出し側（ArchiveProcessor）がパスワード保護圧縮の UI 警告に使う戻り値（codex P2 #3386876544）。
         Assert.Equal(1, skipped);
         Assert.Equal(["Source/readable.txt"], ArchiveFileNames(output));
     }
@@ -168,8 +188,6 @@ public class CompressFilesAsyncTests
         Assert.Equal(0, skipped);
     }
 
-    // === 進捗 ===
-
     /// <summary>
     /// 進捗 100% 張り付き対策の表示契約（528k ファイル / 60GB の実測で 100% 表示のまま数分固まって見えた問題）。
     /// 仕上げ表示（IsIndeterminate）が最終報告より前にあり、その後は確定パーセンテージが混ざらず、最終報告は確定 100%。
@@ -195,8 +213,6 @@ public class CompressFilesAsyncTests
         Assert.All(snapshot[(firstFinalizing + 1)..^1], info => Assert.True(info.IsIndeterminate));
     }
 
-    // === キャンセルと失敗 ===
-
     /// <summary>
     /// writer.Save が出力を開いた後に中断（キャンセル／7z 例外）されると書きかけの出力が残る不具合の回帰テスト。
     /// Save 中に届くバイト進捗でキャンセルし、実際に Save へ入ったこと（cancelledDuringSave）を確かめたうえで出力が残らないことを検証する。
@@ -216,7 +232,6 @@ public class CompressFilesAsyncTests
         var progress = new SyncRecordingProgress(info =>
         {
             if (cancelledDuringSave) return;
-            // バイト進捗（Status が空）は writer.Save の中（outputCreated 設定後）でだけ届く。
             if (!info.IsIndeterminate && info.Status.Length == 0)
             {
                 cancelledDuringSave = true;

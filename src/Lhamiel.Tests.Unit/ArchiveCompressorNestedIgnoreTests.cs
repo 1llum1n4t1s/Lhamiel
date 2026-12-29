@@ -35,8 +35,6 @@ public class ScanSourceFilesNestedIgnoreTests
         File.WriteAllText(path, content);
     }
 
-    // === .gitignore の適用範囲 ===
-
     [Fact]
     public async Task ARuleFileAppliesOnlyBelowItsFolder()
     {
@@ -68,7 +66,6 @@ public class ScanSourceFilesNestedIgnoreTests
     [Fact]
     public async Task ARootRuleFilePrunesAFolderBeforeItsNestedRuleFileIsRead()
     {
-        // vendor/ は root の .gitignore で枝刈りされるので、中の "!keep.txt" には到達しない。
         using var temp = TestDirectory.Create("lhamiel_nested");
         var source = NewSource(temp);
         WriteText(Path.Combine(source, ".gitignore"), "vendor/\n");
@@ -83,7 +80,6 @@ public class ScanSourceFilesNestedIgnoreTests
     [Fact]
     public async Task AFolderPrunedByTheMatcherIsNeverSearchedForRuleFiles()
     {
-        // ignored/ 配下の .gitignore は "*.txt" を除外しようとするが、ignored/ 自体が枝刈りされるので発見されない。
         using var temp = TestDirectory.Create("lhamiel_nested");
         var source = NewSource(temp);
         WriteText(Path.Combine(source, "ignored", ".gitignore"), "*.txt");
@@ -94,12 +90,9 @@ public class ScanSourceFilesNestedIgnoreTests
         Assert.Equal(["Source/kept/doc.txt"], result);
     }
 
-    // === SourceIgnoreFileNames の優先順位 ===
-
     [Fact]
     public async Task AHigherPriorityRuleFileIsInheritedByDescendants()
     {
-        // ルートで最優先の .lhamielignore が選ばれた後は、子孫で低優先の .gitignore へ戻らない。
         using var temp = TestDirectory.Create("lhamiel_nested");
         var source = NewSource(temp);
         WriteText(Path.Combine(source, ".lhamielignore"), "*.tmp");
@@ -126,13 +119,9 @@ public class ScanSourceFilesNestedIgnoreTests
     {
         using var temp = TestDirectory.Create("lhamiel_nested");
         var source = NewSource(temp);
-        // ルートでは低優先の .gitignore から開始する。
         WriteText(Path.Combine(source, ".gitignore"), "*.log");
-        // custom 分岐では高優先の .lhamielignore へ昇格し、親の除外から keep.log を救う。
         WriteText(Path.Combine(source, "custom", ".lhamielignore"), "!keep.log");
-        // 一度昇格した分岐では、さらに下の .gitignore へ戻らない。
         WriteText(Path.Combine(source, "custom", "child", ".gitignore"), "*.txt");
-        // 兄弟分岐は root の .gitignore の優先度を独立して継承する。
         WriteText(Path.Combine(source, "legacy", ".gitignore"), "*.txt");
         WriteFiles(
             source,
@@ -175,7 +164,7 @@ public class ScanSourceFilesNestedIgnoreTests
             result);
     }
 
-    /// <summary>読み込めない除外ルールファイルは規則なしとして扱い、走査を止めない。</summary>
+    /// <summary>読み込めない除外ルールファイルは、除外したはずのファイルを含めないよう走査を中止する。</summary>
     [Fact]
     public async Task ARuleFileThatCannotBeRead()
     {
@@ -186,9 +175,27 @@ public class ScanSourceFilesNestedIgnoreTests
         WriteFiles(source, "debug.log");
         using var exclusiveHandle = new FileStream(ruleFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
 
-        var result = await ScanNestedAsync(source);
+        var exception = await Assert.ThrowsAsync<IOException>(() => ScanNestedAsync(source));
 
-        Assert.Equal(["Source/.gitignore", "Source/debug.log"], result);
+        Assert.Contains(ruleFile, exception.Message);
+    }
+
+    [Fact]
+    public async Task ARuleFileThatIsLockedBriefly()
+    {
+        using var temp = TestDirectory.Create("lhamiel_nested");
+        var source = NewSource(temp);
+        var ruleFile = Path.Combine(source, ".gitignore");
+        WriteText(ruleFile, "*.log");
+        WriteFiles(source, "debug.log");
+        var exclusiveHandle = new FileStream(ruleFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var release = Task.Delay(200, TestContext.Current.CancellationToken)
+            .ContinueWith(_ => exclusiveHandle.Dispose(), TaskScheduler.Default);
+
+        var result = await ScanNestedAsync(source);
+        await release;
+
+        Assert.Equal(["Source/.gitignore"], result);
     }
 
     /// <summary>不正な候補名を含む指定は丸ごと捨て、既定の .gitignore を使う。</summary>
@@ -205,13 +212,9 @@ public class ScanSourceFilesNestedIgnoreTests
         Assert.Equal(["Source/.gitignore", "Source/keep.txt"], result);
     }
 
-    // === ディレクトリ否定の再包含（実 git と一致する結果） ===
-
     [Fact]
     public async Task ADirectoryReincludedByANegationKeepsItsSharedFiles()
     {
-        // 標準 Xcode .gitignore（`*.xcodeproj/*` で潰し、`!*.xcodeproj/xcshareddata/` 等のディレクトリ否定で共有メタを再包含）。
-        // 再包含ディレクトリ配下でも、個別の re-exclude パターンに当たるファイルは除外されたまま。
         using var temp = TestDirectory.Create("lhamiel_nested");
         var source = NewSource(temp);
         WriteText(Path.Combine(source, "macos", ".gitignore"), string.Join('\n',
@@ -256,8 +259,6 @@ public class ScanSourceFilesNestedIgnoreTests
 
         Assert.Equal(["Source/proj/src/keep.txt", "Source/proj/src/sub/file.txt"], result);
     }
-
-    // === 圧縮元ルート自身の名前と規則 ===
 
     /// <summary>ユーザーが明示指定したルートは、anchored の "/build" で除外されて空アーカイブにならない。</summary>
     [Fact]

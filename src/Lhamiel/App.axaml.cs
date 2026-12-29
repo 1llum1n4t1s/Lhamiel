@@ -39,7 +39,6 @@ public partial class App : Application
     private IDisposable? _workerWindowOpenedSubscription;
     private CancellationTokenRegistration _workerCancellationRegistration;
 
-    // UI スレッド上で、実行中とゲート待機中の CLI / IPC 要求をまとめて管理する。
     private int _pendingCommandLineRequests;
     private ShutdownMode _commandLineShutdownMode;
     private bool _commandLineLifetimeHeld;
@@ -100,17 +99,13 @@ public partial class App : Application
     {
         InitializeComponent();
 
-        // SettingsManager を先に初期化（コンストラクタ内で Logger.Initialize も実行される）
         var settings = SettingsManager.Instance.CreateSnapshot();
 
-        // テーマ設定を適用
         RequestedThemeVariant = GetThemeVariant(settings.Theme);
 
-        // ロケール設定を適用（コンストラクタ内では Application.Current が未設定のため this を直接使用）
         var locale = string.IsNullOrEmpty(settings.Locale) ? DetectDefaultLocale() : settings.Locale;
         ApplyLocale(locale);
 
-        // 7z.dll をプロセスに固定して、アンロード時のクラッシュを防止
         NativeLibraryManager.Initialize();
 
     }
@@ -120,23 +115,12 @@ public partial class App : Application
     /// </summary>
     public override async void OnFrameworkInitializationCompleted()
     {
-        // 1. UIスレッド（画面操作など）で発生した未処理の例外をキャッチする
-        // Avaloniaでは例外ハンドリングは別の方法で行う
-
-        // 2. 未観察タスク例外と、プロセスを終了する未処理例外は Program.Main で登録済みの CrashHandler が処理する
-
         try
         {
-            // メソッド冒頭でコマンドライン引数を一度取得
             var startupArgs = Environment.GetCommandLineArgs().Skip(1).ToArray();
 
-            // 独立した圧縮 worker は、通常画面の単一インスタンスや IPC に参加しない。
             if (!Program.IsArchiveWorker)
             {
-                // メインウィンドウの多重起動チェック。
-                // Local\ プレフィックスでセッションローカルに限定し、別セッション/別ユーザーによる
-                // Mutex 先取りでのサービス妨害（DoS）を防ぐ。
-                // 名前は Program のサイレント更新経路と共有する定数（片方だけ変わらないよう 1 か所で定義）。
                 const string mutexName = Program.MainWindowSingleInstanceMutexName;
 
                 try
@@ -145,17 +129,11 @@ public partial class App : Application
 
                     if (!createdNew)
                     {
-                        // 既に起動しているインスタンスがある場合
                         Logger.Log("アプリケーションは既に起動しています。既存のインスタンスをアクティブ化します。");
 
-                        // 引数の有無に関わらず IPC を送る。空配列 = 「メイン画面を表示して前面化して」という
-                        // 活性化要求として既存インスタンスに伝わる。関連付け / アイコンドロップ起動の圧縮中は
-                        // 既存インスタンスに MainWindow が存在しないため、この経路だけがメイン画面を生成・表示できる。
                         Logger.Log(startupArgs.Length > 0
                             ? "コマンドライン引数を既存のインスタンスに送信します。"
                             : "活性化要求（引数なし）を既存のインスタンスに送信します。");
-                        // 受信側（既存インスタンス）は自分のカレントディレクトリでパスを解決してしまうため、
-                        // 送信側のカレントディレクトリ基準でパス引数だけを絶対化してから転送する。
                         var forwardArgs = AbsolutizeForwardedPathArgs(startupArgs, Environment.CurrentDirectory);
                         var forwarded = await IpcService.SendArgsToExistingInstanceAsync(forwardArgs, ActivateExistingInstance);
                         HandleIpcForwardResult(
@@ -166,8 +144,6 @@ public partial class App : Application
 
                         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
                         {
-                            // 同期で Shutdown すると StartWithClassicDesktopLifetime と競合するため、
-                            // Dispatcher 上で後続に実行して初期化が正常に返るようにする
                             Dispatcher.UIThread.Post(() =>
                             {
                                 try
@@ -182,23 +158,15 @@ public partial class App : Application
                         return;
                     }
 
-                    // 単一インスタンスを確保できた通常起動だけ、更新フックが見送った右クリックメニュー登録を背景で回収する。
                     Program.StartPendingShellContextMenuRefresh(startupArgs);
                 }
                 catch (Exception ex)
                 {
-                    // Mutex 作成自体に失敗（ACL 拒否 / リソース枯渇 / AV 干渉等）。
-                    // 単一インスタンス保証は失われるが、起動を拒否するとユーザーが詰まるためフォールバック起動。
-                    // ⚠️ _instanceMutex が null のまま fall-through するので、後続経路の `_instanceMutex?.ReleaseMutex()` が
-                    // no-op になることを許容している（RTK レビュー #B1-006 対応で明示化）。
                     _instanceMutex = null;
                     Logger.LogException("Mutex 初期化エラー（単一インスタンス保証なしで起動継続）", ex);
                 }
 
-                // 初回起動時は IPC サーバーを開始して後続インスタンスからの引数を待機
                 _ipcCts = new CancellationTokenSource();
-                // fire-and-forget で捨てた Task が予期せぬ例外で黙って停止すると
-                // シングルインスタンス引継ぎが機能しなくなるため、ContinueWith でログ出力
                 _ = IpcService.StartServerAsync(OnArgsReceived, _ipcCts.Token)
                     .ContinueWith(
                         t => Logger.LogException("IPCサーバーが予期せず停止しました", t.Exception!),
@@ -207,7 +175,6 @@ public partial class App : Application
                         TaskScheduler.Default);
             }
 
-            // 前回の実行で残存した一時ディレクトリを掃除する（OneDrive 同期フォルダや中断時対策）
             if (!Program.IsArchiveWorker)
                 _ = Task.Run(() => Util.TempCleanup.CleanupOrphanedTempDirectories());
 
@@ -215,7 +182,6 @@ public partial class App : Application
             InitializeWorkerCancellation();
 
 #if DEBUG
-            // デバッグモード: CRDebugger を初期化（ダイアログプレビュー機能付き）
             Util.DebugHelper.InitializeCRDebugger();
 #endif
 
@@ -242,7 +208,6 @@ public partial class App : Application
             }
             if (commandLineRequest.FilePaths.Length > 0)
             {
-                // 関連付けから起動：更新チェックは行わず、プログレスバー画面のみ表示
                 await ProcessCommandLineFiles(
                     commandLineRequest.FilePaths,
                     commandLineRequest.CompressionFormat,
@@ -250,20 +215,14 @@ public partial class App : Application
             }
             else
             {
-                // メイン画面起動
                 if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
                 {
-                    // 起動直後は Avalonia が desktop.MainWindow を自動表示するため showExplicitly:false。
                     if (!EnsureMainWindowShown(lifetime, showExplicitly: false))
                     {
                         TryShutdownSafely(lifetime);
                         return;
                     }
 
-                    // メイン画面の起動が成功したら、Settings.Check4UpdatesOnStartup が true なら
-                    // バックグラウンドで Velopack 自動更新チェックを実行する。
-                    // Check4Update 内部で Dispatcher.UIThread.InvokeAsync しているため、
-                    // MainWindow.Show が走り終わってからダイアログが乗る順序になる。
                     if (SettingsManager.Instance.Current.Check4UpdatesOnStartup)
                         Check4Update(manually: false);
                 }
@@ -271,11 +230,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            // 起動自体の失敗は表示済みの操作失敗と分け、親へ異常終了として返す。
             if (Program.IsArchiveWorker) Environment.ExitCode = 1;
-            // 起動エラーの記録は Logger.LogException に一本化する（マスク・redaction・ローテートを通すため）。
-            // 以前は %LocalAppData%\Lhamiel\error.log へ直書きしていたが、その書込み自体が失敗すると
-            // 後続の Shutdown 処理まで到達しない上、ユーザーパスがマスクされないまま残っていた。
             try
             {
                 Logger.LogException("OnFrameworkInitializationCompleted でエラー", ex);
@@ -284,9 +239,6 @@ public partial class App : Application
             {
             }
 
-            // Dispatcher がシャットダウン済みなら Shutdown を呼ばない。
-            // 判定は Dispatcher の ShutdownStarted 状態を参照し、ロケール依存の
-            // メッセージ文字列マッチを使わない。
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
             {
                 TryShutdownSafely(lifetime);
@@ -308,8 +260,6 @@ public partial class App : Application
         }
         catch (InvalidOperationException)
         {
-            // Dispatcher がシャットダウン中 / 終了済みだった場合の想定内例外。
-            // ロケール依存の文字列マッチは信頼できないため、型のみで判定する。
             try { Logger.Log("Shutdown をスキップ（Dispatcher が既にシャットダウン中）", LogLevel.Warning); } catch { }
         }
     }
@@ -329,11 +279,9 @@ public partial class App : Application
                 Logger.Log($"IPC 所有者への前面化許可が得られませんでした: PID={serverPid}", LogLevel.Warning);
             else
                 Logger.Log($"IPC 所有者へ前面化を許可しました: PID={serverPid}");
-            // ハンドル未生成の親も IPC 受信後の画面生成で権限を使用できる。
         }
         catch (Exception ex)
         {
-            // 接続直後の終了競合・セッション取得失敗でも handoff の送信を妨げない。
             Logger.LogException("IPC 所有者への前面化許可に失敗しました", ex);
         }
     }
@@ -431,12 +379,9 @@ public partial class App : Application
             {
                 case ShellSelectionFile.Argument:
                 case CompressionWorkerLauncher.RequestArgument:
-                    // 直後のトークン / 要求 ID はパスではないため読み飛ばす（不足時はそのまま転送し、
-                    // 受信側の ParseCommandLineArgs が従来どおり不正入力として扱う）。
                     index++;
                     break;
                 case "--format" when index + 1 < result.Length:
-                    // 形式名はパスではない。ParseCommandLineArgs と同じく後続がある場合だけ値を消費する。
                     index++;
                     break;
                 default:
@@ -450,13 +395,10 @@ public partial class App : Application
 
         static string TryGetFullPath(string path, string basePath)
         {
-            // 既に完全修飾されたパス（\\?\ 付き長パスや UNC を含む）は送信側の値をそのまま渡す。
-            // GetFullPath の正規化（.. の畳み込み等）で利用者の指定を変えないため。
             if (string.IsNullOrWhiteSpace(path) || Path.IsPathFullyQualified(path))
                 return path;
             try
             {
-                // ドライブ相対（"C:foo"）やルート相対（"\foo"）も含め、送信側の基準で確定させる。
                 return Path.GetFullPath(path, basePath);
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
@@ -492,7 +434,6 @@ public partial class App : Application
             if (_pendingCommandLineRequests > 1)
                 Logger.Log($"先行する展開処理の完了を待機します（CLI / IPC 要求: {_pendingCommandLineRequests} 件）。");
 
-            // 各操作の終了ではなく、ゲート待機中の要求も含めた全要求の完了時に終了する。
             await ProcessCommandLineFilesCore(filePaths, compressionFormat, operation, shouldShutdown: false);
         }
         catch (OperationCanceledException)
@@ -535,8 +476,6 @@ public partial class App : Application
         if (operation == CommandLineOperation.Automatic && compressionFormat == "default"
             && !settings.CompressMultipleAsOne && validPaths.Length > 1)
         {
-            // 自動判定の個別処理では、従来どおりアーカイブだけを展開する。
-            // 展開も書庫ごとの worker へ渡し、圧縮と並行して処理する。
             var extractionPaths = validPaths.Where(path => File.Exists(path) && ArchiveExtractor.IsSupportedArchiveType(path)).ToArray();
             var extractionSet = extractionPaths.ToHashSet(StringComparer.Ordinal);
             var compressionPaths = validPaths.Where(path => !extractionSet.Contains(path)).ToArray();
@@ -573,11 +512,9 @@ public partial class App : Application
     {
         if (!Program.IsExtractionWorker) return;
         var token = CompressionWorkerLauncher.WorkerCancellationToken;
-        // 共通取消は、token を受け取らない衝突・容量ダイアログも終了させる。
-        // 取消後に開くダイアログも対象にし、親の全 worker 完了待ちを止めない。
         _workerWindowOpenedSubscription = Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) =>
         {
-            if (token.IsCancellationRequested && window is not ProgressWindow)
+            if (token.IsCancellationRequested && ClosesOnGroupCancellation(window))
                 Dispatcher.UIThread.Post(window.Close);
         });
         _workerCancellationRegistration = token.Register(() => Dispatcher.UIThread.Post(() =>
@@ -585,17 +522,23 @@ public partial class App : Application
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
                 foreach (var window in desktop.Windows.ToArray())
-                    if (window is not ProgressWindow) window.Close();
+                    if (ClosesOnGroupCancellation(window)) window.Close();
             }
         }));
     }
+
+    private static bool ClosesOnGroupCancellation(Window window) => ClosesOnGroupCancellation(
+        window is ProgressWindow, window is MessageDialog { KeepsOpenOnGroupCancellation: true });
+
+    /// <summary>展開の全体取消で閉じる窓かを返す。</summary>
+    internal static bool ClosesOnGroupCancellation(bool isProgressWindow, bool keepsOpen)
+        => !isProgressWindow && !keepsOpen;
 
     private void ScheduleCommandLineCompletion()
     {
         if (!_commandLineLifetimeHeld || _pendingCommandLineRequests != 0)
             return;
 
-        // 無効パスだけの初回要求も、Avalonia の初期化が返った後に終了する。
         Dispatcher.UIThread.Post(() =>
         {
             if (!_commandLineLifetimeHeld || _pendingCommandLineRequests != 0
@@ -607,7 +550,6 @@ public partial class App : Application
             {
                 try
                 {
-                    // 引数なし起動で表示したメイン画面があれば、そのまま常駐する。
                     ShutdownIfNeeded(shouldShutdown: true);
                 }
                 finally
@@ -620,15 +562,17 @@ public partial class App : Application
 
     private void RecordCommandLineOutcome(ArchiveWorkerOutcome outcome)
     {
-        // 複数要求の一部失敗を後続の成功・取消で上書きしない。
+        outcome = ResolveOutcome(outcome, MessageService.RetainedLocationsShown);
         if (outcome == ArchiveWorkerOutcome.Failed || _commandLineOutcome == ArchiveWorkerOutcome.Succeeded)
             _commandLineOutcome = outcome;
     }
 
+    /// <summary>戻せなかった退避物がある処理は、取消や成功にせず失敗にする。</summary>
+    internal static ArchiveWorkerOutcome ResolveOutcome(ArchiveWorkerOutcome outcome, bool hasRetainedBackups)
+        => hasRetainedBackups ? ArchiveWorkerOutcome.Failed : outcome;
+
     private static ArchiveWorkerOutcome GetUnsuccessfulOperationOutcome()
     {
-        // CloseSafe も進捗画面の token を取り消すため、null/false はそれで分類しない。
-        // 操作の OCE は別途扱い、共通取消は画面とは独立した named event だけで確認する。
         return CompressionWorkerLauncher.WorkerCancellationToken.IsCancellationRequested
             ? ArchiveWorkerOutcome.Cancelled : ArchiveWorkerOutcome.Failed;
     }
@@ -642,27 +586,16 @@ public partial class App : Application
         if (TryFinishEmptyCommandLineRequest(filePaths.Length, shouldShutdown, ScheduleShutdownIfNeeded))
             return;
 
-        // 起動時 CLI と常駐インスタンスの IPC は同じ入口を通る。先行するドロップ操作も含めて
-        // トップレベル操作をキュー化し、進捗ウィンドウ・上書き確認・最終移動を重ねない。
         using var operationGate = await ArchiveOperationGate.EnterAsync();
 
-        // codex P2 #3384706125: VM の AutoSave は 300ms デバウンスされるため、設定パネル操作の
-        // 直後にシェル/IPC 経由で圧縮・展開が始まると、下の CreateSnapshot が変更前の古い設定を
-        // 掴むことがある (ドロップ経路は VM が直接スナップショットを押し下げるのに対し、この経路は
-        // 永続層だけを見る)。スナップショット取得前に保留中の AutoSave をフラッシュして揃える。
-        // 起動時 CLI・IPC ハンドラ (FromCurrentSynchronizationContext) とも UI スレッドで呼ばれる。
-        // 初回起動の CLI 経路では MainWindow 未生成 (Current=null) だが、その場合は
-        // デバウンス中の変更も存在しないので no-op で正しい。
         ViewModels.MainWindowViewModel.Current?.FlushPendingAutoSave();
 
-        // 単一ファイルの場合は従来の処理
         if (filePaths.Length == 1)
         {
             await ProcessCommandLineFile(filePaths[0], compressionFormat, operation, shouldShutdown);
             return;
         }
 
-        // 有効なパスのみ収集
         var validPaths = new List<string>();
         foreach (var path in filePaths)
         {
@@ -677,12 +610,16 @@ public partial class App : Application
         if (validPaths.Count != filePaths.Length)
             RecordCommandLineOutcome(ArchiveWorkerOutcome.Failed);
 
-        if (TryFinishEmptyCommandLineRequest(validPaths.Count, shouldShutdown, ScheduleShutdownIfNeeded))
+        if (await TryFinishInvalidCommandLineRequestAsync(
+                filePaths, validPaths.Count, operation, shouldShutdown,
+                (key, argument) => MessageService.ShowAfterClosingAsync(
+                    closeTransientWindow: null,
+                    () => MessageService.ShowError(App.Text(key, argument))),
+                ScheduleShutdownIfNeeded))
             return;
 
         var settings = SettingsManager.Instance.CreateSnapshot();
 
-        // すべてアーカイブで圧縮形式未指定なら個別展開
         if (operation == CommandLineOperation.Extract)
         {
             await ProcessMultipleExtractions(
@@ -696,7 +633,6 @@ public partial class App : Application
         }
         else
         {
-            // アーカイブ以外が混在 or 通常ファイルのみ → 圧縮
             var format = ResolveCompressionFormat(compressionFormat, settings);
 
             if (settings.CompressMultipleAsOne && validPaths.Count > 1)
@@ -744,6 +680,31 @@ public partial class App : Application
     }
 
     /// <summary>
+    /// 指定されたパスがすべて無効な複数指定の要求を、エラーを 1 回表示して完了する。
+    /// 表示の種類は 1 件だけ指定した場合と同じにする。
+    /// </summary>
+    internal static async Task<bool> TryFinishInvalidCommandLineRequestAsync(
+        IReadOnlyList<string> filePaths,
+        int validPathCount,
+        CommandLineOperation operation,
+        bool shouldShutdown,
+        Func<string, string, Task> showError,
+        Action<bool> scheduleShutdownIfNeeded)
+    {
+        if (validPathCount != 0 || filePaths.Count == 0)
+            return false;
+
+        var path = filePaths[0];
+        if (operation == CommandLineOperation.Extract && Directory.Exists(path))
+            await showError("Error.UnsupportedFormat", Path.GetExtension(path));
+        else
+            await showError("Error.FolderNotFound", path);
+
+        scheduleShutdownIfNeeded(shouldShutdown);
+        return true;
+    }
+
+    /// <summary>
     /// コマンドライン処理の共通テンプレート。ProgressWindow のセットアップ・クリーンアップ・
     /// エラーハンドリング・シャットダウン制御を一元管理する。
     /// </summary>
@@ -774,9 +735,6 @@ public partial class App : Application
                 }
             }
 
-            // ファイルマネージャー起動 (operation 内で await 済み) が完了してから ProgressWindow を閉じる。
-            // 全 CLI / IPC 要求の完了までは自動シャットダウンしない (ArchiveProcessor が
-            // 既に閉じていれば CloseSafe は no-op)。
             progressWindow.CloseSafe();
             ShutdownIfNeeded(shouldShutdown);
         }
@@ -828,10 +786,6 @@ public partial class App : Application
                 Logger.Log($"複数ファイル展開が完了しました: {extractionResults.Count}/{filePaths.Length}個成功");
                 if (settings.OpenExtractionOutputFolder)
                 {
-                    // ファイルマネージャー起動を並行で投げて Task.WhenAll でまとめて待つ。await することで
-                    // 直後の ShutdownIfNeeded より前に全フォルダの起動が完了する (自己終了する
-                    // CLI 経路でのシャットダウン競合を解消、v1.0.171 回帰の修正)。順次 await だと
-                    // アーカイブ数ぶん起動が直列化してシャットダウンが遅れるため並行化する (gemini)。
                     var openTasks = new List<Task>();
                     foreach (var (_, outputPath, structureInfo) in extractionResults)
                         openTasks.Add(FolderOpener.OpenExtractionResultAsync(outputPath, structureInfo, settings.CreateArchiveNameFolder));
@@ -863,9 +817,8 @@ public partial class App : Application
                 if (settings.OpenCompressionOutputFolder)
                 {
                     var baseDir = settings.CompressionOutputToSameDirectory
-                        ? Path.GetDirectoryName(sourcePaths[0]) ?? ""
+                        ? ArchiveCompressor.GetSourceDirectory(sourcePaths[0])
                         : settings.CompressionOutputDirectory;
-                    // await して ShutdownIfNeeded より前にファイルマネージャー起動を完了させる (v1.0.171 回帰の修正)。
                     await FolderOpener.OpenFolderAsync(baseDir);
                 }
             }
@@ -894,7 +847,6 @@ public partial class App : Application
         {
             Logger.Log($"コマンドラインから処理を開始: {path}, 圧縮形式: {compressionFormat}, 終了フラグ: {shouldShutdown}");
 
-            // パスが存在するかチェック
             if (!File.Exists(path) && !Directory.Exists(path))
             {
                 RecordCommandLineOutcome(ArchiveWorkerOutcome.Failed);
@@ -906,7 +858,6 @@ public partial class App : Application
                 return;
             }
 
-            // 設定を読み込み
             var settings = SettingsManager.Instance.CreateSnapshot();
 
             if (operation == CommandLineOperation.Extract)
@@ -926,36 +877,29 @@ public partial class App : Application
                 return;
             }
 
-            // ファイルかフォルダかを判定して適切な処理を実行
             if (File.Exists(path))
             {
-                // アーカイブファイル形式かどうかを判定
                 if (ArchiveExtractor.IsSupportedArchiveType(path))
                 {
-                    // アーカイブファイルの場合
                     if (operation != CommandLineOperation.Compress && compressionFormat == "default")
                     {
-                        // 圧縮形式が指定されていない場合は展開処理を実行
                         Logger.Log($"アーカイブファイルを展開処理します: {path}");
                         await ProcessFileExtraction(path, settings, shouldShutdown);
                     }
                     else
                     {
-                        // 圧縮形式が指定されている場合は、アーカイブファイルそのものを圧縮
                         Logger.Log($"アーカイブファイルを{compressionFormat}で圧縮処理します: {path}");
                         await ProcessCompression(path, settings, compressionFormat, shouldShutdown);
                     }
                 }
                 else
                 {
-                    // 通常ファイルの場合は圧縮処理を実行
                     Logger.Log($"ファイルを圧縮処理します: {path}");
                     await ProcessCompression(path, settings, compressionFormat, shouldShutdown);
                 }
             }
             else if (Directory.Exists(path))
             {
-                // フォルダの場合は圧縮処理を実行
                 Logger.Log($"フォルダを圧縮処理します: {path}");
                 await ProcessCompression(path, settings, compressionFormat, shouldShutdown);
             }
@@ -984,7 +928,6 @@ public partial class App : Application
     {
         await RunWithProgressWindowAsync(async (progressWindow, cancellationToken) =>
         {
-            // UI の 1 ドロップは 1 バッチ。衝突の事前解決・1 回のパスワード入力・全体取消を維持する。
             var success = await ArchiveProcessor.CompressItemsAsync(
                 sourcePaths, settings.CompressionOutputDirectory, settings.CompressionOutputToSameDirectory,
                 format, progressWindow, cancellationToken, closeWindowOnCompletion: true,
@@ -997,7 +940,7 @@ public partial class App : Application
             if (success && settings.OpenCompressionOutputFolder)
             {
                 var outputDirectories = settings.CompressionOutputToSameDirectory
-                    ? sourcePaths.Select(path => Path.GetDirectoryName(path))
+                    ? sourcePaths.Select(ArchiveCompressor.GetSourceDirectory)
                         .Select(dir => string.IsNullOrEmpty(dir) ? settings.CompressionOutputDirectory : dir)
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                     : [settings.CompressionOutputDirectory];
@@ -1038,7 +981,6 @@ public partial class App : Application
             }
             catch (ObjectDisposedException)
             {
-                // CTSが既に破棄されている場合は無視
             }
         };
         return (progressWindow, cts, cancelHandler);
@@ -1063,7 +1005,6 @@ public partial class App : Application
             {
                 Logger.Log("ファイル展開処理が完了しました");
                 if (settings.OpenExtractionOutputFolder)
-                    // await して ShutdownIfNeeded より前にファイルマネージャー起動を完了させる (v1.0.171 回帰の修正)。
                     await FolderOpener.OpenExtractionResultAsync(finalOutputPath, structureInfo, settings.CreateArchiveNameFolder);
             }
             else
@@ -1095,7 +1036,6 @@ public partial class App : Application
                         sourcePath, format, settings.CompressionOutputDirectory, settings.CompressionOutputToSameDirectory);
                     var directoryToOpen = Path.GetDirectoryName(finalOutputPath);
                     if (directoryToOpen != null)
-                        // await して ShutdownIfNeeded より前にファイルマネージャー起動を完了させる (v1.0.171 回帰の修正)。
                         await FolderOpener.OpenFolderAsync(directoryToOpen);
                 }
             }
@@ -1118,7 +1058,6 @@ public partial class App : Application
             var hasVisibleWindow = desktop.Windows.OfType<Window>().Any(w => w.IsVisible);
             if (!hasVisibleWindow)
             {
-                // MainWindow のある通常 UI は終了せず、自己終了する CLI / worker だけに返す。
                 Environment.ExitCode = (int)_commandLineOutcome;
                 desktop.Shutdown((int)_commandLineOutcome);
             }
@@ -1145,7 +1084,6 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            // 受信済みだが UI スレッドでまだ処理していない要求も、終了判定から守る。
             Interlocked.Increment(ref _pendingIpcDispatches);
             Dispatcher.UIThread.Post(() =>
             {
@@ -1179,14 +1117,12 @@ public partial class App : Application
                         return;
                     }
 
-                    // 操作フラグだけの起動も、初回起動と同じくメイン画面を表示する。
                     if (request.FilePaths.Length == 0)
                     {
                         EnsureMainWindowShown(desktop, showExplicitly: true);
                         return;
                     }
 
-                    // 起動時と同じ入口で圧縮・展開を独立 worker へ渡す。
                     _ = ProcessCommandLineFiles(
                         request.FilePaths,
                         request.CompressionFormat,
@@ -1195,6 +1131,10 @@ public partial class App : Application
                         if (t.IsFaulted)
                             Logger.LogException("IPC経由の処理でエラーが発生", t.Exception!);
                     }, TaskScheduler.FromCurrentSynchronizationContext());
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogException("IPC要求の処理に失敗しました", ex);
                 }
                 finally
                 {
@@ -1218,12 +1158,14 @@ public partial class App : Application
     /// <returns>メインウィンドウが利用可能（生成成功 or 既存）なら true、生成失敗なら false</returns>
     private bool EnsureMainWindowShown(IClassicDesktopStyleApplicationLifetime desktop, bool showExplicitly)
     {
-        // メインウィンドウが未生成（headless な関連付け圧縮中インスタンスなど）の場合は生成する。
-        if (desktop.MainWindow == null)
+        var closed = desktop.MainWindow is MainWindow { IsClosed: true } closedWindow ? closedWindow : null;
+        if (NeedsNewMainWindow(desktop.MainWindow != null, closed != null))
         {
             try
             {
-                desktop.MainWindow = new MainWindow();
+                desktop.MainWindow = new MainWindow(closed?.DataContext as ViewModels.MainWindowViewModel);
+                if (closed != null)
+                    closed.DataContext = null;
             }
             catch (Exception windowEx)
             {
@@ -1231,9 +1173,6 @@ public partial class App : Application
                 return false;
             }
 
-            // 起動直後（OnFrameworkInitializationCompleted 内）は Avalonia が desktop.MainWindow を
-            // 自動表示するため、二重 Show を避けて showExplicitly:false で早期 return する。
-            // ライフタイム開始後（IPC 受信時など）は自動表示されないため、以降の Show + 前面化を行う。
             if (!showExplicitly)
             {
                 NotifySettingsUnreadableOnce();
@@ -1241,7 +1180,6 @@ public partial class App : Application
             }
         }
 
-        // 既存 or 生成直後のメインウィンドウを復元・前面化する。
         var window = desktop.MainWindow!;
         if (!window.IsVisible)
             window.Show();
@@ -1250,10 +1188,6 @@ public partial class App : Application
         window.Activate();
         window.Focus();
 
-        // 第 2 インスタンスが AllowSetForegroundWindow で前面化権を付与済みの前提で、
-        // 自プロセスのウィンドウハンドルに対して明示的に SetForegroundWindow を撃つ。
-        // Avalonia の Activate だけでは環境によってフォアグラウンドロックで空振りするため、
-        // ネイティブ呼び出しを併用して確実に前面化する。
         var handle = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
         if (handle != IntPtr.Zero)
             NativeMethods.SetForegroundWindow(handle);
@@ -1261,6 +1195,9 @@ public partial class App : Application
         NotifySettingsUnreadableOnce();
         return true;
     }
+
+    /// <summary>MainWindow を作る必要があるか（未生成か、閉じ済み）。</summary>
+    internal static bool NeedsNewMainWindow(bool exists, bool isClosed) => !exists || isClosed;
 
     private bool _settingsUnreadableNotified;
 
@@ -1343,31 +1280,25 @@ public partial class App : Application
     /// </param>
     public static void Check4Update(bool manually = false)
     {
-        // 進行中フラグの先勝ちで二重起動を防止する（起動時自動チェック / 手動チェック 両経路に共通）。
-        // 並走中は UI 側の「アップデート確認」ボタンが UpdateCheckStateChanged 経由で IsEnabled=false に
-        // 落ちるため、ユーザーは押せない → サイレント return しても操作不可で違和感が出ない。
         if (!TryBeginUpdateCheck())
         {
             return;
         }
 
-        // InvokeAsync 自体が Dispatcher shutdown 中に同期例外を投げると _isCheckingUpdate が
-        // 1 のまま固着するため、try/catch でガード + ContinueWith で fallback リセットを敷く。
         try
         {
             var op = Dispatcher.UIThread.InvokeAsync(async () =>
             {
                 try
                 {
-                    // UpdateManager 組み立ては UpdateChecker.TryBuildUpdateManager に集約 (DRY)。
-                    // サイレント経路 (Program.cs --update-check) と同一の組み立てロジックを共有する。
                     var settings = SettingsManager.Instance.CreateSnapshot();
-                    var built = UpdateChecker.TryBuildUpdateManager(settings);
+                    var built = UpdateChecker.TryBuildUpdateManager(
+                        settings,
+                        waiting => Dispatcher.UIThread.Post(
+                            () => Models.LhamielUpdateStrings.Instance.IsWaitingForOperations = waiting));
                     if (built is null)
                     {
                         Logger.Log("更新元リポジトリが未設定のため自動更新チェックをスキップします。", LogLevel.Warning);
-                        // 手動チェック時はサイレント return すると「ボタン押しても何も起きない」に見えるため
-                        // ユーザーに理由を明示する。
                         if (manually)
                             await MessageService.ShowInfo(App.Text("Update.RepoNotConfigured"));
                         return;
@@ -1377,23 +1308,14 @@ public partial class App : Application
 
                     if (!mgr.IsInstalled)
                     {
-                        // IsInstalled=false は (1) `dotnet run` 等の開発実行、または
-                        // (2) Velopack manifest 破損 / 手動 ZIP 配置 / current/ シンボリックリンク欠損 のいずれか。
-                        // サポート時の切り分けのため ProcessPath を併記する。
                         Logger.Log(
                             $"Velopack の IsInstalled=false のため自動更新チェックをスキップ (開発実行 or manifest 破損の可能性): ProcessPath={Environment.ProcessPath ?? "(unknown)"}",
                             LogLevel.Warning);
-                        // 手動チェック時はサイレント return すると「ボタン押しても何も起きない」に見えるため
-                        // 開発環境スキップである旨を明示する。
                         if (manually)
                             await MessageService.ShowInfo(App.Text("Update.DevSkip"));
                         return;
                     }
 
-                    // VelopackUpdateDialog.Avalonia 1.0.3 の IgnoredTagName を使用する。
-                    // パッケージ側の ShowAsync 自動チェック分岐が「Available && tag != IgnoredTagName」のときだけ
-                    // Window を開くので、ホスト側で UpToDate / Failed / IgnoredTag 一致を先回り判定する必要はない。
-                    // 手動チェック (manualCheck:true) では IgnoredTagName を無視して常に最新を表示する。
                     var options = new VelopackUpdateDialog.UpdateDialogOptions
                     {
                         Strings = Models.LhamielUpdateStrings.Instance,
@@ -1402,41 +1324,35 @@ public partial class App : Application
                     options.VersionIgnored += tag =>
                         Dispatcher.UIThread.Post(() =>
                         {
-                            // MutateAndSave で atomic にする (Mutate と Save の間に別 thread が割り込まない)。
-                            // Save 失敗時のメモリは SettingsManager が変更前へ戻すので、ここでは通知する
-                            // ("スキップしたのに次回再表示" のサイレント失効を防ぐ)。
-                            try
-                            {
-                                SettingsManager.Instance.MutateAndSave(s => s.IgnoreUpdateTag = tag);
-                                Logger.Log($"IgnoreUpdateTag を保存: {tag}", LogLevel.Warning);
-                            }
-                            catch (Exception saveEx)
-                            {
-                                Logger.LogException("IgnoreUpdateTag の保存に失敗", saveEx);
-                                _ = MessageService.ShowError(App.Text("Error.SaveSettingsFailed", saveEx.Message));
-                            }
+                            SaveIgnoredUpdateTag(
+                                () => SettingsManager.Instance.MutateAndSave(s => s.IgnoreUpdateTag = tag),
+                                () =>
+                                {
+                                    Logger.Log($"IgnoreUpdateTag を保存: {tag}", LogLevel.Warning);
+                                    if (ViewModels.MainWindowViewModel.Current is { } viewModel)
+                                        viewModel.IgnoredUpdateTag =
+                                            SettingsManager.Instance.Current.IgnoreUpdateTag ?? string.Empty;
+                                },
+                                saveEx =>
+                                {
+                                    Logger.LogException("IgnoreUpdateTag の保存に失敗", saveEx);
+                                    _ = MessageService.ShowError(App.Text("Error.SaveSettingsFailed", saveEx.Message));
+                                });
                         });
                     options.ErrorOccurred += ex =>
-                        // フルスタックトレースは、サポートへ共有されうるログに含まれる懸念
-                        // (内部 URL / プロキシ情報 / 例外チェーンが露出)。要点のみ Warning で記録する。
+                    {
+                        UpdateChecker.OnApplyFailed(mgr);
                         Logger.Log(
                             $"Velopack 更新失敗: {ex.GetType().Name}: {ex.Message}",
                             LogLevel.Warning);
+                    };
 
-                    var owner = (Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
+                    var owner = MessageService.GetVisibleMainWindow();
 
                     Logger.Log(
                         $"Velopack 自動更新チェック開始: manually={manually}, baseUrl={baseUrl}, channel={(isPrerelease ? "prerelease" : "release")}",
                         LogLevel.Warning);
 
-                    // VelopackUpdateDialog.Avalonia 1.0.3 の ShowAsync が自動分岐で
-                    // 「Available && tag != IgnoredTagName」のときだけ Window を開く。
-                    // UpToDate / Failed / IgnoredTag 一致はパッケージ側で内部処理されダイアログは開かない。
-                    // 手動チェック (manualCheck:true) では IgnoredTagName を無視して常に最新を表示する。
-                    //
-                    // タイムアウトは自動チェックのみ 30 秒で設定する。
-                    // Velopack の半開き TCP / DNS 異常で長時間ロックされるのを防ぐ。
-                    // 手動チェックはユーザーが待てる前提で無制限（Close で中断可）。
                     CancellationToken cancelToken = CancellationToken.None;
                     CancellationTokenSource? autoCts = null;
                     if (!manually)
@@ -1445,28 +1361,33 @@ public partial class App : Application
                         cancelToken = autoCts.Token;
                     }
 
+                    VelopackUpdateDialog.UpdateDialogResult result;
+                    bool timedOut;
                     try
                     {
-                        await VelopackUpdateDialog.UpdateDialogWindow.ShowAsync(
+                        var startedAt = Environment.TickCount64;
+                        result = await VelopackUpdateDialog.UpdateDialogWindow.ShowAsync(
                             owner, mgr, options, manualCheck: manually, cancelToken);
+                        timedOut = result.Outcome == VelopackUpdateDialog.UpdateOutcome.Cancelled
+                            && cancelToken.IsCancellationRequested
+                            && Environment.TickCount64 - startedAt < AutomaticUpdateCheckTimeout.TotalMilliseconds + 5000;
                     }
-                    catch (OperationCanceledException)
+                    finally
+                    {
+                        autoCts?.Dispose();
+                        (mgr as IDisposable)?.Dispose();
+                    }
+
+                    if (timedOut)
                     {
                         Logger.Log(
                             $"自動更新チェックがタイムアウトしました（{AutomaticUpdateCheckTimeout.TotalSeconds:F0} 秒）: baseUrl={baseUrl}, channel={(isPrerelease ? "prerelease" : "release")}",
                             LogLevel.Warning);
                         return;
                     }
-                    finally
-                    {
-                        autoCts?.Dispose();
-                        // Velopack の UpdateManager が IDisposable を実装している場合の Dispose。
-                        // タイムアウト時の HttpClient リーク防止 + 確実なリソース解放のため。
-                        (mgr as IDisposable)?.Dispose();
-                    }
 
                     Logger.Log(
-                        $"Velopack 自動更新チェック完了: manually={manually}",
+                        $"Velopack 自動更新チェック完了: manually={manually}, outcome={result.Outcome}",
                         LogLevel.Warning);
                 }
                 catch (Exception e)
@@ -1479,10 +1400,6 @@ public partial class App : Application
                 }
             });
 
-            // InvokeAsync の DispatcherOperation がキャンセル / 失敗で lambda が走らなかった場合の
-            // _isCheckingUpdate フォールバックリセット。Dispatcher shutdown 中の OperationCanceledException
-            // でも stuck しないようにする。
-            // EndUpdateCheck() 自体が 1→0 への CAS なので、通常 finally と二重で呼ばれても冪等。
             _ = op.ContinueWith(t =>
             {
                 if (IsUpdateCheckInProgress)
@@ -1497,10 +1414,42 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            // InvokeAsync 呼び出し自体の同期例外 (Dispatcher shutdown 中など)。
             EndUpdateCheck();
             Logger.LogException("Check4Update の InvokeAsync 呼び出しに失敗", ex);
         }
+    }
+
+    /// <summary>版スキップを保存し、成功したときだけ画面へ反映する。</summary>
+    internal static void SaveIgnoredUpdateTag(Action save, Action publish, Action<Exception> onFailure)
+    {
+        try
+        {
+            save();
+        }
+        catch (Exception ex)
+        {
+            onFailure(ex);
+            return;
+        }
+
+        publish();
+    }
+
+    /// <summary>
+    /// IPC の受付を止めてから保存する。保存は右クリック登録の完了待ちを含むため、
+    /// 受け付けたままだと、その間に届いた要求が処理されないまま消える。
+    /// </summary>
+    internal static void StopAcceptingThenSave(CancellationTokenSource? ipcCancellation, Action save)
+    {
+        try
+        {
+            ipcCancellation?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        save();
     }
 
     /// <summary>
@@ -1510,32 +1459,24 @@ public partial class App : Application
     {
         Logger.Log("アプリケーション終了");
 
-        // 進行中の Check4Update は待たずに終了する。
-        // 旧実装はここ（Exit イベント = UI スレッド）で Thread.Sleep(50) を最大 2 秒繰り返していたが、
-        // Check4Update の async ラムダは UI の同期コンテキストで await しており、finally の EndUpdateCheck も
-        // ContinueWith の保険も UI スレッドの再開が前提なので、UI スレッドを塞ぐ待機は必ず 2 秒満了し、
-        // 「Logger.Dispose 前の完結待ち」も達成できなかった。
-        // 終了後に更新チェック側がログを書いても安全なように、Logger.Dispose 後の Log / LogException は
-        // Logger 側で no-op にしている（Logger.Dispose の remarks 参照）。
         if (IsUpdateCheckInProgress)
             Logger.Log("更新チェック進行中のまま終了します（完了は待ちません）", LogLevel.Warning);
 
-        // debounce 中の設定保存をフラッシュ（設定変更直後の終了でもロストしない）
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } mainWindow }
-            && mainWindow.DataContext is ViewModels.MainWindowViewModel vm)
+        StopAcceptingThenSave(_ipcCts, () =>
         {
-            // 右クリックメニューの登録が進行中なら、保存する設定と登録状態が食い違わないよう上限付きで待つ。
-            vm.CompleteContextMenuRegistrationBeforeExit();
-            vm.FlushPendingAutoSave();
-        }
+            if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } mainWindow }
+                && mainWindow.DataContext is ViewModels.MainWindowViewModel vm)
+            {
+                vm.CompleteContextMenuRegistrationBeforeExit();
+                vm.FlushPendingAutoSave();
+            }
+        });
 
-        // CTS の安全な破棄（ObjectDisposedException を無視）
         TryCancelAndDispose(_ipcCts);
         _workerCancellationRegistration.Dispose();
         _workerWindowOpenedSubscription?.Dispose();
         CompressionWorkerLauncher.ReleaseWorkerCancellation();
 
-        // Mutex の安全な解放と破棄
         try
         {
             _instanceMutex?.ReleaseMutex();
@@ -1575,7 +1516,7 @@ public partial class App : Application
     {
         "Light" => ThemeVariant.Light,
         "Dark" => ThemeVariant.Dark,
-        _ => ThemeVariant.Default // "System" → OS追従
+        _ => ThemeVariant.Default
     };
 
     /// <summary>
@@ -1627,9 +1568,6 @@ public partial class App : Application
         _activeLocale = targetLocale;
         _activeLocaleKey = localeKey;
 
-        // VelopackUpdateDialog 等の動的 binding 経路に locale 変更を通知する。
-        // 既に開いているダイアログが存在する場合に getter を再評価させて即時翻訳反映する目的。
-        // 新規ダイアログは次回オープン時に getter が動的解決するので必須ではないが、UX 統一のため呼ぶ。
         Models.LhamielUpdateStrings.Instance.NotifyLocaleChanged();
     }
 
@@ -1641,14 +1579,12 @@ public partial class App : Application
         var fullKey = string.Concat("Text.", key);
         string? fmt = null;
 
-        // アクティブロケールから直接検索（MergedDictionaries経由のFindResourceより確実）
         if (Current is App app && app._activeLocale != null)
         {
             app._activeLocale.TryGetResource(fullKey, null, out var value);
             fmt = value as string;
         }
 
-        // フォールバック: Application全体のリソースから検索
         if (string.IsNullOrWhiteSpace(fmt) && Current?.TryFindResource(fullKey, out var fallback) == true)
             fmt = fallback as string;
 
@@ -1708,11 +1644,9 @@ public partial class App : Application
     {
         var name = culture.Name.Replace('-', '_');
 
-        // 完全一致
         if (SupportedLocales.Contains(name))
             return name;
 
-        // 中国語は言語部分だけで決めると配列順の先頭（zh_CN）になるため、字体（Hant / Hans）か地域で簡体・繁体を分ける
         var lang = culture.TwoLetterISOLanguageName;
         if (string.Equals(lang, "zh", StringComparison.OrdinalIgnoreCase))
         {
@@ -1726,7 +1660,6 @@ public partial class App : Application
                 : "zh_CN";
         }
 
-        // 言語部分のみで一致（例: "ja" → "ja_JP"）
         var match = SupportedLocales.FirstOrDefault(l => l.StartsWith(lang + "_", StringComparison.OrdinalIgnoreCase));
         return match ?? "en_US";
     }

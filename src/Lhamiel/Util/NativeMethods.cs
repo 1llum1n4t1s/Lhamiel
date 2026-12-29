@@ -45,10 +45,14 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool AllowSetForegroundWindow(uint dwProcessId);
 
-    // 接続済みパイプから実際の受信所有者を取得する（同名 worker の列挙に依存しない）。
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
+
+    /// <summary>フォルダーを1階層だけ作る。既にあれば false なので、自分が作ったかを区別できる。</summary>
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CreateDirectoryW(string path, nint securityAttributes);
 
     /// <summary>
     /// シェルに関連する変更を通知する

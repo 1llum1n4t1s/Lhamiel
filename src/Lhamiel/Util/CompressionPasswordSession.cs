@@ -79,15 +79,13 @@ internal static class CompressionPasswordSession
         }
         catch (CryptographicException ex)
         {
-            // 別ユーザー / 別 PC / Windows パスワードリセット後等で発生。
-            // Settings 側は変更しない（サイレント wipe を避ける）。呼出側が UI 警告 + 再プロンプトで対応する。
             try
             {
                 Logger.Log(
                     $"圧縮パスワードの DPAPI 復号に失敗しました（別ユーザー/PC コピーや Windows パスワードリセット等が原因の可能性）: {ex.Message}",
                     LogLevel.Warning);
             }
-            catch { /* Logger 未初期化のケース */ }
+            catch { }
             return null;
         }
         finally

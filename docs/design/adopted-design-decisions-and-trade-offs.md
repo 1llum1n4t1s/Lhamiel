@@ -6,7 +6,7 @@ Manual wiring keeps Native AOT explicit. Static interface-backed seams on `Archi
 
 ## Temporary extraction plus final move
 
-Temporary output permits validation and recoverable overwrite at the cost of storage and cleanup. On preparation failure or cancellation, `PrepareExistingTargetsForOverwrite` restores moved originals in reverse order, best effort; unrestorable backups remain for manual recovery.
+Temporary output permits validation and recoverable overwrite at the cost of storage and cleanup. Direct extraction (`ExtractArchive`) publishes only to targets that do not exist; existing targets are replaced file by file by `MoveExtractedFilesAsync` according to the user's conflict choices. On failure or cancellation it restores moved originals in reverse order, best effort; unrestorable backups remain for manual recovery.
 
 ## Shell command visibility separate from package lifetime
 

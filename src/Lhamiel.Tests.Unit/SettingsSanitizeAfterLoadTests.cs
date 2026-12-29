@@ -20,8 +20,6 @@ public class SettingsSanitizeAfterLoadTests
         return settings;
     }
 
-    // === Theme / CompressionFormat / アイコン種別（allow-list + canonical 表記） ===
-
     [Theory]
     [InlineData("DARK", "Dark")]
     [InlineData("light", "Light")]
@@ -34,13 +32,30 @@ public class SettingsSanitizeAfterLoadTests
     }
 
     [Theory]
+    [InlineData("ja_JP", "ja_JP")]
+    [InlineData("xx-XX", "")]
+    [InlineData("../x", "")]
+    public void Locale_FallsBackToAutomaticUnlessSupported(string input, string expected)
+    {
+        Assert.Equal(expected, Sanitized(s => s.Locale = input).Locale);
+    }
+
+    [Fact]
+    public void DirectoryStructureMode_AnUndefinedValueFallsBackToIncludeRoot()
+    {
+        Assert.Equal(
+            DirectoryStructureMode.IncludeRoot,
+            Sanitized(s => s.DirectoryStructureMode = (DirectoryStructureMode)99).DirectoryStructureMode);
+    }
+
+    [Theory]
     [InlineData("zip", "ZIP")]
     [InlineData("7Z", "7z")]
     [InlineData("tar", "TAR")]
     [InlineData("lzh", "LZH")]
-    [InlineData("LHA", "LZH")] // LHA は LZH の別名。作成形式は LZH に統一する
+    [InlineData("LHA", "LZH")]
     [InlineData("lha", "LZH")]
-    [InlineData("RAR", "ZIP")] // Lhamiel は RAR を圧縮できない
+    [InlineData("RAR", "ZIP")]
     [InlineData("", "ZIP")]
     public void CompressionFormat_IsNormalizedToCanonicalFormatOrZip(string input, string expected)
     {
@@ -69,8 +84,6 @@ public class SettingsSanitizeAfterLoadTests
         Assert.Equal(expected, Sanitized(s => s.AppIconVariant = input).AppIconVariant);
     }
 
-    // === 圧縮元内で探す除外ルールファイル名 ===
-
     [Fact]
     public void SourceIgnoreFileNames_Invalid_RestoresGitignoreDefault()
     {
@@ -94,8 +107,6 @@ public class SettingsSanitizeAfterLoadTests
 
         Assert.Equal([".lhamielignore", ".gitignore"], settings.SourceIgnoreFileNames);
     }
-
-    // === 出力先（構文の妥当性とシステム重要フォルダーだけを拒否する） ===
 
     [Theory]
     [InlineData("")]
@@ -167,8 +178,6 @@ public class SettingsSanitizeAfterLoadTests
         Assert.Equal(Desktop, Sanitized(s => s.CompressionOutputDirectory = windows).CompressionOutputDirectory);
     }
 
-    // === ログ容量・保持日数の Clamp（1〜200 MB、0〜365 日） ===
-
     [Theory]
     [InlineData(int.MinValue, 1)]
     [InlineData(0, 1)]
@@ -193,8 +202,6 @@ public class SettingsSanitizeAfterLoadTests
         Assert.Equal(expected, Sanitized(s => s.LogRetentionDays = input).LogRetentionDays);
     }
 
-    // === 圧縮レベル（最近傍の有効値 {0,1,3,5,7,9} へスナップ。同距離は軽い方） ===
-
     /// <summary>
     /// settings.json 改竄/旧ビルド/手書きで範囲外値が入っても、ArchiveCompressor の (CompressionLevel)int 直キャストに渡る前に
     /// 有効値へ矯正される（VM を通さない CLI/シェル圧縮経路の防御線）。ZIP と 7z の両方が同じ規則で矯正される。
@@ -203,12 +210,12 @@ public class SettingsSanitizeAfterLoadTests
     [InlineData(999, 9)]
     [InlineData(int.MaxValue, 9)]
     [InlineData(-1, 0)]
-    [InlineData(int.MinValue, 0)] // Load 時オーバーフロー防御 (改竄 settings.json の最悪値)
-    [InlineData(2, 1)]            // 1 と 3 から同距離 → 軽い 1
+    [InlineData(int.MinValue, 0)]
+    [InlineData(2, 1)]
     [InlineData(4, 3)]
     [InlineData(6, 5)]
     [InlineData(8, 7)]
-    [InlineData(7, 7)]            // 有効値はそのまま
+    [InlineData(7, 7)]
     public void CompressionLevels_AreSnappedToTheNearestValidLevel(int input, int expected)
     {
         var settings = Sanitized(s => { s.ZipCompressionLevel = input; s.SevenZipCompressionLevel = input; });
@@ -224,12 +231,10 @@ public class SettingsSanitizeAfterLoadTests
         Assert.Equal((9, 0), (settings.ZipCompressionLevel, settings.SevenZipCompressionLevel));
     }
 
-    // === LZH 圧縮方式 ===
-
     [Theory]
     [InlineData("lh6", "LH6")]
     [InlineData("LH0", "LH0")]
-    [InlineData("LH4", "LH5")] // 未対応方式は後方互換の既定 LH5
+    [InlineData("LH4", "LH5")]
     [InlineData("", "LH5")]
     public void LzhCompressionMethod_IsNormalizedToCanonicalMethodOrLh5(string input, string expected)
     {

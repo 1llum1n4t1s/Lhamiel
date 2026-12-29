@@ -6,13 +6,12 @@ on:
   pull_request:
     branches: [ main ]
   schedule:
-    - cron: '0 3 * * 1' # 毎週月曜 03:00 UTC
+    - cron: '0 3 * * 1'
 
 permissions:
   contents: read
   security-events: write
 
-# 同じ PR の古い解析は新しい push で打ち切る。main への push は run ごとに独立して完走する。
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
@@ -30,7 +29,6 @@ jobs:
         # actions/setup-dotnet@v6.1.0
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          # SDK はリポジトリ直下の global.json で固定し、ローカルと CI の暗黙 ILCompiler 版を揃える。
           global-json-file: global.json
 
       - name: NuGet パッケージキャッシュを復元
@@ -45,7 +43,6 @@ jobs:
             ${{ runner.os }}-nuget-
 
       - name: CodeQL を初期化
-        # github/codeql-action/init@v4.39.5
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: csharp
@@ -62,7 +59,6 @@ jobs:
           key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
 
       - name: CodeQL 解析を実行
-        # github/codeql-action/analyze@v4.39.5
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:csharp

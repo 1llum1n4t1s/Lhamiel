@@ -7,8 +7,6 @@ public sealed class AppCommandLineLifecycleTests
 {
     private const string SenderDirectory = @"C:\sender\work";
 
-    // ── ParseCommandLineArgs ──
-
     [Fact]
     public void ParseCommandLineArgs_NoArguments_IsAutomaticWithDefaultFormatAndNoPaths()
     {
@@ -144,8 +142,33 @@ public sealed class AppCommandLineLifecycleTests
         Assert.Throws<InvalidDataException>(() => App.ParseCommandLineArgs(args));
     }
 
-    // ── AbsolutizeForwardedPathArgs（IPC 転送前のパス引数絶対化。2 つ目のインスタンス → 既存インスタンス） ──
-    // 受信側は自分のカレントディレクトリでパスを解決するため、送信側で絶対化してから送る。
+    [Fact]
+    public async Task TryFinishInvalidCommandLineRequest_AllInvalid_ShowsOneErrorAndFinishes()
+    {
+        var errors = new List<(string Key, string Argument)>();
+        var shutdowns = new List<bool>();
+
+        var finished = await App.TryFinishInvalidCommandLineRequestAsync(
+            [@"C:\lhamiel-missing\a.zip", @"C:\lhamiel-missing\b.zip"], 0, CommandLineOperation.Extract,
+            shouldShutdown: true,
+            (key, argument) => { errors.Add((key, argument)); return Task.CompletedTask; },
+            shutdowns.Add);
+
+        Assert.True(finished);
+        Assert.Equal([("Error.FolderNotFound", @"C:\lhamiel-missing\a.zip")], errors);
+        Assert.Equal([true], shutdowns);
+    }
+
+    [Fact]
+    public async Task TryFinishInvalidCommandLineRequest_AValidPathRemains_DoesNothing()
+    {
+        var finished = await App.TryFinishInvalidCommandLineRequestAsync(
+            [@"C:\a.zip", @"C:\b.zip"], 1, CommandLineOperation.Extract, shouldShutdown: true,
+            (_, _) => throw new InvalidOperationException(),
+            _ => throw new InvalidOperationException());
+
+        Assert.False(finished);
+    }
 
     [Fact]
     public void AbsolutizeForwardedPathArgs_RelativePath_IsResolvedAgainstSenderDirectory()
@@ -182,7 +205,6 @@ public sealed class AppCommandLineLifecycleTests
     [Fact]
     public void AbsolutizeForwardedPathArgs_OptionValues_AreUnchanged()
     {
-        // --format の値・--shell-selection のトークン・その他オプションは変えない。
         var result = App.AbsolutizeForwardedPathArgs(
             ["--compress", "--format", "7z", ShellSelectionFile.Argument, "token123", "--extract", "rel.zip"],
             SenderDirectory);
@@ -206,7 +228,6 @@ public sealed class AppCommandLineLifecycleTests
     [Fact]
     public void AbsolutizeForwardedPathArgs_TrailingFormatWithoutValue_FollowsParserRule()
     {
-        // ParseCommandLineArgs は値の無い末尾 --format を単なるオプションとして無視する。同じ規則で扱う。
         var result = App.AbsolutizeForwardedPathArgs(["rel.zip", "--format"], SenderDirectory);
 
         Assert.Equal([@"C:\sender\work\rel.zip", "--format"], result);
@@ -255,6 +276,25 @@ public sealed class AppCommandLineLifecycleTests
     public void AbsolutizeForwardedPathArgs_NullArgs_Throws()
     {
         Assert.Throws<ArgumentNullException>(() => App.AbsolutizeForwardedPathArgs(null!, SenderDirectory));
+    }
+
+    [Theory]
+    [InlineData(ArchiveWorkerOutcome.Cancelled, true, ArchiveWorkerOutcome.Failed)]
+    [InlineData(ArchiveWorkerOutcome.Succeeded, true, ArchiveWorkerOutcome.Failed)]
+    [InlineData(ArchiveWorkerOutcome.Cancelled, false, ArchiveWorkerOutcome.Cancelled)]
+    public void ResolveOutcome_RetainedBackupsAreNeverCountedAsSuccessOrCancellation(
+        object outcome, bool retained, object expected)
+    {
+        Assert.Equal(expected, App.ResolveOutcome((ArchiveWorkerOutcome)outcome, retained));
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public void ClosesOnGroupCancellation_KeepsProgressAndRetainedNotices(bool isProgress, bool keepsOpen, bool closes)
+    {
+        Assert.Equal(closes, App.ClosesOnGroupCancellation(isProgress, keepsOpen));
     }
 
     [Theory]

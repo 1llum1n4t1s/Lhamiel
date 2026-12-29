@@ -11,8 +11,6 @@ using Lhamiel.View;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 
-// 失敗モード: 個別・列の名前欠落、左右/同名候補を判別不能、ロケール変更で名前が陳腐化、空一覧のクローズ不能。
-// 実製品のダイアログを表示し、設定・ファイル・操作マーカーをこの fixture のみに隔離する。
 internal static class ConflictUiProbe
 {
     [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "AppDataDirectory")]
@@ -70,6 +68,13 @@ internal static class ConflictUiProbe
                 _ = dialog.ShowDialog(main);
                 await Task.Delay(250);
                 Write("compression-en.json", Snapshot(dialog));
+                using (var image = new Avalonia.Media.Imaging.RenderTargetBitmap(
+                    new PixelSize((int)dialog.Width, (int)dialog.Height)))
+                {
+                    image.Render(dialog);
+                    image.Save(Path.Combine(Root, "compression-en.png"),
+                        new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+                }
                 await Signal("finish.signal");
                 dialog.Close();
                 dialog = new FileConflictDialog([], true);
@@ -93,7 +98,9 @@ internal static class ConflictUiProbe
         pid = Environment.ProcessId, dialog.Title, dialog.IsVisible,
         checkBoxes = dialog.GetVisualDescendants().OfType<CheckBox>().Where(x => x.IsVisible).Select(x => new {
             name = AutomationProperties.GetName(x), content = x.Content?.ToString(),
-            checkedValue = x.IsChecked }).ToArray()
+            checkedValue = x.IsChecked }).ToArray(),
+        buttons = dialog.GetVisualDescendants().OfType<Button>().Where(x => x.IsVisible && x.Content is string)
+            .Select(x => x.Content?.ToString()).ToArray()
     };
     static void Write(string name, object content) => File.WriteAllText(Path.Combine(Root,name),
         JsonSerializer.Serialize(content,new JsonSerializerOptions { WriteIndented = true }));

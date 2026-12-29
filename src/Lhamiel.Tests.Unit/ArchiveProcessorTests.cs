@@ -36,8 +36,6 @@ public class ArchiveProcessorTests : IDisposable
         ArchiveProcessor.EnsureDiskSpaceAsyncImpl = _originalEnsureDiskSpaceAsync;
     }
 
-    // メッセージサービス・UI ディスパッチャのスタブは TestDoubles.cs の共有実装を使う。
-
     /// <summary>通知を記録するスタブと同期ディスパッチャを差し込む。</summary>
     private static RecordingMessageService UseRecordingMessages()
     {
@@ -54,8 +52,6 @@ public class ArchiveProcessorTests : IDisposable
         using var writer = new StreamWriter(entry.Open());
         writer.Write(content);
     }
-
-    // --- ExtractArchiveAsync ---
 
     [Fact]
     public async Task ExtractArchiveAsync_NonExistentFile_ShowsFileNotFound()
@@ -129,10 +125,6 @@ public class ArchiveProcessorTests : IDisposable
         {
             try
             {
-                // 構造解析の 3 試行は ±25% ジッタ込みでも最大 750ms
-                //（初回直後 + 150～250ms + 300～500ms）で開始されるため、全試行が
-                // 確実に失敗した後で解除する。従来実装なら、その直後の展開側リトライ中に
-                // ロックが解除され、空の構造情報のまま展開だけ成功する回帰を検出できる。
                 await Task.Delay(1000, CancellationToken.None);
             }
             finally
@@ -158,8 +150,6 @@ public class ArchiveProcessorTests : IDisposable
             await unlocker;
         }
     }
-
-    // --- ExtractArchivesAsync ---
 
     [Fact]
     public async Task ExtractArchivesAsync_AllNonExistent_ShowsFileNotFoundForEachFile()
@@ -194,8 +184,6 @@ public class ArchiveProcessorTests : IDisposable
         Assert.Equal([valid], results.Select(r => r.SourcePath));
         Assert.Equal([App.Text("Error.FileNotFound", missing)], stub.Errors);
     }
-
-    // --- CompressItemAsync ---
 
     [Fact]
     public async Task CompressItemAsync_NonExistentSource_ShowsFolderNotFound()
@@ -243,7 +231,6 @@ public class ArchiveProcessorTests : IDisposable
         ArchiveProcessor.EnsureDiskSpaceAsyncImpl = (_, bytes, _, _) =>
         {
             requiredBytes = bytes;
-            // 容量確認の直後に中止し、ネイティブ圧縮はこのテストでは実行しない。
             return Task.FromResult(false);
         };
         var settings = new Settings
@@ -262,8 +249,6 @@ public class ArchiveProcessorTests : IDisposable
 
         Assert.Equal(37L, requiredBytes);
     }
-
-    // 競合解決後に圧縮対象が 0 件になったときは、黙って終わらず通知する（キャンセルは通知しない）。
 
     [Theory]
     [InlineData(false, TestDisplayName = "nothing selected: notifies")]
@@ -296,8 +281,6 @@ public class ArchiveProcessorTests : IDisposable
         Assert.Empty(Directory.GetFiles(outputDir));
     }
 
-    // --- CompressItemsAsync ---
-
     [Fact]
     public async Task CompressItemsAsync_AllNonExistent_ShowsFolderNotFoundForEachPath()
     {
@@ -313,8 +296,6 @@ public class ArchiveProcessorTests : IDisposable
             paths.Select(path => App.Text("Error.FolderNotFound", path)).Order(StringComparer.Ordinal),
             stub.Errors.Order(StringComparer.Ordinal));
     }
-
-    // --- CompressMergedAsync ---
 
     [Fact]
     public async Task CompressMergedAsync_EmptyPaths_ReturnsFalseWithoutNotification()
@@ -373,11 +354,11 @@ public class ArchiveProcessorTests : IDisposable
     private sealed class NoSelectionConflictDialog(bool cancel) : IConflictDialogService
     {
         public Task<bool> CanOverwriteFromBackgroundAsync(
-            IReadOnlyList<string> sourcePaths, string destinationPath, Window? parentWindow)
+            IReadOnlyList<string> sourcePaths, string destinationPath, Window? parentWindow, CancellationToken cancellationToken = default)
             => Task.FromResult(true);
 
         public Task<(Models.FileConflictResult result, List<(string fullPath, string relativePath)> selectedFiles)>
-            ShowFromBackgroundAsync(List<Models.FileConflictGroup> groups, Window? parentWindow, bool isTwoPane = true)
+            ShowFromBackgroundAsync(List<Models.FileConflictGroup> groups, Window? parentWindow, bool isTwoPane = true, CancellationToken cancellationToken = default)
             => Task.FromResult((
                 cancel ? Models.FileConflictResult.Cancel : Models.FileConflictResult.Continue,
                 new List<(string fullPath, string relativePath)>()));

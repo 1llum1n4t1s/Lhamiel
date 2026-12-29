@@ -125,7 +125,6 @@ public sealed class GitignoreMatcher
         ArgumentNullException.ThrowIfNull(baseMatcher);
         ArgumentNullException.ThrowIfNull(additionalLayerSources);
 
-        // base 側は既に Layer 化されているのでそのままコピー。追加分のみ生 lines から compile する。
         var layers = new List<Layer>(baseMatcher._layers);
         foreach (var (basePath, lines) in additionalLayerSources)
         {
@@ -181,37 +180,23 @@ public sealed class GitignoreMatcher
         if (normalized.Length == 0)
             return false;
 
-        // テスト用の照合差し替えフック（AsyncLocal）は 1 回の判定の間に変わらないので、規則・エントリごとに
-        // 読まず、ここで一度だけ読んで SafeIsMatch へ渡す（AsyncLocal 読み出しは ExecutionContext の辞書引きを伴う）。
         var matchOverride = MatchOverrideForTests.Value;
         var excluded = false;
         foreach (var layer in _layers)
         {
-            // この layer のスコープ内に対象パスがあるかチェック。
-            // baseRelativePath="" は source root layer（.lhaignore）なので全パスをカバー。
             if (!TryGetLayerLocalPath(normalized, layer.BaseRelativePath, out var localPath))
                 continue;
 
             foreach (var rule in layer.Rules)
             {
-                // 単一ファイル判定中はアンカード（root 相対）ルールを無効化する。
-                // 例えば "/build" を持つルールは、ルートからの構造が無い単独のファイル名 "build" にはマッチさせない。
                 if (singleFileMode && rule.Anchored)
                     continue;
 
                 if (traversalMode)
                 {
-                    // ── traversal 経路（DFS 枝刈り併用）──
-                    // 各エントリを「自分自身のレベル」だけで照合する（推移マッチ無し = ExactPathRegex を使う）。
-                    // 除外の推移性は呼び出し側の DFS（除外ディレクトリには降りない）が担保するため、ここで
-                    // 親パターンを子孫へ波及させない。これにより git 仕様どおり、中間ディレクトリの否定再包含
-                    // （`*.xcodeproj/*` + `!*.xcodeproj/xcshareddata/` 等）が配下ファイルを正しく救える。
-                    // globstar ルール（`foo/**`）は `/` を跨ぐのが正しい挙動なので ExactPathRegex を持たず、通常 Regex を使う。
                     var regexForMatch = rule.ExactPathRegex ?? rule.Regex;
                     if (rule.DirectoryOnly)
                     {
-                        // ディレクトリ限定ルールはディレクトリにのみ自身レベルで一致する。
-                        // ファイルへの波及は DFS 枝刈りが担当するため、ここでは扱わない。
                         if (isDirectory && SafeIsMatch(rule, regexForMatch, localPath, rule.Negated, matchOverride))
                             excluded = !rule.Negated;
                     }
@@ -222,22 +207,10 @@ public sealed class GitignoreMatcher
                     continue;
                 }
 
-                // ── flat 経路（単一パス照合・従来挙動）──
-                // MatchTimeout 超過時は ReDoS パターンとして「除外側」に倒す（SafeIsMatch 参照。
-                // 除外ルール=一致扱い、否定ルール=不一致扱い。traversal 経路も同じ）。
-                // ユーザー編集の `.lhaignore` / nested `.gitignore` で catastrophic backtracking を
-                // 起こすパターンが書かれても圧縮スキャンが固まらないように保護する。
                 if (rule.DirectoryOnly)
                 {
-                    // ディレクトリ限定ルール: 対象がディレクトリならパス全体で照合する。
-                    // ファイルの場合は親ディレクトリ部分のいずれかにマッチするかを試す
-                    // （git の挙動: "node_modules/" は "node_modules/a.js" 配下も除外する）。
                     if (isDirectory)
                     {
-                        // Codex P2 指摘対応: negated + directoryOnly のときは exact 用 regex を使う。
-                        // 通常 regex は descendant にもマッチするが、Git 仕様では "!src/" は
-                        // src ディレクトリそのものだけを traversable にし、src/sub 等の descendant
-                        // は parent excluded の状態のまま (re-include は伝播しない)。
                         var regexToUse = rule.Negated && rule.ExactPathRegex is not null
                             ? rule.ExactPathRegex
                             : rule.Regex;
@@ -246,12 +219,6 @@ public sealed class GitignoreMatcher
                     }
                     else if (!rule.Negated)
                     {
-                        // Codex P2 指摘対応: directoryOnly の negation は配下ファイルを再包含しない。
-                        // Git 仕様: "!foo/" は「foo ディレクトリ自体を traversable に」するだけで、
-                        // 配下のファイル "foo/bar" は ignored のまま (再包含には別途 file pattern が必要)。
-                        // allow-list 形式の ignore ("*" + "!src/" 等) で、Git では src/ 配下のファイルが
-                        // 依然 ignored だが、旧実装は親ディレクトリマッチで child を再包含してしまい、
-                        // 意図しない build/cache ファイルが silent に archive に含まれる経路があった。
                         var lastSlash = localPath.LastIndexOf('/');
                         if (lastSlash > 0)
                         {
@@ -284,13 +251,9 @@ public sealed class GitignoreMatcher
             return true;
         }
 
-        // normalized が basePath そのもの、または basePath + "/" で始まる場合のみスコープ内。
         if (normalized.Length == basePath.Length
             && normalized.Equals(basePath, StringComparison.OrdinalIgnoreCase))
         {
-            // 対象 == base ディレクトリ自体。layer 内の相対パスは「自分自身」 = 空相当だが、
-            // gitignore の慣習上 base ディレクトリ自体をその base 内ルールで除外する意味はあまりない。
-            // IsExcluded 側の "Length == 0 で false" ガードに合わせて空を返さず false を返す。
             localPath = string.Empty;
             return false;
         }
@@ -308,14 +271,12 @@ public sealed class GitignoreMatcher
 
     private static Rule? ParseLine(string raw)
     {
-        // 末尾の空白は無視（gitignore 仕様では \ でエスケープ可だが、UI から入る用途では不要）
         var line = raw.TrimEnd(' ', '\t', '\r');
         if (line.Length == 0)
             return null;
 
         var i = 0;
 
-        // コメント判定（\# でエスケープすればリテラル）
         if (line[0] == '#')
             return null;
 
@@ -329,7 +290,6 @@ public sealed class GitignoreMatcher
         }
         else if (line[0] == '\\' && line.Length >= 2 && (line[1] == '#' || line[1] == '!'))
         {
-            // エスケープされた # または !
             i = 1;
         }
 
@@ -356,13 +316,9 @@ public sealed class GitignoreMatcher
         }
         else if (body.Contains('/'))
         {
-            // 中間に / があるパターンもアンカーされた相対パスとして扱う（gitignore 仕様）
             anchored = true;
         }
 
-        // パターン末尾が "/**" で終わる場合は配下のみマッチさせる（パターンが指す "foo" ファイル自体は除外しない）。
-        // 例: "foo/**" は "foo/bar" にマッチするが "foo" 単体ファイルにはマッチしない。
-        // バリエーション: "**" 単体 → 空 body にして「任意のパス全部にマッチ」と等価にする。
         var endsWithDoubleStar = false;
         if (body == "**")
         {
@@ -379,11 +335,6 @@ public sealed class GitignoreMatcher
         if (regex is null)
             return null;
 
-        // 各エントリを「自分自身のレベル」だけで照合する exact 用 regex（末尾 $）を生成する。
-        // traversalMode（DFS 枝刈り併用）で親→子孫への推移マッチを断ち、中間ディレクトリの否定再包含を
-        // 正しく機能させるために、globstar 以外の全ルールで作る。flat 経路の negated + directoryOnly でも
-        // 従来どおりこの regex で「対象ディレクトリそのものだけ再包含」する。
-        // globstar（`foo/**`）は `/` を跨ぐのが正しいので exact 版は作らず、traversal でも通常 Regex を使う。
         Regex? exactRegex = null;
         if (!endsWithDoubleStar)
         {
@@ -399,7 +350,6 @@ public sealed class GitignoreMatcher
         sb.Append('^');
         if (!anchored)
         {
-            // パスのどのセグメントでもマッチ可能（先頭、または直前が /）
             sb.Append("(?:.*/)?");
         }
 
@@ -411,49 +361,25 @@ public sealed class GitignoreMatcher
             {
                 if (i + 1 < pattern.Length && pattern[i + 1] == '*')
                 {
-                    // gitignore 仕様: ** が globstar（パス区切りを跨ぐ任意マッチ）として扱われるのは
-                    // 以下の特定形式のみ:
-                    //   (1) **/ で始まる (leading **)
-                    //   (2) /** で終わる (trailing /** — ParseLine 側で endsWithDoubleStar に変換済み)
-                    //   (3) /**/ の形 (middle **)
-                    // それ以外（例: "ab**cd", "/ab**cd", "foo**bar", "**foo", "foo**"）は
-                    // 通常の連続 * と同等に扱う（git-scm.com/docs/gitignore "Other consecutive asterisks
-                    // are considered regular asterisks"）。
-                    // Codex P2 指摘対応: 旧実装は前後の境界をチェックせず常に globstar として処理し、
-                    // "ab**cd" が "ab/cd" にマッチする等、Git と乖離した結果になっていた。
                     var prevIsBoundary = i == 0 || pattern[i - 1] == '/';
                     var nextIsBoundary = i + 2 >= pattern.Length || pattern[i + 2] == '/';
 
                     if (prevIsBoundary && nextIsBoundary)
                     {
-                        // ** : 0 個以上のパスセグメント。
-                        // gitignore 仕様: ** は path 区切りを跨ぐが、隣接する path component を
-                        // マージしない。例: "foo/**/bar" は "foo/bar" / "foo/x/bar" にマッチするが
-                        // "foobar" にはマッチしない (Codex P2 #5 指摘対応)。
-                        // よって前の '/' は sb から削除せず保持し、後続の '/' のみ消費する形にする:
-                        //   "foo/**/bar" → "foo/(?:.*/)?bar" (前 '/' 保持、後 '/' 消費)
-                        //   "**/foo"    → "(?:.*/)?foo"     (i==0 なので sb 末尾は '/' でない)
-                        // 旧実装は前の '/' を sb.Length-1 で削除し (?:.*/)? が optional な形で
-                        // 出力されたため、"foo/**/bar" の regex が "foo(?:.*/)?bar..." となり
-                        // 区切りを失った "foobar" にも誤マッチしていた。
                         sb.Append("(?:.*/)?");
                         i += 2;
 
-                        // 直後の '/' を消費 ((?:.*/)? が末尾 '/' を含むので二重スラッシュを避ける)
                         if (i < pattern.Length && pattern[i] == '/')
                             i++;
                     }
                     else
                     {
-                        // gitignore 仕様外の ** = 連続する * 2 つ ≡ 単一の * と等価 ([^/]*)。
-                        // path 区切りを跨がない通常ワイルドカードとして扱う。
                         sb.Append("[^/]*");
                         i += 2;
                     }
                 }
                 else
                 {
-                    // * : / 以外の 0 文字以上
                     sb.Append("[^/]*");
                     i++;
                 }
@@ -465,33 +391,20 @@ public sealed class GitignoreMatcher
             }
             else if (c == '[')
             {
-                // 文字クラスは閉じ ] まで転写するが、gitignore のネゲート構文 [!...] は
-                // .NET regex の [^...] に変換する (Codex P2 #4 指摘対応)。
-                // gitignore 仕様 (POSIX fnmatch): 文字クラス先頭の '!' は否定。'^' も否定扱いされる
-                // 実装が多いが gitignore の正式仕様は '!'。.NET regex は '^' だけ否定として認識する
-                // ので、'!' を見たら '^' に変換する。
-                // また gitignore 仕様に従い、文字クラス先頭の ']' は閉じ括弧ではなくメンバ扱い。
                 var contentStart = i + 1;
                 var negated = contentStart < pattern.Length && pattern[contentStart] == '!';
                 if (negated)
                     contentStart++;
 
-                // 文字クラス内容の先頭が ] ならそれもメンバ扱いとして 1 文字進める
                 var searchFrom = (contentStart < pattern.Length && pattern[contentStart] == ']')
                     ? contentStart + 1
                     : contentStart;
-                // 文字クラスの終端 ']' を探す。gitignore 仕様ではクラス内の '\' が次の 1 文字を
-                // エスケープするため、'\]' は終端ではなくメンバの ']' として扱う。単純な
-                // IndexOf(']') だと '[a\]b]'（エスケープされた ] を含むクラス）で最初の '\]' を
-                // 終端と誤認し、classBody が末尾バックスラッシュ 'a\' になって不正な subtraction
-                // regex '[a\-[/]]' を生成 → 何にもマッチしない fail-open 除外漏れになる。
-                // '\' でエスケープされた次の 1 文字を読み飛ばして真の終端を探す。
                 var end = -1;
                 for (var j = searchFrom; j < pattern.Length; j++)
                 {
                     if (pattern[j] == '\\' && j + 1 < pattern.Length)
                     {
-                        j++; // エスケープされた次の 1 文字は終端判定から除外
+                        j++;
                         continue;
                     }
                     if (pattern[j] == ']')
@@ -503,26 +416,11 @@ public sealed class GitignoreMatcher
                 if (end < 0)
                     return null;
 
-                // gitignore (POSIX FNM_PATHNAME) の文字クラスは暗黙に path 区切り '/' を
-                // メンバとして扱わない。.NET の文字クラスにそのまま転写すると '/' を含む
-                // ケースでパス区切りを跨ぐ誤マッチを起こすため、negated / positive 両方で
-                // '/' を文字クラスから除外する。
-                // - negated: [!abc] → [^abc/] (元から '/' を除外 + 必要なら追加)
-                // - positive: [ab/] → [ab] ('/' を classBody から除去)
-                // 例: "foo[ab/]bar" は Git では foo/bar にマッチしない (FNM_PATHNAME)。
-                // Codex P2 #4 (negated 側) で対応済 → 今回 P2 で positive 側も同等に修正。
-                var classBody = pattern[contentStart..end]; // ']' を含まない中身
+                var classBody = pattern[contentStart..end];
 
                 if (negated)
                 {
-                    // [!abc] → [^abc/] へ変換。
-                    // negation は補集合なので、'/' を class に追加するだけで除外できる。
-                    // range が '/' (0x2F) を含む場合 (例: [!.-0]) も [^.-0/] と書けば
-                    // '/' は補集合の対象になり結果的にマッチ対象から外れる。
                     sb.Append("[^");
-                    // 末尾のリテラル '-' をエスケープする。`[!a-]` → `[^a-/]` だと
-                    // `a`(0x61) から `/`(0x2F) への降順レンジと解釈され ArgumentException →
-                    // ルールが丸ごと破棄され「除外したいファイルが黙って含まれる」(fail-open)。
                     sb.Append(EscapeTrailingDash(classBody));
                     if (!classBody.Contains('/'))
                         sb.Append('/');
@@ -530,37 +428,22 @@ public sealed class GitignoreMatcher
                 }
                 else
                 {
-                    // positive class: gitignore (FNM_PATHNAME) は文字クラス内に '/' を
-                    // マッチさせない。リテラルな '/' (Codex P2 で対応済) に加え、range が
-                    // '/' (0x2F) を範囲に含むケース (例: [.-0] = 0x2E-0x30) も除外する必要がある。
-                    // .NET regex の character class subtraction `[base-[/]]` で確実に '/' を引く。
-                    // Codex P2 指摘 #6 (range slash) 対応。
                     var clean = classBody.Contains('/')
                         ? classBody.Replace("/", string.Empty)
                         : classBody;
                     if (clean.Length == 0)
                     {
-                        // [/] や [//] のような '/' のみのクラスは仕様外で何にもマッチしない。
-                        // 空クラスは .NET regex で構文エラーなので rule 全体を破棄する。
                         return null;
                     }
 
                     if (clean.Contains(']'))
                     {
-                        // ']' を含む class (先頭 ']' メンバ扱い) は subtraction の base group
-                        // として曖昧になる可能性があるため、subtraction を使わず Replace のみで
-                        // 対応する (range に '/' が潜む + ']' 先頭メンバの組み合わせは稀)。
                         sb.Append('[');
                         sb.Append(clean);
                         sb.Append(']');
                     }
                     else
                     {
-                        // 標準ケース: subtraction で確実に '/' を除外
-                        // 例: [abc] → [abc-[/]], [.-0] → [.-0-[/]] (range に潜む '/' も除外)
-                        // 末尾のリテラル '-' はエスケープする。`[a-]` → `[a--[/]]` だと
-                        // `a`(0x61) から `-`(0x2D) への降順レンジと解釈され ArgumentException →
-                        // ルールが丸ごと破棄され除外漏れ (fail-open) になるため。
                         sb.Append('[');
                         sb.Append(EscapeTrailingDash(clean));
                         sb.Append("-[/]]");
@@ -570,7 +453,6 @@ public sealed class GitignoreMatcher
             }
             else if (c == '\\' && i + 1 < pattern.Length)
             {
-                // 次の 1 文字をリテラル化
                 AppendEscaped(sb, pattern[i + 1]);
                 i += 2;
             }
@@ -583,9 +465,6 @@ public sealed class GitignoreMatcher
 
         if (endsWithDoubleStar)
         {
-            // "foo/**" は "foo/..." 配下のみマッチ。"foo" 単体ファイルにはマッチさせない。
-            // body が空（パターンが "**" や "/**"）の場合は、現在の正規表現プレフィックスでマッチ可能な
-            // 任意の非空パスにマッチさせる。
             if (pattern.Length == 0)
                 sb.Append(".+$");
             else
@@ -593,23 +472,15 @@ public sealed class GitignoreMatcher
         }
         else if (exactMatch)
         {
-            // exactMatch: 対象 path そのものだけマッチ (descendant は巻き込まない)。
-            // negated + directoryOnly の rule で「対象ディレクトリそのものだけ再包含」用。
             sb.Append('$');
         }
         else
         {
-            // パターン本体が完結している。ディレクトリの場合は配下にも波及させたいので "(?:/.*)?$" を付与。
             sb.Append("(?:/.*)?$");
         }
 
         try
         {
-            // NOTE: RegexOptions.Compiled は Native AOT 非対応のため使用禁止。
-            // MatchTimeout: ユーザー編集の .lhaignore / nested .gitignore から構築される regex に
-            // `(?:.*/)?` 多段ネスト等が含まれると catastrophic backtracking で CPU 100% スピンする経路がある。
-            // 100ms の上限を設けて、超過したパターンは SafeIsMatch 側で RegexMatchTimeoutException として
-            // catch し「除外側」に倒す（除外ルール=一致扱い、否定ルール=不一致扱い）。RTK レビュー #A2-004 / #C1-002 対応。
             return new Regex(
                 sb.ToString(),
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
@@ -670,13 +541,10 @@ public sealed class GitignoreMatcher
         }
         catch (RegexMatchTimeoutException ex)
         {
-            // 除外ルール → 一致扱い（除外）、否定ルール → 不一致扱い（再包含しない）。どちらも「除外側」。
             var fallback = !negated;
             var count = rule.RecordTimeout();
-            // パターンはユーザーの除外ルール由来で秘密値を含まないため伏字にしない。
             if (count == 1)
             {
-                // 規則ごとの初回だけ詳細を残す（ユーザー診断用。過剰ログ防止のため Warning）。
                 Logger.Log(
                     $"Gitignore パターンの正規表現マッチがタイムアウトしました（ReDoS 防御）。除外側に倒します: " +
                     $"pattern='{regex}', negated={negated}, treatedAsMatch={fallback}, input='{input}', {ex.Message}" +
@@ -728,10 +596,6 @@ public sealed class GitignoreMatcher
     {
         if (classBody.Length == 0 || classBody[^1] != '-')
             return classBody;
-        // 末尾 '-' の直前に連続する '\' の個数を数え、奇数のときだけ「既にエスケープ済み」と判定。
-        // 偶数のときは '\\' (リテラルバックスラッシュ) の連続でダッシュは未エスケープなので
-        // エスケープを足す。例: '\\-' は backslashCount=2 → 偶数 → ダッシュをエスケープ → '\\\-'。
-        // 単一 '\' で classBody[^2] のみ見る旧実装はこの偶数連続を誤判定していた。
         var backslashCount = 0;
         for (var i = classBody.Length - 2; i >= 0 && classBody[i] == '\\'; i--)
             backslashCount++;
@@ -758,8 +622,6 @@ public sealed class GitignoreMatcher
     /// <param name="Anchored">アンカー付きルール（先頭 <c>/</c> や中間 <c>/</c> を含む）かどうか。layer の base 基準で照合する。</param>
     private sealed record Rule(Regex Regex, Regex? ExactPathRegex, bool Negated, bool DirectoryOnly, bool Anchored)
     {
-        // 正規表現タイムアウトの累計件数（ログ抑制用）。並列スキャンから同じ規則が照合され得るので Interlocked で数える。
-        // 判定結果には影響しない診断専用の状態。
         private int _timeoutCount;
 
         /// <summary>タイムアウトを 1 件記録し、記録後の累計件数を返す（1 なら初回）。</summary>

@@ -58,7 +58,6 @@ public static class FolderOpener
         ArchiveExtractor.ArchiveStructureInfo? structureInfo,
         bool createArchiveNameFolder)
     {
-        // スナップショット値 > 呼び出し側の明示値。現在設定へのフォールバックは持たない。
         var createFolder = structureInfo?.CapturedCreateArchiveNameFolder ?? createArchiveNameFolder;
 
         if (createFolder && structureInfo is { ShouldSkipFolderCreation: true }
@@ -82,11 +81,6 @@ public static class FolderOpener
         if (preparedPath is null)
             return;
 
-        // ファイルマネージャー起動は ShellOpener が Task.Run で別スレッドへ逃がす (Issue #54 対策)。
-        // 戻り値の Task は fire-and-forget で投げる: 呼び出し元は同期 void シグネチャを
-        // 維持するため await しない。例外はタスク内で catch してログに記録する。
-        // 常駐インスタンス (ドラッグ&ドロップ / ダイアログ) 専用 — プロセスが生存し続けるため
-        // detached な起動 Task は確実に完走する。自己終了する CLI 経路は OpenFolderAsync を使う。
         _ = ShellOpener.OpenFolderWithDefaultHandlerAsync(preparedPath)
             .ContinueWith(t =>
             {

@@ -20,7 +20,6 @@ internal static class ShellSelectionFile
         var path = GetPath(token);
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
         {
-            // DeleteOnClose で開く前に拒否するため、リンク自体だけを掃除する。
             try { File.Delete(path); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -32,7 +31,6 @@ internal static class ShellSelectionFile
         if (stream.Length is < 2 or > MaxBytes || stream.Length % 2 != 0)
             throw new InvalidDataException("Invalid shell selection size.");
 
-        // C++ 側と共通の UTF-16LE / NUL 区切り。BOM・オプションの再解釈はしない。
         using var reader = new StreamReader(stream, new UnicodeEncoding(false, false, true),
             detectEncodingFromByteOrderMarks: false);
         var text = reader.ReadToEnd();

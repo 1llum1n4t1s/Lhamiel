@@ -12,10 +12,6 @@ public class LocaleTests(LocaleResourceFiles resources) : IClassFixture<LocaleRe
 
     public static TheoryData<string> LocaleNames() => new(LocaleResourceFiles.LocaleNames());
 
-    // ═══════════════════════════════════════════════════
-    // サポートするロケールの一覧と表示名
-    // ═══════════════════════════════════════════════════
-
     [Fact]
     public void SupportedLocales_HaveNoDuplicates()
     {
@@ -47,10 +43,6 @@ public class LocaleTests(LocaleResourceFiles resources) : IClassFixture<LocaleRe
             App.SupportedLocales.OrderBy(l => l, StringComparer.Ordinal),
             resources.Locales.Keys.OrderBy(l => l, StringComparer.Ordinal));
     }
-
-    // ═══════════════════════════════════════════════════
-    // ロケールファイルごとの整合（1行1ロケール）
-    // ═══════════════════════════════════════════════════
 
     [Theory]
     [MemberData(nameof(LocaleNames))]
@@ -108,10 +100,6 @@ public class LocaleTests(LocaleResourceFiles resources) : IClassFixture<LocaleRe
         Assert.Empty(mismatches);
     }
 
-    // ═══════════════════════════════════════════════════
-    // 書式プレースホルダー検査が素通りしないことの確認（基準ロケール側）
-    // ═══════════════════════════════════════════════════
-
     [Fact]
     public void JaJp_HasKeysWithPlaceholders()
     {
@@ -124,16 +112,9 @@ public class LocaleTests(LocaleResourceFiles resources) : IClassFixture<LocaleRe
     [Fact]
     public void JaJp_LzhEntryTooLarge_HasThePathAndLimitPlaceholders()
     {
-        // LZH 項目上限メッセージはパスと上限の 2 引数（{0}, {1}）を持つ。各ロケールの一致は上の Theory が検査する。
         Assert.Equal([0, 1], LocalePlaceholders.IndexesOf(resources.Locales[Baseline].Values["Text.Error.LzhEntryTooLarge"]));
     }
 
-    // ═══════════════════════════════════════════════════
-    // ソースから参照されるキーの存在確認
-    // ═══════════════════════════════════════════════════
-
-    // 抽出件数の下限: 正規表現やパス解決の誤りで 0 件になり、検査が素通りするのを防ぐ。
-    // （2026-11 時点で C# 約 150 件・XAML 約 140 件の異なるキーを参照している）
     [Fact]
     public void CSharpSources_ReferenceEnoughLiteralTextKeysToBeChecked()
     {
@@ -167,6 +148,20 @@ public class LocaleTests(LocaleResourceFiles resources) : IClassFixture<LocaleRe
         var missing = MissingFromJaJp(resources.XamlReferences);
 
         Assert.Empty(missing);
+    }
+
+    /// <summary>タブの見出しはアイコンと文字の組で、名前を付けないと読み上げ名にならない。</summary>
+    [Fact]
+    public void MainWindowTabs_HaveAutomationNames()
+    {
+        var path = Path.Combine(resources.ProductDirectory, "View", "MainWindow.axaml");
+        var tabs = System.Xml.Linq.XDocument.Load(path).Descendants()
+            .Where(e => e.Name.LocalName == "TabItem")
+            .ToList();
+
+        Assert.Equal(7, tabs.Count);
+        Assert.All(tabs, tab => Assert.StartsWith(
+            "{DynamicResource Text.", tab.Attribute("AutomationProperties.Name")?.Value ?? ""));
     }
 
     /// <summary>

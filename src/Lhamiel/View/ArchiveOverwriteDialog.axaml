@@ -24,7 +24,6 @@
                     TintColor="{DynamicResource Color.Window}" />
             </ExperimentalAcrylicBorder.Material>
         </ExperimentalAcrylicBorder>
-        <!-- 白いデスクトップが透けても文字とのコントラストを保つテーマ色のスクリム -->
         <Border
             Background="{DynamicResource Brush.Window}"
             IsHitTestVisible="False"
@@ -47,7 +46,6 @@
                 Text="{DynamicResource Text.Overwrite.Description}"
                 TextWrapping="Wrap" />
 
-            <!-- 出力ファイル名と保存先 -->
             <StackPanel Grid.Row="2" Margin="0,0,0,12" Spacing="2">
                 <TextBlock
                     x:Name="OutputNameText"
@@ -62,7 +60,6 @@
                     TextWrapping="Wrap" />
             </StackPanel>
 
-            <!-- 既存のファイル -->
             <Border
                 x:Name="ExistingCard"
                 Grid.Row="3"
@@ -101,7 +98,6 @@
                 </StackPanel>
             </Border>
 
-            <!-- 新しく圧縮する内容 -->
             <Border
                 x:Name="NewCard"
                 Grid.Row="4"
@@ -141,7 +137,6 @@
                 </StackPanel>
             </Border>
 
-            <!-- ボタン: 既定ボタンは置かず、初期フォーカスとキャンセル操作は「キャンセル」側 -->
             <StackPanel
                 x:Name="DialogActions"
                 Grid.Row="5"

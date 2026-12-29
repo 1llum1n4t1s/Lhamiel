@@ -33,8 +33,6 @@ internal static partial class CrashHandler
 
     internal static void HandleTerminatingException(Exception exception, Action<string> logSummary, Action<Exception> writeDump)
     {
-        // ダンプの失敗・停止より前に、サポート ZIP に含まれる通常ログへ診断情報を残す。
-        // 例外メッセージにはパスワードが含まれ得るため、型・HResult・スタックだけを保存する。
         try
         {
             logSummary($"アプリケーションを終了する未処理の例外が発生しました: {FormatExceptionSummary(exception)}");
@@ -47,8 +45,6 @@ internal static partial class CrashHandler
 
     internal static void HandleUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {
-        // 継続するプロセスでは自己ダンプによるロック待ちを起こさない。
-        // 回収時にはパスワードの redaction scope が終了しているため、メッセージは保存しない。
         try
         {
             Logger.Log($"バックグラウンドタスクで未処理の例外が発生しました: {FormatExceptionSummary(e.Exception)}", LogLevel.Error);
@@ -62,7 +58,6 @@ internal static partial class CrashHandler
     internal static string FormatExceptionSummary(Exception exception)
     {
         var summary = $"{exception.GetType().FullName} (HResult=0x{exception.HResult:X8})\n{exception.StackTrace}";
-        // タスク例外の外側は AggregateException なので、内部の型とスタックも診断用に残す。
         if (exception is AggregateException aggregate)
         {
             foreach (var inner in aggregate.InnerExceptions)
@@ -105,14 +100,8 @@ internal static partial class CrashHandler
 
             using var fs = new FileStream(dumpPath, FileMode.Create, FileAccess.Write, FileShare.None);
 
-            // MiniDumpNormal (0x00): スタック・レジスタ・実行コンテキストのみ。
-            // データセグメント (0x01) はグローバル変数 (Settings 含む) を含むため、
-            // 診断 ZIP でサポート担当に共有される可能性を考えるとプライバシー上不適切。
-            // ハンドルデータ (0x04) もファイルパス情報を含むため除外。
-            // 通常の例外解析にはスタック情報だけで十分。
             const int dumpType = 0x00;
 
-            // 例外ポインタは呼び出しスレッドのものなので、自プロセス対象のときだけ添付する
             var exceptionPointers = process.Id == Environment.ProcessId
                 ? Marshal.GetExceptionPointers()
                 : IntPtr.Zero;
@@ -139,7 +128,7 @@ internal static partial class CrashHandler
             {
                 Logger.Log($"MiniDumpWriteDump 失敗: Marshal.GetLastWin32Error={Marshal.GetLastWin32Error()}", LogLevel.Error);
                 fs.Dispose();
-                try { File.Delete(dumpPath); } catch { /* ベストエフォート */ }
+                try { File.Delete(dumpPath); } catch { }
                 return null;
             }
 
@@ -183,7 +172,6 @@ internal static partial class CrashHandler
             if (!Directory.Exists(DumpDirectory))
                 return;
 
-            // LastWriteTime 昇順 (古い順) で並べ、最古を first crash として保護対象に隔離
             var dumpFiles = Directory.GetFiles(DumpDirectory, "*.dmp")
                 .Select(f => new FileInfo(f))
                 .OrderBy(f => f.LastWriteTime)
@@ -192,18 +180,15 @@ internal static partial class CrashHandler
             if (dumpFiles.Count <= MaxDumpFiles)
                 return;
 
-            // 保持する dump: [最古 (first crash)] + [最新 MaxDumpFiles-1 個]
             var keepSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
-                dumpFiles[0].FullName  // first crash
+                dumpFiles[0].FullName
             };
-            // 最新 MaxDumpFiles-1 個を保持セットに追加
             foreach (var recent in dumpFiles.OrderByDescending(f => f.LastWriteTime).Take(MaxDumpFiles - 1))
             {
                 keepSet.Add(recent.FullName);
             }
 
-            // 保持セットに含まれない dump を削除
             foreach (var old in dumpFiles)
             {
                 if (keepSet.Contains(old.FullName)) continue;

@@ -81,10 +81,9 @@ internal static class OutcomeProbe
                 type = window.GetType().FullName, window.Title });
             var mode = Environment.GetEnvironmentVariable("LHAMIEL_OUTCOME_MODE");
             if (window is ProgressWindow && Path.GetFileName(request.SourcePaths[0]) == "cancel.zip")
-                // Show / Activate と初期化から戻った後、実タイトルバーと同じ終了経路を実行する。
                 Dispatcher.UIThread.Post(window.Close);
             if (window is MessageDialog && mode != "--group")
-                Dispatcher.UIThread.Post(window.Close); // 子で既に表示した本文を一度だけ閉じる。
+                Dispatcher.UIThread.Post(window.Close);
             if (window is PasswordDialog && mode == "--password")
                 Dispatcher.UIThread.Post(window.Close);
         });
@@ -157,7 +156,6 @@ internal static class OutcomeProbe
         var groupCancelled = false;
         try { await extraction.WaitAsync(TimeSpan.FromSeconds(75)); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { groupCancelled = true; }
-        // 修正前の Task と修正後の Task<Result> を同じ観測コードで扱う。
         var result = extraction.Status == TaskStatus.RanToCompletion
             ? extraction.GetType().GetProperty("Result")?.GetValue(extraction) : null;
         var counts = result is null ? null : new {
@@ -188,7 +186,6 @@ internal static class OutcomeProbe
         }
         finally
         {
-            // 観測失敗時にも今回の worker だけへ共通取消を送り、終了を待つ。
             cancellation.Cancel();
             if (!extraction.IsCompleted)
             {

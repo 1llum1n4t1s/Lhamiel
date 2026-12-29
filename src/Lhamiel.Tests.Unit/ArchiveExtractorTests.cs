@@ -15,19 +15,12 @@ public class ArchiveExtractorTests : IClassFixture<ExtractorNativeWarmup>
     private static string Zip(string path, params (string Name, string Content)[] entries)
         => ExtractorTestFiles.Zip(path, entries);
 
-    private static Task Extract(string archive, string output, HashSet<string>? skip = null, IReadOnlyList<string>? overwriteCheckPaths = null, bool overwriteConfirmed = false, bool normalizeUnicode = true)
+    private static Task Extract(string archive, string output, IReadOnlyList<string>? overwriteCheckPaths = null)
         => ArchiveExtractor.ExtractArchive(
             archive,
             output,
-            overwriteConfirmed: overwriteConfirmed,
             cancellationToken: TestContext.Current.CancellationToken,
-            overwriteCheckPaths: overwriteCheckPaths,
-            skipRelativePaths: skip,
-            normalizeUnicode: normalizeUnicode);
-
-    // ==============================
-    // ExtractArchive — 展開結果
-    // ==============================
+            overwriteCheckPaths: overwriteCheckPaths);
 
     [Fact]
     public async Task ExtractArchive_SingleRootFolder_PublishesTreeUnderArchiveFolder()
@@ -39,7 +32,6 @@ public class ArchiveExtractorTests : IClassFixture<ExtractorNativeWarmup>
             ("ProjectA/files/data/data.txt", "Data content"));
         var baseOutput = Path.Combine(temp.Path, "extract_output");
 
-        // 基準フォルダー + アーカイブ名フォルダを展開先にする
         var output = ArchiveExtractor.ResolveArchiveOutputDirectory(
             ArchiveExtractor.GetBaseOutputDirectory(zip, baseOutput), zip);
         await Extract(zip, output);
@@ -111,107 +103,17 @@ public class ArchiveExtractorTests : IClassFixture<ExtractorNativeWarmup>
     }
 
     [Fact]
-    public async Task ExtractArchive_SkipRelativePaths_LeavesOnlyTheSkippedFileOut()
+    public async Task ExtractArchive_NfdEntryName_IsPublishedAsStored()
     {
-        using var temp = TestDirectory.Create("ExtractSkip");
-        var zip = Zip(Path.Combine(temp.Path, "skip.zip"),
-            ("a/keep.txt", "keep"),
-            ("a/skip.txt", "skip"));
-        var output = Path.Combine(temp.Path, "out");
-
-        await Extract(zip, output, skip: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "a/skip.txt" });
-
-        Assert.Equal(["a/", "a/keep.txt=keep"], Snapshot(output));
-    }
-
-    [Fact]
-    public async Task ExtractArchive_NfdSkipPath_RemovesRawExtractedFile()
-    {
-        using var temp = TestDirectory.Create("ExtractNfdSkip");
+        using var temp = TestDirectory.Create("ExtractNfd");
         var nfdRootName = "é".Normalize(NormalizationForm.FormD);
-        var relativePath = $"{nfdRootName}/skip.txt";
-        var zip = Zip(Path.Combine(temp.Path, "nfd-skip.zip"), (relativePath, "skip me"));
+        var zip = Zip(Path.Combine(temp.Path, "nfd.zip"), ($"{nfdRootName}/a.txt", "a"));
         var output = Path.Combine(temp.Path, "output");
 
-        await Extract(
-            zip,
-            output,
-            skip: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { relativePath },
-            overwriteConfirmed: true);
+        await Extract(zip, output);
 
-        Assert.Equal([nfdRootName + "/"], Snapshot(output));
+        Assert.Equal([nfdRootName + "/", nfdRootName + "/a.txt=a"], Snapshot(output));
     }
-
-    // ==============================
-    // ExtractArchive — 上書きと原子性
-    // ==============================
-
-    [Fact]
-    public async Task ExtractArchive_OverwriteConfirmed_ReplacesOnlyTheCheckedTarget()
-    {
-        using var temp = TestDirectory.Create("ExtractOverwrite");
-        var zip = Zip(Path.Combine(temp.Path, "ProjectD.zip"), ("ProjectD/README.md", "new"));
-        var output = Path.Combine(temp.Path, "out");
-        ExtractorTestFiles.Write(Path.Combine(output, "ProjectD", "README.md"), "old");
-        ExtractorTestFiles.Write(Path.Combine(output, "ProjectD", "old-only.txt"), "old-only");
-        ExtractorTestFiles.Write(Path.Combine(output, "sibling.txt"), "sibling");
-
-        await Extract(zip, output, overwriteCheckPaths: [Path.Combine(output, "ProjectD")], overwriteConfirmed: true);
-
-        Assert.Equal(["ProjectD/", "ProjectD/README.md=new", "sibling.txt=sibling"], Snapshot(output));
-    }
-
-    [Fact]
-    public async Task ExtractArchive_ExistingOutputWithoutCheckPaths_ReplacesTheWholeOutput()
-    {
-        using var temp = TestDirectory.Create("ExtractOverwriteAll");
-        var zip = Zip(Path.Combine(temp.Path, "a.zip"), ("new.txt", "new"));
-        var output = Path.Combine(temp.Path, "out");
-        ExtractorTestFiles.Write(Path.Combine(output, "old.txt"), "old");
-
-        await Extract(zip, output, overwriteConfirmed: true);
-
-        Assert.Equal(["new.txt=new"], Snapshot(output));
-    }
-
-    [Fact]
-    public async Task ExtractArchive_MoveFailure_RestoresTheBackedUpOriginal()
-    {
-        using var temp = TestDirectory.Create("ExtractMoveFail");
-        var zip = Zip(Path.Combine(temp.Path, "a.zip"), ("a.txt", "new-a"), ("sub/b.txt", "new-b"));
-        var output = Path.Combine(temp.Path, "out");
-        ExtractorTestFiles.Write(Path.Combine(output, "a.txt"), "orig-a");
-        // 退避対象に含めない既存フォルダーがあると、同名フォルダーの移動が失敗する（ファイルより先に処理される）。
-        ExtractorTestFiles.Write(Path.Combine(output, "sub", "existing.txt"), "existing");
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Extract(
-            zip, output, overwriteCheckPaths: [Path.Combine(output, "a.txt")], overwriteConfirmed: true));
-
-        Assert.Equal(["a.txt=orig-a", "sub/", "sub/existing.txt=existing"], Snapshot(output));
-    }
-
-    [Fact]
-    public async Task ExtractArchive_ProtectedOverwriteTarget_IsRejectedBeforeAnythingIsPublished()
-    {
-        using var temp = TestDirectory.Create("ExtractProtected");
-        var zip = Zip(Path.Combine(temp.Path, "a.zip"), ("new.txt", "new"));
-        var output = Path.Combine(temp.Path, "out");
-        Directory.CreateDirectory(output);
-        // 上書き対象が保護フォルダー（Windows フォルダー）を指すリンクのとき、退避・削除させない。
-        var protectedLink = Path.Combine(output, "link");
-        DirectoryJunction.Create(protectedLink, Environment.GetFolderPath(Environment.SpecialFolder.Windows));
-
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Extract(zip, output, overwriteCheckPaths: [protectedLink], overwriteConfirmed: true));
-
-        Assert.Equal(
-            $"'{protectedLink}' はシステムによって保護されているため、上書き展開できません。別の場所を選択してください。",
-            exception.Message);
-    }
-
-    // ==============================
-    // ExtractArchive — 入力の拒否・キャンセル
-    // ==============================
 
     [Fact]
     public async Task ExtractArchive_MissingArchive_ThrowsFileNotFound()
@@ -253,10 +155,6 @@ public class ArchiveExtractorTests : IClassFixture<ExtractorNativeWarmup>
         Assert.Equal(["out/", "out/escaped.txt=escaped"], Snapshot(Path.Combine(temp.Path, "work")));
     }
 
-    // ==============================
-    // ExtractArchive — 共有違反のリトライ
-    // ==============================
-
     /// <summary>
     /// 圧縮終了直後の自プロセスロックや Defender 瞬間ロックを擬装。
     /// <c>LockedFileRetryPolicy</c> 経由のリトライで救済され、最終的に正しく展開できることを検証する
@@ -276,10 +174,6 @@ public class ArchiveExtractorTests : IClassFixture<ExtractorNativeWarmup>
 
         Assert.Equal(["hello.txt=hello locked world"], Snapshot(output));
     }
-
-    // ==============================
-    // ExtractArchiveAsync
-    // ==============================
 
     [Fact]
     public async Task ExtractArchiveAsync_WithoutParentWindow_ExtractsDirectly()
@@ -308,10 +202,6 @@ public class ArchiveExtractorTests : IClassFixture<ExtractorNativeWarmup>
         Assert.False(Directory.Exists(output));
     }
 
-    // ==============================
-    // ShouldShowOverwriteDialog
-    // ==============================
-
     /// <summary>
     /// デスクトップに上書き対象のフォルダがない場合、上書き確認ダイアログを表示しないこと（過去の不具合の回帰防止）
     /// </summary>
@@ -320,7 +210,6 @@ public class ArchiveExtractorTests : IClassFixture<ExtractorNativeWarmup>
     {
         using var temp = TestDirectory.Create("OverwriteDialogMissing");
 
-        // outputPath（親フォルダ＝デスクトップ相当）は存在するが、実際の上書き対象（ProjectD）は存在しない
         var result = ArchiveExtractor.ShouldShowOverwriteDialog(temp.Path, [Path.Combine(temp.Path, "ProjectD")]);
 
         Assert.False(result);

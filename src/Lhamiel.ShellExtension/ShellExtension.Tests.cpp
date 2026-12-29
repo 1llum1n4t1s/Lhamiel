@@ -1,4 +1,3 @@
-// 製品と同じネイティブ実装を直接検証する。登録・プロセス起動は行わない。
 #include "ShellExtension.cpp"
 #include <iostream>
 #include <stdexcept>
@@ -60,7 +59,6 @@ int wmain()
             Require(GetFileAttributesW(generated.c_str()) == INVALID_FILE_ATTRIBUTES, "failure cleanup");
         }
         {
-            // 親コマンド（見出し）: アイコンを自前で返し、展開・圧縮をサブコマンドとして列挙する。
             winrt::com_ptr<IClassFactory> factory;
             Require(SUCCEEDED(DllGetClassObject(GroupCommandClsid, IID_IClassFactory, factory.put_void())),
                 "group class factory");

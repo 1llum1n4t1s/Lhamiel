@@ -23,8 +23,6 @@ static class Probe
         Root = Path.GetFullPath(args[0]); Directory.CreateDirectory(Root);
         var settings = Path.Combine(Root, "settings"); Directory.CreateDirectory(settings);
         AppDataDirectory(null) = settings; SettingsFilePath(null) = Path.Combine(settings, "settings.json");
-        // null の進捗窓でも共通進捗配送は Dispatcher を使うため、実バックエンドを初期化する。
-        // fixture は窓を作らず、await の継続を未起動の UI ループへ捕捉させない。
         AppBuilder.Configure<Application>().UsePlatformDetect().SetupWithoutStarting();
         SynchronizationContext.SetSynchronizationContext(null);
         ArchiveProcessor.UiDispatcherImpl = new ImmediateDispatcher();
@@ -111,7 +109,6 @@ static class Probe
         var single = Fixture("single"); var fixedOutput = Path.Combine(single,"outputs");
         Assert(await ArchiveProcessor.CompressItemAsync(single, fixedOutput,false,"zip",null,closeWindowOnCompletion:false),"single failed");
         CheckZip(Path.Combine(fixedOutput,"photos.zip"),"single");
-        // 同じ出力への上書きでも以前のfinal/staging/backupを入力へ取り込まない。
         Assert(await ArchiveProcessor.CompressItemAsync(single,fixedOutput,false,"zip",null,closeWindowOnCompletion:false),"overwrite failed");
         CheckZip(Path.Combine(fixedOutput,"photos.zip"),"overwrite");
         var merged = Fixture("merged"); var mergedOutput = Path.Combine(merged,"outputs");
@@ -155,10 +152,10 @@ static class Probe
     }
     sealed class InlineProgress(Action<ProgressInfo> action) : IProgress<ProgressInfo> { public void Report(ProgressInfo value) => action(value); }
     sealed class ImmediateDispatcher : IUiDispatcher { public void Post(Action action)=>action(); public Task InvokeAsync(Func<Task> callback)=>callback(); public Task<T> InvokeAsync<T>(Func<Task<T>> callback)=>callback(); }
-    sealed class Messages : IMessageService { public Task ShowError(string message,string? title=null) { lock(Errors) Errors.Add(message); return Task.CompletedTask; } }
+    sealed class Messages : IMessageService { public Task ShowError(string message,string? title=null) { lock(Errors) Errors.Add(message); return Task.CompletedTask; } public Task ShowInfo(string message,string? title=null)=>Task.CompletedTask; }
     sealed class Overwrite : IConflictDialogService
     {
-        public Task<bool> CanOverwriteFromBackgroundAsync(IReadOnlyList<string> sources,string destination,Window? owner)=>Task.FromResult(true);
-        public Task<(FileConflictResult result,List<(string fullPath,string relativePath)> selectedFiles)> ShowFromBackgroundAsync(List<FileConflictGroup> groups,Window? owner,bool isTwoPane=true)=>throw new Exception("unexpected conflict dialog");
+        public Task<bool> CanOverwriteFromBackgroundAsync(IReadOnlyList<string> sources,string destination,Window? owner,CancellationToken cancellationToken=default)=>Task.FromResult(true);
+        public Task<(FileConflictResult result,List<(string fullPath,string relativePath)> selectedFiles)> ShowFromBackgroundAsync(List<FileConflictGroup> groups,Window? owner,bool isTwoPane=true,CancellationToken cancellationToken=default)=>throw new Exception("unexpected conflict dialog");
     }
 }

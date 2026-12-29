@@ -117,33 +117,35 @@ public static class ShortcutCreator
     /// Lhamiel の既存ショートカットが見つかった場所だけ、選択中のアイコンへ更新する。
     /// インストールされていない場所へ新しいショートカットは作成しない。
     /// </summary>
+    /// <param name="variant">アイコンのバリアント。null の場合は現在の設定から解決する。</param>
+    /// <param name="retry">書けなかったときに間隔を空けて試し直すか。最大 0.7 秒待つため、UI の表示や操作を止める経路では false にする。</param>
+    /// <returns>ユーザー別の場所に、更新できなかったショートカットが残っていなければ true。</returns>
     [SupportedOSPlatform("windows")]
-    internal static void RefreshKnownApplicationShortcutIcons(string? variant = null)
-        => RefreshKnownApplicationShortcuts(variant, identityOnly: false);
+    internal static bool RefreshKnownApplicationShortcutIcons(string? variant = null, bool retry = true)
+        => RefreshKnownApplicationShortcuts(variant, identityOnly: false, retry);
 
     internal static void RefreshKnownApplicationShortcutIdentity()
-        => RefreshKnownApplicationShortcuts(null, identityOnly: true);
+        => RefreshKnownApplicationShortcuts(null, identityOnly: true, retry: false);
 
-    private static void RefreshKnownApplicationShortcuts(string? variant, bool identityOnly)
+    private static bool RefreshKnownApplicationShortcuts(string? variant, bool identityOnly, bool retry)
     {
         try
         {
             var iconPath = AppIconManager.ResolveIconPath(variant);
             if (!identityOnly && !File.Exists(iconPath))
-                return;
+            {
+                Logger.Log("アイコンファイルが見つからないため、ショートカットのアイコンを更新できません", LogLevel.Warning);
+                return false;
+            }
 
             var shortcutPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var commonShortcutPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             AddKnownShortcuts(shortcutPaths, Environment.SpecialFolder.Desktop);
-            AddKnownShortcuts(shortcutPaths, Environment.SpecialFolder.CommonDesktopDirectory);
+            AddKnownShortcuts(commonShortcutPaths, Environment.SpecialFolder.CommonDesktopDirectory);
             AddKnownShortcuts(shortcutPaths, Environment.SpecialFolder.Programs);
-            AddKnownShortcuts(shortcutPaths, Environment.SpecialFolder.CommonPrograms);
-            // Velopack が作成する製品名サブフォルダーのリンクも移行対象。
-            foreach (var folder in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.CommonPrograms })
-            {
-                var directory = Environment.GetFolderPath(folder);
-                if (!string.IsNullOrEmpty(directory))
-                    shortcutPaths.Add(Path.Combine(directory, "Lhamiel", "Lhamiel.lnk"));
-            }
+            AddKnownShortcuts(commonShortcutPaths, Environment.SpecialFolder.CommonPrograms);
+            AddProductFolderShortcut(shortcutPaths, Environment.SpecialFolder.Programs);
+            AddProductFolderShortcut(commonShortcutPaths, Environment.SpecialFolder.CommonPrograms);
 
             var applicationData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             if (!string.IsNullOrEmpty(applicationData))
@@ -159,37 +161,103 @@ public static class ShortcutCreator
             }
 
             var updated = false;
-            foreach (var shortcutPath in shortcutPaths.Where(File.Exists))
+            var completed = true;
+            if (identityOnly)
             {
-                if (identityOnly)
-                {
+                foreach (var shortcutPath in shortcutPaths.Concat(commonShortcutPaths).Where(File.Exists))
                     updated |= MigrateShortcutIdentity(shortcutPath, AppPathResolver.ExecutablePath, Program.AppUserModelId);
-                    continue;
-                }
-                if (!ShortcutTargetsExecutable(shortcutPath, AppPathResolver.ExecutablePath))
-                    continue;
-                if (ShellLinkNative.UpdateIconLocation(
-                    shortcutPath,
-                    iconPath,
-                    global::Lhamiel.Program.AppUserModelId))
-                {
-                    Logger.Log($"ショートカットのアイコンを更新しました: {shortcutPath}");
-                    updated = true;
-                }
-                else
-                {
-                    Logger.Log($"ショートカットのアイコン更新に失敗しました: {shortcutPath}", LogLevel.Warning);
-                }
+            }
+            else
+            {
+                var executablePath = AppPathResolver.ExecutablePath;
+                var appId = Program.AppUserModelId;
+                AddMatchingShortcuts(shortcutPaths,
+                    Environment.GetFolderPath(Environment.SpecialFolder.Desktop), recurse: false, executablePath);
+                AddMatchingShortcuts(shortcutPaths,
+                    Environment.GetFolderPath(Environment.SpecialFolder.Programs), recurse: true, executablePath);
+                if (!string.IsNullOrEmpty(applicationData))
+                    AddMatchingShortcuts(shortcutPaths,
+                        Path.Combine(applicationData, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned"),
+                        recurse: true, executablePath);
+                completed = RefreshShortcutIcons(
+                    shortcutPaths, iconPath, executablePath, appId,
+                    retry ? IconUpdateRetryDelaysMs : [], ref updated);
+                _ = RefreshShortcutIcons(commonShortcutPaths, iconPath, executablePath, appId, [], ref updated);
             }
 
             if (updated)
                 FileAssociation.NotifyExplorer();
+            return completed;
         }
         catch (Exception ex)
         {
-            // 設定変更自体は維持し、権限不足などで更新できなかったショートカットだけを残す。
             Logger.LogException("既存ショートカットのアイコン更新に失敗しました", ex);
+            return false;
         }
+    }
+
+    /// <summary>
+    /// 更新の直後は Explorer やウイルス対策ソフトがショートカットを開いていて書けないことがあるため、
+    /// 失敗したものだけ間隔を空けて試し直すときの待ち時間。
+    /// </summary>
+    private static readonly int[] IconUpdateRetryDelaysMs = [100, 200, 400];
+
+    /// <summary>
+    /// 対象の実行ファイルを指すショートカットのアイコンを更新する。失敗したものだけを <paramref name="retryDelaysMs"/> の回数まで試し直す。
+    /// </summary>
+    /// <returns>更新できなかったショートカットが残っていなければ true。</returns>
+    internal static bool RefreshShortcutIcons(
+        IEnumerable<string> shortcutPaths,
+        string iconPath,
+        string executablePath,
+        string appId,
+        IReadOnlyList<int> retryDelaysMs,
+        ref bool updated,
+        Action<int>? wait = null)
+    {
+        var remaining = shortcutPaths.ToList();
+        for (var attempt = 0; ; attempt++)
+        {
+            var failed = new List<string>();
+            foreach (var shortcutPath in remaining)
+            {
+                if (!TryRefreshShortcutIcon(shortcutPath, iconPath, executablePath, appId, ref updated))
+                    failed.Add(shortcutPath);
+            }
+
+            if (failed.Count == 0)
+                return true;
+            if (attempt >= retryDelaysMs.Count)
+            {
+                foreach (var shortcutPath in failed)
+                    Logger.Log($"ショートカットのアイコン更新に失敗しました: {shortcutPath}", LogLevel.Warning);
+                return false;
+            }
+
+            remaining = failed;
+            (wait ?? Thread.Sleep)(retryDelaysMs[attempt]);
+        }
+    }
+
+    /// <returns>更新した、または更新の必要がなければ true。読み書きに失敗したら false。</returns>
+    private static bool TryRefreshShortcutIcon(
+        string shortcutPath, string iconPath, string executablePath, string appId, ref bool updated)
+    {
+        if (!File.Exists(shortcutPath))
+            return true;
+        if (!ShellLinkNative.TryGetTargetAndIcon(shortcutPath, out var target, out var currentIcon))
+            return false;
+        if (!IsSameExecutable(target, executablePath))
+            return true;
+        if (string.Equals(currentIcon, iconPath, StringComparison.OrdinalIgnoreCase)
+            && ShellLinkNative.GetAppUserModelId(shortcutPath) == appId)
+            return true;
+        if (!ShellLinkNative.UpdateIconLocation(shortcutPath, iconPath, appId))
+            return false;
+
+        Logger.Log($"ショートカットのアイコンを更新しました: {shortcutPath}");
+        updated = true;
+        return true;
     }
 
     internal static (string FileName, string Description, string? Arguments) GetDesktopShortcutDefinition(
@@ -214,11 +282,51 @@ public static class ShortcutCreator
     }
 
     private static bool ShortcutTargetsExecutable(string shortcutPath, string executablePath)
+        => IsSameExecutable(ShellLinkNative.GetTargetPath(shortcutPath), executablePath);
+
+    private static bool IsSameExecutable(string? target, string executablePath)
     {
-        var target = ShellLinkNative.GetTargetPath(shortcutPath);
-        return !string.IsNullOrEmpty(target)
-            && Path.GetFullPath(Environment.ExpandEnvironmentVariables(target)).Equals(
+        if (string.IsNullOrEmpty(target))
+            return false;
+
+        var expanded = Environment.ExpandEnvironmentVariables(target);
+        return Path.IsPathFullyQualified(expanded)
+            && Path.GetFullPath(expanded).Equals(
                 Path.GetFullPath(executablePath), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// フォルダー内の、対象の実行ファイルを指すショートカットを加える。
+    /// 読めないものは Lhamiel の名前で始まるときだけ加え、無関係な壊れたリンクを更新の失敗に数えない。
+    /// </summary>
+    internal static void AddMatchingShortcuts(
+        HashSet<string> shortcutPaths, string directory, bool recurse, string executablePath)
+    {
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+            return;
+
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = recurse,
+            MaxRecursionDepth = 8,
+            IgnoreInaccessible = true,
+            AttributesToSkip = 0,
+        };
+        foreach (var path in Directory.EnumerateFiles(directory, "*.lnk", options))
+        {
+            var matches = ShellLinkNative.TryGetTargetAndIcon(path, out var target, out _)
+                ? IsSameExecutable(target, executablePath)
+                : Path.GetFileName(path).StartsWith("Lhamiel", StringComparison.OrdinalIgnoreCase);
+            if (matches)
+                shortcutPaths.Add(path);
+        }
+    }
+
+    private static void AddProductFolderShortcut(HashSet<string> shortcutPaths, Environment.SpecialFolder folder)
+    {
+        var directory = Environment.GetFolderPath(folder);
+        if (!string.IsNullOrEmpty(directory))
+            shortcutPaths.Add(Path.Combine(directory, "Lhamiel", "Lhamiel.lnk"));
     }
 
     private static void AddKnownShortcuts(HashSet<string> shortcutPaths, Environment.SpecialFolder folder)

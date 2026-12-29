@@ -56,4 +56,14 @@ internal static class ArchiveFormatConstants
         ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.lz", ".tar.lzma", ".tar.zst", ".tar.z"
     ];
 
+    /// <summary>TAR と圧縮を1つの拡張子で表すもの。</summary>
+    private static readonly string[] ShortCompoundTarExtensions =
+    [
+        ".tgz", ".tbz2", ".tbz", ".tlz", ".txz", ".tz"
+    ];
+
+    /// <summary>名前が圧縮済み TAR を表すか（<c>.tar.gz</c>・<c>.tgz</c> など）。</summary>
+    internal static bool IsCompoundTar(string path) =>
+        CompoundTarExtensions.Concat(ShortCompoundTarExtensions)
+            .Any(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
 }

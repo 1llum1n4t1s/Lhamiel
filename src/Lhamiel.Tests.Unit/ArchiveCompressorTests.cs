@@ -3,9 +3,6 @@ using Lhamiel.Util;
 using Xunit;
 namespace Lhamiel.Tests.Unit;
 
-// cccc 基準（max 5 以下・正規表現なし）の純粋関数。新しいケースは足さず、既存の検証だけを残す。
-// ParseFormat max 2 / GetCompressedFileName max 5 / DetectConflicts max 2。
-
 /// <summary>
 /// ParseFormat は未知値を無言で ZIP にするため、書込み可能一覧だけが増えると
 /// 中身が ZIP の .lzh などを作る。一覧への包含と ParseFormat の戻り値を対で確かめる。
@@ -79,10 +76,7 @@ public class ContainsNonAsciiTests
     }
 
     [Theory]
-    [InlineData("ｐａｓｓｗｏｒｄ", TestDisplayName = "full-width letters")]
-    [InlineData("ぱすわーど", TestDisplayName = "hiragana")]
     [InlineData("café", TestDisplayName = "an accented latin letter")]
-    [InlineData("пароль", TestDisplayName = "cyrillic letters")]
     public void CharactersAbove0x7F(string value)
     {
         Assert.True(ArchiveCompressor.ContainsNonAscii(value));

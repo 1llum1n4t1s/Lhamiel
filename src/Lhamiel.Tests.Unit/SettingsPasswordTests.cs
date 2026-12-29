@@ -21,8 +21,6 @@ public class SettingsPasswordTests
         return settings;
     }
 
-    // === PasswordMode ===
-
     [Fact]
     public void PasswordMode_Unknown_DowngradesToPromptEachTime()
     {
@@ -58,8 +56,6 @@ public class SettingsPasswordTests
         Assert.Equal("Remember", settings.PasswordMode);
     }
 
-    // === EncryptedCompressionPassword の長さ（上限 4096 バイト） ===
-
     [Fact]
     public void EncryptedCompressionPassword_JustOverTheLimit_IsDiscarded()
     {
@@ -73,8 +69,6 @@ public class SettingsPasswordTests
 
         Assert.Equal(4096, settings.EncryptedCompressionPassword?.Length);
     }
-
-    // === パスワード非対応形式 + 保護 ON の矛盾状態（ZIP・7z だけがパスワード対応） ===
 
     private static Settings SanitizedWithProtectionOn(string format) => Sanitized(s =>
     {
@@ -91,31 +85,17 @@ public class SettingsPasswordTests
     [InlineData("LHA")]
     public void ProtectionOn_WithPasswordUnsupportedFormat_IsDisabled(string format)
     {
-        Assert.False(SanitizedWithProtectionOn(format).IsPasswordProtectionEnabled);
-    }
+        var settings = SanitizedWithProtectionOn(format);
 
-    /// <summary>ZIP/7z へ戻したときのために、PasswordMode は保持する。</summary>
-    [Theory]
-    [InlineData("TAR")]
-    [InlineData("LZH")]
-    public void ProtectionOn_WithPasswordUnsupportedFormat_KeepsPasswordMode(string format)
-    {
-        Assert.Equal("Remember", SanitizedWithProtectionOn(format).PasswordMode);
-    }
-
-    /// <summary>ZIP/7z へ戻したときのために、保存済みの暗号文も保持する。</summary>
-    [Theory]
-    [InlineData("TAR")]
-    [InlineData("LZH")]
-    public void ProtectionOn_WithPasswordUnsupportedFormat_KeepsCiphertext(string format)
-    {
-        Assert.Equal([0x01], SanitizedWithProtectionOn(format).EncryptedCompressionPassword);
+        Assert.False(settings.IsPasswordProtectionEnabled);
+        Assert.Equal("Remember", settings.PasswordMode);
+        Assert.Equal([0x01], settings.EncryptedCompressionPassword);
     }
 
     [Theory]
     [InlineData("ZIP")]
     [InlineData("7z")]
-    [InlineData("zip")] // 形式の正規化後に判定される
+    [InlineData("zip")]
     [InlineData("7Z")]
     public void ProtectionOn_WithPasswordSupportedFormat_StaysOn(string format)
     {
@@ -133,8 +113,6 @@ public class SettingsPasswordTests
 
         Assert.False(settings.IsPasswordProtectionEnabled);
     }
-
-    // パスワード欄の既定値とリセットは SettingsDefaultsTests に集約。
 
     /// <summary>
     /// シェル/IPC 圧縮は FlushPendingAutoSave で in-memory の Settings に同期した EncryptFileNames を CreateSnapshot 経由で読む。

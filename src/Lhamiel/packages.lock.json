@@ -4,9 +4,9 @@
     "net11.0-windows8.0": {
       "1llum1n4t1s.Sevenzip": {
         "type": "Direct",
-        "requested": "[1.0.98, )",
-        "resolved": "1.0.98",
-        "contentHash": "+wttmyieG0ruI9XiB9UfWegzlageFZhAf9ly9QUZUnOIZb9+yeLs/GHc3oN1m6wsJR3wjMekTKUAJ2jfaidIlA=="
+        "requested": "[1.0.99, )",
+        "resolved": "1.0.99",
+        "contentHash": "jCDXeFc+qHKHM7T8nxSUyLJEHU999cy8rlHf53eHl83silza89gJXYU9tD1FkeqnNuvNOUeXZWBKY8O6ABo1+Q=="
       },
       "Avalonia": {
         "type": "Direct",
@@ -108,11 +108,11 @@
       },
       "VelopackUpdateDialog.Avalonia": {
         "type": "Direct",
-        "requested": "[1.0.28, )",
-        "resolved": "1.0.28",
-        "contentHash": "Gie/nocqTgbZf+18SPEYQg0NOH8yKsWLyiXk4ozZCGzSvP8fn+Goz5DMUtrfUUk1oRLHyIjvU1rvb++H49lVig==",
+        "requested": "[1.0.29, )",
+        "resolved": "1.0.29",
+        "contentHash": "0vHvBM9fpcTn/j7RF6UbrpsCb5bzxDL9Ie2B2qZjecAvP52mnNP5B5LfS96NyqQDOUmyMxDrEMnl0Ajdj/lO0g==",
         "dependencies": {
-          "Avalonia": "12.2.1",
+          "Avalonia": "12.2.2",
           "CommunityToolkit.Mvvm": "8.4.2",
           "Velopack": "1.2.161"
         }
@@ -289,9 +289,9 @@
     "net11.0-windows8.0/win-x64": {
       "1llum1n4t1s.Sevenzip": {
         "type": "Direct",
-        "requested": "[1.0.98, )",
-        "resolved": "1.0.98",
-        "contentHash": "+wttmyieG0ruI9XiB9UfWegzlageFZhAf9ly9QUZUnOIZb9+yeLs/GHc3oN1m6wsJR3wjMekTKUAJ2jfaidIlA=="
+        "requested": "[1.0.99, )",
+        "resolved": "1.0.99",
+        "contentHash": "jCDXeFc+qHKHM7T8nxSUyLJEHU999cy8rlHf53eHl83silza89gJXYU9tD1FkeqnNuvNOUeXZWBKY8O6ABo1+Q=="
       },
       "Kagayoi.UnLhaRe": {
         "type": "Direct",

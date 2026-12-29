@@ -9,8 +9,6 @@ namespace Lhamiel.Tests.Unit;
 /// </summary>
 public class GitignoreMatcherTraversalTests
 {
-    // 標準 Xcode .gitignore（github/gitignore の Swift/Xcode テンプレートと同型）。
-    // `*.xcodeproj/*` で潰し、`!...xcshareddata/` 等で再包含する。
     private const string XcodeGitignore =
         "*.xcworkspace\n*.xcodeproj/*\n!*.xcodeproj/project.pbxproj\n!*.xcodeproj/xcshareddata/\n"
         + "!*.xcodeproj/project.xcworkspace/\n!*.xcworkspace/contents.xcworkspacedata";

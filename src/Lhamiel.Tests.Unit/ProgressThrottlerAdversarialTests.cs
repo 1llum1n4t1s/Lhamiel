@@ -22,8 +22,6 @@ public class ProgressThrottlerAdversarialTests
         return (new ProgressThrottler(reportIntervalMs, () => clock.Now), clock);
     }
 
-    // === 間隔 ===
-
     [Fact]
     public void AFirstIntermediateValue()
     {
@@ -98,8 +96,6 @@ public class ProgressThrottlerAdversarialTests
         Assert.Equal([true, false], reported);
     }
 
-    // === 境界値 ===
-
     [Fact]
     public void ZeroPercentRepeatedly()
     {
@@ -135,8 +131,6 @@ public class ProgressThrottlerAdversarialTests
 
         Assert.True(throttler.ShouldReport(150));
     }
-
-    // === 単調増加 ===
 
     [Fact]
     public void ADecreasedPercentage()

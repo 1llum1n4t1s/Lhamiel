@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType><AssemblyName>Lhamiel.Tests.Unit</AssemblyName>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PublishAot>false</PublishAot><!-- source link した製品コードの LibraryImport 生成物が unsafe を含むため（CS0227 回避） --><AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PublishAot>false</PublishAot><AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors><EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild><RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
   </PropertyGroup>
   <Import Project="../E2E.Assets.props" />

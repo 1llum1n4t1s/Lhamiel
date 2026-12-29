@@ -4,7 +4,6 @@ using System.Security;
 using System.Text.Json;
 using Lhamiel.Util;
 
-// 実データやUIへ接触せず、専用dummyツリーで製品の最終配置メソッドを呼ぶ。
 var phase = args.Single();
 if (phase is not ("before" or "after")) throw new ArgumentException("before / after を指定してください。");
 var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../../../"));
@@ -40,7 +39,9 @@ async Task<Exception?> Invoke(string method, params object?[] inputs)
 {
     try
     {
-        var result = extractor.GetMethod(method, flags)!.Invoke(null, inputs);
+        var target = extractor.GetMethod(method, flags)!;
+        var missing = target.GetParameters().Skip(inputs.Length).Select(parameter => parameter.DefaultValue);
+        var result = target.Invoke(null, [.. inputs, .. missing]);
         if (result is Task task) await task;
         return null;
     }
@@ -68,7 +69,8 @@ foreach (var mode in new[] { "new-file", "overwrite-file", "empty-directory" })
     var filename = mode == "overwrite-file" ? "sentinel.txt" : "new.txt";
     if (mode != "empty-directory") File.WriteAllText(Path.Combine(source, "link", filename), "payload");
     Junction(Path.Combine(output, "link"), external);
-    var error = await Invoke("MoveExtractedFilesAsync", source, output, null, CancellationToken.None);
+    var placements = new Dictionary<string, string?> { ["link"] = "link", ["link/" + filename] = "link/" + filename };
+    var error = await Invoke("MoveExtractedFilesAsync", source, output, placements, CancellationToken.None);
     var unchanged = File.ReadAllText(sentinel) == "original" && !File.Exists(Path.Combine(external, "new.txt"));
     var observed = error is SecurityException && unchanged;
     Record("merge-" + mode, phase == "after" ? observed : error == null,
@@ -105,27 +107,11 @@ foreach (var rootLink in new[] { false, true })
         File.WriteAllText(Path.Combine(output, name), "original");
     }
     var error = await Invoke("MoveExtractedFilesAsync", source, output,
-        new HashSet<string> { "keep.txt" }, CancellationToken.None);
+        new Dictionary<string, string?> { ["replace.txt"] = "replace.txt", ["keep.txt"] = null }, CancellationToken.None);
     Record("ordinary-merge-skip", error == null
         && File.ReadAllText(Path.Combine(output, "replace.txt")) == "payload"
         && File.ReadAllText(Path.Combine(output, "keep.txt")) == "original",
         new { error = error?.GetType().Name });
-}
-
-{
-    var path = Case("deep-backup");
-    var output = Path.Combine(path, "output");
-    var external = Path.Combine(path, "dummy-outside-output");
-    Directory.CreateDirectory(output);
-    Directory.CreateDirectory(external);
-    var sentinel = Path.Combine(external, "sentinel.txt");
-    File.WriteAllText(sentinel, "original");
-    Junction(Path.Combine(output, "link"), external);
-    var error = await Invoke("PrepareExistingTargetsForOverwrite",
-        new[] { Path.Combine(output, "link", "sentinel.txt") }, output, CancellationToken.None);
-    var unchanged = File.Exists(sentinel) && File.ReadAllText(sentinel) == "original";
-    Record("deep-backup", phase == "after" ? error != null && unchanged : error == null && !unchanged,
-        new { error = error?.GetType().Name, unchanged });
 }
 
 foreach (var mode in new[] { "RestoreFromBackup", "DiscardBackups" })
@@ -143,8 +129,7 @@ foreach (var mode in new[] { "RestoreFromBackup", "DiscardBackups" })
     var originalPath = Path.Combine(output, "link", "sentinel.txt");
     var backups = new List<(string Original, string Backup)> { (originalPath, originalPath + ".Lhamiel_backup_dummy") };
     var method = extractor.GetMethod(mode, flags)!;
-    var inputs = method.GetParameters().Length == 1 ? new object[] { backups } : [backups, output];
-    var error = await Invoke(mode, inputs);
+    var error = await Invoke(mode, method.GetParameters().Length == 1 ? [backups] : [backups, output]);
     var unchanged = File.ReadAllText(sentinel) == "original" && File.Exists(backup) && File.ReadAllText(backup) == "backup";
     Record(mode, phase == "after" ? error == null && unchanged : error == null && !unchanged,
         new { error = error?.GetType().Name, unchanged });

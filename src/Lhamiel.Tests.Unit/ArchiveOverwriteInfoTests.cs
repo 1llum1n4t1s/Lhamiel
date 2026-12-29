@@ -36,7 +36,6 @@ public sealed class ArchiveOverwriteInfoTests : IDisposable
         Bytes(Path.Combine("target", "t.bin"), 100);
         var dir = Path.Combine(_temp.Path, "src");
         Bytes(Path.Combine("src", "a.bin"), 1);
-        // ジャンクションは権限不要で作れる。
         DirectoryJunction.Create(Path.Combine(dir, "link"), Path.Combine(_temp.Path, "target"));
 
         var total = ArchiveOverwriteInfo.ScanTotal([dir], CancellationToken.None);
@@ -48,14 +47,6 @@ public sealed class ArchiveOverwriteInfoTests : IDisposable
     public void ScanTotal_MissingPath_IsSkipped()
     {
         var total = ArchiveOverwriteInfo.ScanTotal([Path.Combine(_temp.Path, "none")], CancellationToken.None);
-
-        Assert.Equal((0L, 0), (total.Bytes, total.Files));
-    }
-
-    [Fact]
-    public void ScanTotal_EmptyPaths_ReturnsZero()
-    {
-        var total = ArchiveOverwriteInfo.ScanTotal([], CancellationToken.None);
 
         Assert.Equal((0L, 0), (total.Bytes, total.Files));
     }

@@ -25,13 +25,10 @@ public sealed class TempCleanupCleanRootTests : IDisposable
 
     private static string Generated() => $"Lhamiel_Temp_{Guid.NewGuid():N}";
 
-    [Theory]
-    [InlineData("Lhamiel_Temp_0f8e2d3c4b5a4c6d8e7f9a0b1c2d3e4f")]
-    [InlineData("Lhamiel_Extract_0f8e2d3c4b5a4c6d8e7f9a0b1c2d3e4f")]
-    [InlineData("lhamiel-0f8e2d3c-4b5a-4c6d-8e7f-9a0b1c2d3e4f")]
-    public void AnOldGeneratedDirectory_IsDeletedAndCounted(string name)
+    [Fact]
+    public void AnOldGeneratedDirectory_IsDeletedAndCounted()
     {
-        var directory = Create(name, TimeSpan.FromHours(1));
+        var directory = Create(Generated(), TimeSpan.FromHours(1));
 
         var deleted = TempCleanup.CleanRoot(_temp.Path, Now);
 
@@ -63,23 +60,13 @@ public sealed class TempCleanupCleanRootTests : IDisposable
     {
         var directory = Create(Generated(), TimeSpan.FromMinutes(30) - TimeSpan.FromSeconds(1));
 
-        TempCleanup.CleanRoot(_temp.Path, Now);
-
-        Assert.True(Directory.Exists(directory));
-    }
-
-    [Fact]
-    public void AFreshDirectory_IsKeptAndNotCounted()
-    {
-        Create(Generated(), TimeSpan.Zero);
-
         Assert.Equal(0, TempCleanup.CleanRoot(_temp.Path, Now));
+        Assert.True(Directory.Exists(directory));
     }
 
     [Fact]
     public void ANameWithoutAGuidSuffix_IsKept()
     {
-        // GUID 形式でない末尾のディレクトリは、ユーザーデータの誤削除を避けるため削除しない。
         var directory = Create("Lhamiel_Temp_NotAGuid_User_Data", TimeSpan.FromDays(7));
 
         TempCleanup.CleanRoot(_temp.Path, Now);

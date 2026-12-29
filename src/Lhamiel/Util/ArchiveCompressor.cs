@@ -56,18 +56,36 @@ public static class ArchiveCompressor
     public static string GetCompressedFileName(string sourcePath, string extension, string outputDirectory = "", bool outputToSameDirectory = false)
     {
         var directory = outputToSameDirectory
-            ? Path.GetDirectoryName(sourcePath) ?? ""
+            ? GetSourceDirectory(sourcePath)
             : outputDirectory;
 
         var trimmedPath = Path.TrimEndingDirectorySeparator(sourcePath);
-        var name = Path.GetFileName(trimmedPath);
-        // ドットで始まるフォルダ名（.cursor など）は GetFileNameWithoutExtension が空を返すため、
-        // ファイル（拡張子あり）の場合のみ拡張子を除去する
+        var name = Path.GetFileName(trimmedPath) is { Length: > 0 } leaf ? leaf : GetRootName(sourcePath);
         var fileName = Directory.Exists(sourcePath) ? name : (Path.GetFileNameWithoutExtension(trimmedPath) is { Length: > 0 } stem ? stem : name);
 
         var lowerExtension = extension.ToLowerInvariant();
 
         return Path.Combine(directory, $"{fileName}.{lowerExtension}");
+    }
+
+    /// <summary>「元と同じ場所」の出力先。ドライブや共有フォルダーの直下そのものなら、その中を返す。</summary>
+    internal static string GetSourceDirectory(string sourcePath)
+        => Path.GetDirectoryName(sourcePath) is { Length: > 0 } directory ? directory : Path.GetPathRoot(sourcePath) ?? "";
+
+    /// <summary>ルートを表す名前（<c>D:\</c> は <c>D</c>、<c>\\server\share</c> は <c>share</c>）。</summary>
+    private static string GetRootName(string sourcePath)
+        => (Path.GetPathRoot(sourcePath) ?? "").Split(['\\', '/', ':'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+
+    /// <summary>
+    /// アーカイブ内の相対パス。<paramref name="parentDir"/> が null（ルートをフォルダーごと格納する）なら、
+    /// ルートを表す名前のフォルダーに入れる。
+    /// </summary>
+    internal static string GetEntryRelativePath(string? parentDir, string sourcePath, string path)
+    {
+        if (parentDir is not null)
+            return Path.GetRelativePath(parentDir, path);
+        var relative = Path.GetRelativePath(sourcePath, path);
+        return relative == "." ? GetRootName(sourcePath) : Path.Combine(GetRootName(sourcePath), relative);
     }
 
     /// <summary>
@@ -102,14 +120,12 @@ public static class ArchiveCompressor
     /// LZH/TAR/GZ/BZ2/XZ では非 null を渡すと <see cref="InvalidOperationException"/> を投げる。</param>
     /// <param name="encryptFileNames">7z 形式でアーカイブ内ファイル名（ヘッダ）も暗号化するか（<c>-mhe=on</c> 相当）。
     /// ZIP では仕様上ヘッダ暗号化が存在しないので無視される。<paramref name="password"/> が null/空のときは無視される。</param>
-    /// <returns>アクセス不能でスキップしたファイル数。SevenZip 経路は <c>AccessException</c>、
+    /// <returns>アクセス不能または消失でスキップしたファイル数。SevenZip 経路は <c>AccessException</c> と追加時の不在、
     /// LZH 経路は UnLhaRe の項目別作成結果から集計する。パスワード保護圧縮で
     /// 「アーカイブに含まれず平文のまま残ったファイルがある」ことを呼び出し側が UI 警告
     /// できるようにする (codex P2 #3386876544)。</returns>
     public static async Task<int> CompressFilesAsync(IEnumerable<string> sourcePaths, string outputPath, Format format, IProgress<ProgressInfo>? progress = null, CancellationToken cancellationToken = default, List<(string fullPath, string relativePath)>? resolvedFiles = null, Settings? settingsOverride = null, string? password = null, bool encryptFileNames = true)
     {
-        // 直接呼び出しの LHA/LZH は UnLhaRe と同じ no-clobber 契約を保つ。
-        // UI の承認済み上書きは Processor が Core とバックアップ復元を所有する。
         if (format == Format.Lzh && (File.Exists(outputPath) || Directory.Exists(outputPath)))
             throw new Kagayoi.UnLhaRe.ArchiveNativeException(1, Kagayoi.UnLhaRe.ArchiveErrorKind.Exists,
                 $"destination already exists: {outputPath}");
@@ -125,7 +141,6 @@ public static class ArchiveCompressor
             catch (IOException ex) when (format == Format.Lzh &&
                 ((ex.HResult & 0xffff) is 80 or 183 || File.Exists(plan.FinalPath) || Directory.Exists(plan.FinalPath)))
             {
-                // staging 保存中に他プロセスが final を作成した場合も同じ分類で拒否する。
                 throw new Kagayoi.UnLhaRe.ArchiveNativeException(1, Kagayoi.UnLhaRe.ArchiveErrorKind.Exists,
                     $"destination already exists: {plan.FinalPath}");
             }
@@ -134,7 +149,6 @@ public static class ArchiveCompressor
         finally { plan.Cleanup(); }
     }
 
-    // 呼び出し元が登録済みの staging と出力確定を所有する経路。
     internal static async Task<int> CompressFilesCoreAsync(IEnumerable<string> sourcePaths, string outputPath, Format format, IProgress<ProgressInfo>? progress = null, CancellationToken cancellationToken = default, List<(string fullPath, string relativePath)>? resolvedFiles = null, Settings? settingsOverride = null, string? password = null, bool encryptFileNames = true)
     {
         var sourceList = sourcePaths.ToList();
@@ -143,32 +157,20 @@ public static class ArchiveCompressor
             throw new ArgumentException(App.Text("Error.NoFilesToCompress"));
         }
 
-        // LHA/LZH にはパスワード保護形式が存在しない。UI/ArchiveProcessor は通常 password を
-        // 解決しないが、直接呼び出し等で平文が渡された場合は暗号化されたと誤認させず明示拒否する。
         if (format == Format.Lzh && !string.IsNullOrEmpty(password))
             throw new InvalidOperationException(App.Text("Error.PasswordNotSupportedByFormat", "LZH"));
 
-        // パスワード平文がログに偶発的に混入するのを防ぐ defense-in-depth。
-        // ライブラリ例外の ex.Message に password が含まれるケースなどを想定。
-        // password が null/空のときは no-op。
         using var passwordRedactionScope = Logger.RegisterRedactionToken(password);
 
-        // 出力ディレクトリを作成
         var outputDir = Path.GetDirectoryName(outputPath);
         if (!string.IsNullOrEmpty(outputDir) && !Directory.Exists(outputDir))
         {
             Directory.CreateDirectory(outputDir);
         }
 
-        // 設定スナップショットを取得（race を避けるため処理開始時点で1回だけ）
         var settings = settingsOverride ?? SettingsManager.Instance.CreateSnapshot();
-        // 未解決リストをスキャンする場合だけ .lhaignore（gitignore 互換）を読み直す。
-        // RespectNestedGitignore=true なら各サブツリーで優先候補から選んだ除外ルールファイルも
-        // layered matcher として合成する。
         string[] lhaignoreLines = [];
         var ignoreMatcher = GitignoreMatcher.Empty;
-        // 自前でスキャンした場合に列挙できなかったフォルダー数。アクセス不能スキップ数（戻り値）へ合算する。
-        // resolvedFiles が渡された経路では、スキャンした呼び出し元（ArchiveProcessor）が自分で合算する。
         var scanFailures = new ScanFailureCounter();
         if (resolvedFiles is null)
         {
@@ -177,16 +179,12 @@ public static class ArchiveCompressor
         }
 
         var outputCreated = false;
-        // アクセス不能でスキップしたファイル数 (戻り値)。Task.Run ラムダ内で加算するため
-        // メソッドスコープで宣言する (codex P2 #3386876544)。
         var inaccessibleSkipped = 0;
-        // 空ディレクトリエントリ用の空マーカーディレクトリ（遅延作成）。後段 finally で必ず掃除する。
         string? emptyDirMarker = null;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // 解決済みリストが渡された場合はそのまま使用、なければスキャン
             if (resolvedFiles is null)
                 progress?.Report(new ProgressInfo(App.Text("Progress.ScanningFiles", 0)));
             var filesToCompress = resolvedFiles ?? await ScanSourceFiles(
@@ -206,8 +204,6 @@ public static class ArchiveCompressor
 
             if (format == Format.Lzh)
             {
-                // UnLhaRe は内部一時ファイルを no-clobber で原子的に確定し、失敗時の掃除も担う。
-                // 共通 catch に既存出力を部分ファイルとして削除させないため outputCreated は false のままにする。
                 inaccessibleSkipped = await CompressLzhAsync(
                     filesToCompress,
                     outputPath,
@@ -219,35 +215,20 @@ public static class ArchiveCompressor
                 return inaccessibleSkipped;
             }
 
-            // 圧縮処理を開始（ロック中ファイルはライブラリ側で自動的に一時コピーされる）
             progress?.Report(new ProgressInfo(0, App.Text("Compressor.Processing")));
 
-            // 圧縮を実行（IProgress<Report>で詳細な進捗を取得）
             Logger.Log("圧縮処理を開始します");
 
             try
             {
-                // ネイティブ 7z.dll 直列化ゲート: ライブラリ (1llum1n4t1s.Sevenzip) の共有シングルトン
-                // SevenZipLibrary は ArchiveWriter の並行動作をサポートしないため、writer の
-                // 生成 → Add → Save → Dispose 全体を 1 スロットに直列化する（バッチ圧縮の
-                // IoBoundParallelism 並列実行時もネイティブ接触が重ならないよう保証）。
                 using var nativeGate = await NativeArchiveGate.EnterAsync(cancellationToken);
 
-                // 重い処理全体を Task.Run で実行
                 await Task.Run(() =>
                 {
-                    // ネイティブ側（7z.dll）との連携を確実に保護するため
-                    // 全ての主要オブジェクトを Task.Run の内部スコープで管理する
                     using var writer = CreateArchiveWriter(format, settings, password, encryptFileNames);
 
-                    // ファイルとディレクトリを圧縮アーカイブに追加
-                    // スキャン後にファイルが削除されている場合はスキップする
                     var addedCount = 0;
-                    // 走査で列挙できなかったフォルダーも「アクセス不能でスキップ」に含める（部分アーカイブの通知用）。
                     inaccessibleSkipped = scanFailures.Count;
-                    // 準備フェーズの経過表示: writer.Add は 1 ファイルずつ開いて読み取り可否を
-                    // 検査するため、数十万ファイル規模では分単位かかる (実測: 528k ファイルで
-                    // 93 秒)。無報告だと 0% のまま凍って見えるので、件数ベースの経過を流す。
                     var processedCount = 0;
                     var lastPrepareReportTick = 0L;
                     foreach (var (fullPath, relativePath) in filesToCompress)
@@ -263,17 +244,7 @@ public static class ArchiveCompressor
                         }
                         if (relativePath.EndsWith('/'))
                         {
-                            // 空ディレクトリエントリ: 実ディレクトリを writer.Add(realDir, "rel/") で渡すと
-                            // ライブラリの AddRecursive が realDir を再走査し、スキャンで除外したはず
-                            // （隠し/システム属性・.lhaignore 該当）のファイルを復活させてしまう
-                            // （中身ゼロ判定のディレクトリでも実体には除外ファイルが残るため）。
-                            // 空のマーカーディレクトリを src に渡すと再走査しても中身が無いので、
-                            // 意図したディレクトリエントリだけがアーカイブに追加される。
-                            emptyDirMarker ??= CreateEmptyDirectoryMarker();
-                            // マーカーは 1 個を使い回すが、ライブラリは Add 時点でメタデータを
-                            // スナップショットする (RawEntity → Entity ctor)。Add 直前に元ディレクトリの
-                            // タイムスタンプをコピーすれば、ディレクトリごとの値がアーカイブに保存される
-                            // (コピーしないと空ディレクトリの更新日時が圧縮実行時刻になる)。
+                            emptyDirMarker ??= CreateEmptyDirectoryMarker(outputPath);
                             TryCopyDirectoryTimestamps(fullPath, emptyDirMarker);
                             writer.Add(emptyDirMarker, relativePath);
                             addedCount++;
@@ -281,6 +252,7 @@ public static class ArchiveCompressor
                         }
                         if (!File.Exists(fullPath))
                         {
+                            inaccessibleSkipped++;
                             Logger.Log($"ファイルが見つかりません（スキップ）: {fullPath}");
                             continue;
                         }
@@ -291,11 +263,6 @@ public static class ArchiveCompressor
                         }
                         catch (AccessException ex)
                         {
-                            // ライブラリ (1llum1n4t1s.Sevenzip) の ArchiveWriter.AddItem は
-                            // FileShare.Read → FileShare.ReadWrite|Delete の 2 段階で読み取り試行し、
-                            // 両方失敗すると AccessException を投げる。Visual Studio の .vsidx 等
-                            // FileShare.None で握られたファイルはここに該当する。
-                            // 1 ファイルアクセス不能で圧縮全体を死なせず、ログに残してスキップ続行する。
                             inaccessibleSkipped++;
                             Logger.Log(
                                 $"ファイルにアクセスできません（スキップ）: {fullPath} - {ex.Message}",
@@ -309,26 +276,13 @@ public static class ArchiveCompressor
                             LogLevel.Warning);
                     }
 
-                    // 空アーカイブ生成防止 (codex P1 / CodeRabbit #3381138394): 1 件もエントリを追加
-                    // できなければ fail-fast。スキャン 0 件 / 除外フィルタで全件落ち / 全件アクセス不能、
-                    // どの経路でも「中身ゼロの (暗号化された) アーカイブだけが残る」のは仕様違反。
                     if (addedCount == 0)
                     {
                         throw new InvalidOperationException(App.Text("Error.AllSourcesInaccessible"));
                     }
 
-                    // 進捗スロットリング（UIスレッド負荷軽減用）
                     var throttler = new ProgressThrottler();
 
-                    // 進捗報告オブジェクトを生成。
-                    // ・Prepare 状態 (7z.dll が Save 冒頭で全エントリを列挙するフェーズ) はバイト
-                    //   進捗が動かないため、件数ベースの準備表示を続ける (ライブラリ側に時間
-                    //   スロットルが無く数十万件が素通しで届くので、ここで 200ms に間引く)。
-                    // ・100% 到達後〜Save 完了/Dispose までは「仕上げ処理中」(マーキー) に切替える。
-                    //   ZIP のセントラルディレクトリ書き出し・数十万入力ストリームの一括 close など
-                    //   バイト進捗に乗らない後処理があり、100% のまま固まって見えるため。
-                    // ・pct==0 は ProgressThrottler の boundary 扱いで素通りするため 1 回に抑える
-                    //   (数十万ファイル規模では pct=0 のコールバックが数千回連続する)。
                     var dataStarted = false;
                     var zeroReported = false;
                     var finalizing = false;
@@ -363,36 +317,21 @@ public static class ArchiveCompressor
                             progress?.Report(new ProgressInfo(percentage, ""));
                     }, cancellationToken);
 
-                    // outputCreated を writer.Save の直前にセットする (Codex P2 指摘対応)。
-                    // writer.Save が outputPath を実際に開く / 上書きを開始するのはここから。
-                    // Save 前 (CreateArchiveWriter / writer.Add 等) で例外が出た場合、outputPath
-                    // はまだ書かれていないため、既存アーカイブを上書き対象として指定していた
-                    // ケースで誤ってユーザーの有効ファイルを削除しないようにする。
                     outputCreated = true;
 
-                    // ネイティブメソッドの呼び出し
                     writer.Save(outputPath, reportProgress);
 
-                    // キャンセルされていたらここで一度だけスロー（コールバック内ではスローしない）
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    // 仕上げ表示をここでも保証する (進捗が 100% に到達しないまま Save が返る
-                    // ケース: スキャン後のファイル縮小・スキップ等)。この直後に writer の
-                    // Dispose (全入力ストリームの一括 close) が走り、数十万ファイル規模では
-                    // バイト進捗に乗らない時間がかかるため、マーキー表示のまま覆う。
                     if (!finalizing)
                     {
                         finalizing = true;
                         progress?.Report(new ProgressInfo(App.Text("Progress.Finalizing")));
                     }
 
-                    // 全てのオブジェクトの生存を、ネイティブ処理完了直後に明示的に保証する
-                    // これにより、JIT最適化による早期解放（およびそれに伴うアクセス違反）を防ぐ
                     NativeInteropHelper.KeepAliveCallbacks(writer, reportProgress, progress);
                 }, cancellationToken);
 
-                // Terminate で 100% を保証（Ice アプリケーションの実装パターンに準拠）。
-                // writer の Dispose (一括 close) 完了後に確定 100% へ戻してから完了処理に進む。
                 progress?.Report(new ProgressInfo(100, ""));
             }
             catch (Exception ex)
@@ -406,37 +345,24 @@ public static class ArchiveCompressor
         }
         catch (OperationCanceledException oce) when (!cancellationToken.IsCancellationRequested && oce.InnerException is not null)
         {
-            // ユーザー主導でないキャンセル。ライブラリ (1llum1n4t1s.Sevenzip 1.0.73) には
-            // I/O 失敗 (ディスク満杯・デバイス切断等) を OperationCanceledException で包んで返す
-            // 経路があり、これをキャンセル扱いすると本当の失敗が握り潰される。内側の実例外を
-            // 昇格させてエラーとして処理する（修正済みライブラリでは SevenZipException で返るため
-            // この経路には入らない）。
             Logger.Log($"非キャンセル要因の中断を検出、内部例外へ昇格: {oce.InnerException.Message}");
             TryDeletePartialOutput(outputPath, outputCreated, "圧縮エラー");
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(oce.InnerException);
-            // 上の Throw が常に送出するため到達しないが、Task<int> 化に伴い
-            // コンパイラの全経路 return/throw 要求 (CS0161) を満たすために明示する。
             throw;
         }
         catch (OperationCanceledException)
         {
-            // キャンセル時: 書きかけの出力ファイルを掃除する。
             TryDeletePartialOutput(outputPath, outputCreated, "キャンセル");
             throw;
         }
         catch (Exception ex)
         {
-            // 異常終了時 (SevenZipException, IOException, USB 切断による ERROR_DEV_NOT_EXIST など):
-            // writer.Save の途中で例外が出た場合、書きかけの 7z/zip ファイルが Next Header (中央
-            // ディレクトリ) 欠損の破損状態で残る。これを掃除してユーザーに「壊れた成果物」を
-            // 渡さないようにする。削除自体が device error で失敗することもあるが best-effort で良い。
             Logger.Log($"圧縮でエラーが発生しました: {ex.Message}");
             TryDeletePartialOutput(outputPath, outputCreated, "圧縮エラー");
             throw;
         }
         finally
         {
-            // 空ディレクトリマーカーを掃除する（best-effort）。成功・失敗・キャンセルいずれでも実行。
             if (emptyDirMarker is not null)
                 FileOperations.CleanupTemporaryPath(emptyDirMarker, m => Logger.Log(m, LogLevel.Warning));
         }
@@ -456,8 +382,6 @@ public static class ArchiveCompressor
         foreach (var (fullPath, relativePath) in filesToCompress)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // ScanSourceFiles は Windows の区切り文字を返すが、LHA ヘッダー名は
-            // UnLhaRe の契約どおり '/' へ正規化する。7-Zip 経路の名前は変更しない。
             var archiveName = relativePath.Replace('\\', '/');
             entries.Add(new LzhArchiveSourceEntry(fullPath, archiveName));
         }
@@ -480,8 +404,6 @@ public static class ArchiveCompressor
                 nativeProgress,
                 cancellationToken),
             cancellationToken).ConfigureAwait(false);
-        // Create が返った時点で原子的な出力確定まで完了している。ここで改めて token を確認すると、
-        // 完了直後のキャンセルを「失敗」に変換して有効な出力を取り残すため、成功として扱う。
         progress?.Report(new ProgressInfo(100, ""));
         var skippedEntries = report.Entries
             .Where(static entry => entry.Status == LzhArchiveCreateEntryStatus.Skipped)
@@ -540,7 +462,6 @@ public static class ArchiveCompressor
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
             {
-                // 作成時に読み取れない入力はUnLhaReが項目別結果として返し、残りを続行する。
             }
         }
     }
@@ -570,14 +491,18 @@ public static class ArchiveCompressor
     }
 
     /// <summary>
-    /// 空ディレクトリエントリ追加用の「空のマーカーディレクトリ」を %TEMP% に作成して返す。
+    /// 空ディレクトリエントリ追加用の「空のマーカーディレクトリ」を作成して返す。
+    /// 出力先が追跡対象の staging なら、強制終了で残っても一緒に掃除されるようその中に作り、それ以外は %TEMP% に作る。
     /// 中身が常に空であることが重要（<see cref="ArchiveWriter.Add(string, string)"/> に渡すと
     /// ライブラリが src を再走査するため、実ディレクトリではなく空マーカーを使うことで
     /// 除外済みファイルの混入を防ぐ）。
     /// </summary>
-    private static string CreateEmptyDirectoryMarker()
+    internal static string CreateEmptyDirectoryMarker(string outputPath)
     {
-        var dir = Path.Combine(Path.GetTempPath(), $"Lhamiel_emptydir_{Guid.NewGuid():N}");
+        var parent = Path.GetDirectoryName(outputPath);
+        var root = parent is not null && TempCleanup.IsLhamielAutoGenerated(Path.GetFileName(parent))
+            ? parent : Path.GetTempPath();
+        var dir = Path.Combine(root, $"Lhamiel_emptydir_{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         return dir;
     }
@@ -638,7 +563,6 @@ public static class ArchiveCompressor
         ScanFailureCounter? scanFailures = null)
     {
         var filesToCompress = new List<(string fullPath, string relativePath)>();
-        // 除外されたエントリや空フォルダーも確認件数に含め、ファイルが見つからない間も通知する。
         var lastScanReportTick = 0L;
         long inspectedCount = 0;
         void ReportScanProgress(bool inspected)
@@ -661,16 +585,6 @@ public static class ArchiveCompressor
         var normalizedIgnoreNames = Settings.TryNormalizeSourceIgnoreFileNames(
             sourceIgnoreFileNames ?? Settings.CreateDefaultSourceIgnoreFileNames(), out var names)
             ? names : Settings.CreateDefaultSourceIgnoreFileNames();
-        // ディレクトリ走査の起点となる matcher。
-        // 呼び出し元（ArchiveCompressor / ArchiveProcessor）は matcher を globalIgnoreLines（.lhaignore の行）から
-        // Compile して渡すため、旧実装の CompileLayered(matcher, [("", globalIgnoreLines)]) は同じ "" スコープの
-        // 規則を 2 層積み、全エントリで同一規則を二重評価していた。gitignore は「最後に一致した規則が勝つ」ので、
-        // 同じ規則列を 2 回並べても判定結果は 1 回分と変わらない（2 周目の最後の一致 = 1 周目の最後の一致）。
-        // そこで globalIgnoreLines があるときは lines だけから 1 層を作り、二重に積まない。
-        // 単一ファイル判定（下の ShouldExcludeFile(sourcePath, matcher, ...)）は従来どおり matcher を使い、
-        // respectNestedGitignore=false の経路も従来どおり matcher をそのまま使う。
-        // globalIgnoreLines が null/空のとき（テスト等で matcher だけ渡す経路）は matcher を起点にして
-        // global ルールを落とさない（Codex P2 #3305241279 の回帰防止）。
         var baseMatcher = respectNestedGitignore && globalIgnoreLines is { Count: > 0 }
             ? GitignoreMatcher.Compile(globalIgnoreLines)
             : matcher;
@@ -679,7 +593,6 @@ public static class ArchiveCompressor
         {
             var outputIdentity = OutputPathIdentity.CreateResolver(sourceList);
             using var scan = CompressionOutputRegistry.BeginScan(cancellationToken);
-            // 明示的に選ばれた単一ファイルは、既存アーカイブも含め入力として尊重する。
             var explicitFiles = new HashSet<string>(sourceList.Where(File.Exists).Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase);
             foreach (var sourcePath in sourceList)
             {
@@ -687,7 +600,6 @@ public static class ArchiveCompressor
 
                 if (File.Exists(sourcePath))
                 {
-                    // 単一ファイル: ファイル名のみで判定（ソースルートが無いため）
                     if (!ShouldExcludeFile(sourcePath, matcher, rootDir: null, isDirectory: false))
                     {
                         filesToCompress.Add((sourcePath, NormalizeNfc(Path.GetFileName(sourcePath), normalizeUnicode)));
@@ -697,18 +609,15 @@ public static class ArchiveCompressor
                 {
                     Logger.Log($"ディレクトリをスキャン中: {sourcePath}");
 
-                    // Flat は空ディレクトリを出力しないため、訪問・祖先の記録を作らない。
                     var directories = dirMode == DirectoryStructureMode.Flat ? null : new List<string>();
-                    // このルート配下で列挙できなかったフォルダーの記録（ルート自体の失敗も区別する）。
                     var enumerationFailures = new DirectoryEnumerationFailures();
                     var files = EnumerateSourceFiles(sourcePath, baseMatcher, includeHiddenAndSystemEntries,
                         respectNestedGitignore, normalizedIgnoreNames, directories, ReportScanProgress, scan.Initial, outputIdentity,
                         enumerationFailures);
                     var parentDir = dirMode == DirectoryStructureMode.IncludeRoot
-                        ? (Path.GetDirectoryName(sourcePath) ?? "")
+                        ? Path.GetDirectoryName(sourcePath)
                         : sourcePath;
 
-                    // ファイルが存在するディレクトリを記録（空ディレクトリ検出用）
                     var directoriesWithFiles = directories is null
                         ? null : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -720,13 +629,10 @@ public static class ArchiveCompressor
                         var relativePath = NormalizeNfc(
                             dirMode == DirectoryStructureMode.Flat
                                 ? Path.GetFileName(file)
-                                : Path.GetRelativePath(parentDir, file),
+                                : GetEntryRelativePath(parentDir, sourcePath, file),
                             normalizeUnicode);
                         filesToCompress.Add((file, relativePath));
 
-                        // このファイルの全祖先ディレクトリを記録。
-                        // 既に登録済みの祖先に到達したら break（他のファイルで登録済みの場合は上位まで登録済み）。
-                        // これにより O(N × D) から平均 O(N) に近づく。
                         if (directoriesWithFiles is not null)
                         {
                             var fileDir = Path.GetDirectoryName(file);
@@ -740,10 +646,6 @@ public static class ArchiveCompressor
                         fileCount++;
                     }
 
-                    // 列挙できなかったフォルダーは「中身が不明」であって空ではない。親の列挙時に directories へ
-                    // 登録済みなので、そのままだと下の空ディレクトリ収集で "denied/" や祖先が空フォルダー
-                    // エントリとして出力され、中身ゼロのはずの入力からアーカイブが公開されてしまう。
-                    // ファイルと同じ要領で自身と祖先を「中身あり」として記録し、空フォルダー扱いから外す。
                     if (directoriesWithFiles is not null)
                     {
                         foreach (var failedDir in enumerationFailures.Paths)
@@ -757,7 +659,6 @@ public static class ArchiveCompressor
                         }
                     }
 
-                    // Flatモードでなければ空ディレクトリを収集してエントリに追加
                     var emptyDirCount = 0;
                     if (directories is not null && directoriesWithFiles is not null)
                     {
@@ -765,7 +666,7 @@ public static class ArchiveCompressor
                         {
                             ReportScanProgress(false);
                             if (directoriesWithFiles.Contains(emptyDir)) continue;
-                            var relativePath = NormalizeNfc(Path.GetRelativePath(parentDir, emptyDir), normalizeUnicode);
+                            var relativePath = NormalizeNfc(GetEntryRelativePath(parentDir, sourcePath, emptyDir), normalizeUnicode);
                             filesToCompress.Add((emptyDir, relativePath + "/"));
                             emptyDirCount++;
                         }
@@ -774,29 +675,18 @@ public static class ArchiveCompressor
                             Logger.Log($"空ディレクトリ: {emptyDirCount}個を追加");
                     }
 
-                    // codex P2 #3384620482: 空ディレクトリそのものをドロップした場合 (files=0 かつ
-                    // 子の空ディレクトリも 0)、directories は root 自身を含まないため
-                    // エントリが 1 件も残らず、addedCount==0 guard が「全ソースアクセス不能」という
-                    // 誤ったエラーで中止してしまう。IncludeRoot モードでは root 自身を
-                    // 空ディレクトリエントリとして追加し、「空フォルダを圧縮」を有効な操作として
-                    // 成立させる (空フォルダ 1 個入りのアーカイブ)。
-                    // ExcludeRoot/Flat では root の相対パスが "." になり意味のあるエントリを
-                    // 表現できないため追加しない (本当に中身ゼロなら従来通り guard が中止する)。
-                    // ただしルートや配下のフォルダーを列挙できなかった場合（アクセス拒否等）は「空フォルダー」
-                    // ではなく中身が不明なので追加しない。追加すると addedCount==0 ガードを通過して、
-                    // 全入力がアクセス不能なのに空フォルダーだけのアーカイブが公開されてしまう。
                     if (scanFailures is not null)
                         scanFailures.Count += enumerationFailures.Count;
                     if (enumerationFailures.Count > 0)
                     {
                         Logger.Log(
-                            $"列挙できなかったフォルダー: {enumerationFailures.Count}個（スキップ数に合算します）: {sourcePath}",
+                            $"列挙・判定できなかった項目: {enumerationFailures.Count}個（スキップ数に合算します）: {sourcePath}",
                             LogLevel.Warning);
                     }
                     if (fileCount == 0 && emptyDirCount == 0 && dirMode == DirectoryStructureMode.IncludeRoot
                         && enumerationFailures.Count == 0)
                     {
-                        var rootRelative = NormalizeNfc(Path.GetRelativePath(parentDir, sourcePath), normalizeUnicode);
+                        var rootRelative = NormalizeNfc(GetEntryRelativePath(parentDir, sourcePath, sourcePath), normalizeUnicode);
                         filesToCompress.Add((sourcePath, rootRelative + "/"));
                         Logger.Log($"空ディレクトリをルートエントリとして追加: {sourcePath}");
                     }
@@ -809,17 +699,9 @@ public static class ArchiveCompressor
                 }
             }
 
-            // 同一 (fullPath, relativePath) の重複を最終的に排除する。
-            // 呼び出し側が同じパスを複数回渡した場合（CLI で重複引数、複数選択時の
-            // 偶発的重複など）や、sourceList に祖先と子孫が同時に含まれて走査で重複した
-            // ケースに備える。DetectConflicts は「異なる fullPath が同じ relativePath に
-            // 衝突するか」で判定するため、同一 fullPath 重複は衝突検出で素通しされてしまい、
-            // このステップで除去しないと ArchiveWriter が同名エントリを重複追加してしまう。
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new ProgressInfo(App.Text("Progress.ScanningFiles", inspectedCount)));
             cancellationToken.ThrowIfCancellationRequested();
-            // 走査途中で開始・完了した別 worker の出力も、確定済みの一覧から除外する。
-            // 履歴はこの走査の終了まで保持されるので、完了済み出力の混入競合も防ぐ。
             var exclusions = scan.Finish();
             filesToCompress.RemoveAll(entry => !explicitFiles.Contains(Path.GetFullPath(entry.fullPath)) && exclusions.Contains(outputIdentity.GetKey(entry.fullPath)));
             return DeduplicateByIdentity(filesToCompress);
@@ -843,15 +725,18 @@ public static class ArchiveCompressor
         return null;
     }
 
-    private static string[]? TryReadIgnoreFileLines(string path)
+    /// <summary>
+    /// 除外ルールファイルを読む。無ければ null。読めないまま続けると除外したはずのファイルが
+    /// アーカイブに入るため、再試行しても読めなければ例外で圧縮を中止する。
+    /// </summary>
+    private static string[]? ReadIgnoreFileLines(string path)
     {
         try
         {
-            return File.ReadAllLines(path);
+            return LockedFileRetryPolicy.Execute(() => File.ReadAllLines(path), path);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            Logger.Log($"除外ルールファイルの読み込みに失敗しました: {path}, {ex.Message}", LogLevel.Warning);
             return null;
         }
     }
@@ -920,8 +805,6 @@ public static class ArchiveCompressor
     /// </remarks>
     public static List<Models.FileConflictGroup> DetectConflicts(List<(string fullPath, string relativePath)> files)
     {
-        // 同一 fullPath の FileInfo を 1 回だけ生成してキャッシュする（衝突グループ内の stat 多発を回避）。
-        // キーは fullPath なので PathComparer を使って OS のファイルシステム semantics に合わせる。
         var fileInfoCache = new Dictionary<string, (long length, DateTime lastWrite)>(PathComparer);
         (long length, DateTime lastWrite) GetInfo(string fullPath)
         {
@@ -934,14 +817,6 @@ public static class ArchiveCompressor
             return value;
         }
 
-        // 衝突判定は「同じ relativePath に対して 2 つ以上の異なる fullPath が存在する」場合のみ。
-        // 同一 fullPath が重複しているだけのケース（呼び出し側の不注意な重複入力等）は
-        // 衝突扱いせず、代表 1 件だけ残すのが期待挙動。
-        // ScanSourceFiles 側で fullPath は既に絶対パス化されているため、ここでの
-        // Path.GetFullPath 再正規化は不要（大量ファイル時のオーバーヘッド回避）。
-        // 相対パス（アーカイブ内パス）は ZIP/7z 仕様に合わせて OrdinalIgnoreCase、
-        // fullPath（実 FS パス）は OS 依存の PathComparer を使うことで、case-sensitive FS
-        // 上の `A.txt` と `a.txt` を正しく別ファイルとして扱う。
         var groups = files
             .GroupBy(f => f.relativePath, StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Count() > 1 && g
@@ -976,13 +851,6 @@ public static class ArchiveCompressor
     /// <exception cref="InvalidOperationException">LZH/TAR/GZ/BZ2/XZ で <paramref name="password"/> を指定した場合（これらの形式は暗号化非対応）。</exception>
     private static ArchiveWriter CreateArchiveWriter(Format format, Settings settings, string? password = null, bool encryptFileNames = true, int maxThreads = -1)
     {
-        // スレッド数を [1, 論理プロセッサ数] に丸める。
-        // ・maxThreads が未指定/0以下のときは論理プロセッサ数を既定とする。
-        // ・将来 maxThreads を設定値から渡す場合でも、コア数を超える oversubscribe や
-        //   0/負値（ライブラリ側 CompressionOption.Validate が ArgumentOutOfRangeException を
-        //   投げる）が 7z.dll に届かないようにする。
-        // ・7z (LZMA2) の実効並列度とメモリ使用量はメソッド毎に 7z.dll 側で内部制限されるため、
-        //   ここでは論理コア数を上限とするに留め、実機での圧縮性能は据え置く。
         var threadCount = Math.Clamp(
             maxThreads > 0 ? maxThreads : Environment.ProcessorCount,
             1,
@@ -990,13 +858,8 @@ public static class ArchiveCompressor
 
         var hasPassword = !string.IsNullOrEmpty(password);
 
-        // 形式に応じたオプションを設定
         if (format == Format.SevenZip)
         {
-            // 7z形式: LZMA2 + スレッド数制御
-            // パスワード指定時は AES-256 が 7z 仕様上の唯一の選択肢（ライブラリの SevenZipOptionSetter は
-            // em プロパティを送らないが、7z.dll が body 暗号化に AES-256 を強制する）。
-            // ヘッダ暗号化（ファイル名も暗号化）は CustomParameters の "he"="on" で有効化する。
             var customParameters = new Dictionary<string, string>();
             if (hasPassword && encryptFileNames)
                 customParameters["he"] = "on";
@@ -1013,19 +876,9 @@ public static class ArchiveCompressor
         }
         if (format == Format.Zip)
         {
-            // 同梱 7-Zip 26.00 は ZIP 作成時に非 ASCII パスワードを E_INVALIDARG で拒否する
-            // (upstream regression、ライブラリ CLAUDE.md の既知問題。7z は非 ASCII でも正常動作)。
-            // ネイティブまで届くと不透明な SevenZipException になるため、ここで fail-fast して
-            // 具体的なメッセージを返す。通常は TryResolveCompressionPasswordAsync 側の検証 +
-            // 再プロンプトで止まるので、ここはバッチ override 等で検証を迂回した場合の防御線。
             if (hasPassword && ContainsNonAscii(password!))
                 throw new InvalidOperationException(App.Text("Error.ZipPasswordAsciiOnly"));
 
-            // ZIP形式: UTF-8エンコーディング
-            // ⚠️ パスワード指定時は **必ず** EncryptionMethod=Aes256 を明示する。
-            // ライブラリの ZipOptionSetter は EncryptionMethod=Default のとき em プロパティを送らず、
-            // 7z.dll のデフォルトである **ZipCrypto (脆弱な旧式)** に fallback してしまう。
-            // Lhamiel はセキュリティ要件として AES-256 (WinZip AE-2) を強制する。
             var options = new CompressionOption
             {
                 CompressionLevel = (CompressionLevel)settings.ZipCompressionLevel,
@@ -1035,15 +888,11 @@ public static class ArchiveCompressor
                 Password = hasPassword ? password! : string.Empty,
                 EncryptionMethod = hasPassword ? EncryptionMethod.Aes256 : EncryptionMethod.Default
             };
-            // 二重防御: ZipCrypto 落ちを構造的に防ぐ assert。
-            // 上の三項演算子が壊れた場合（将来の改修ミス等）に気付けるよう、ここでも検査する。
             if (hasPassword && options.EncryptionMethod != EncryptionMethod.Aes256)
                 throw new InvalidOperationException("ZIP encryption must be AES-256 (defense-in-depth check).");
             return new ArchiveWriter(format, options);
         }
 
-        // TAR/GZ/BZ2/XZ など暗号化非対応形式: password 指定があれば fail-fast する
-        // （ライブラリの CompressionOption.Validate も投げるが、こちらでガードして UI ガード漏れを検知）。
         if (hasPassword)
             throw new InvalidOperationException(App.Text("Error.PasswordNotSupportedByFormat", format.ToString()));
         return new ArchiveWriter(format);
@@ -1092,10 +941,6 @@ public static class ArchiveCompressor
         bool singleFileMode;
         if (rootDir is null)
         {
-            // 単一ファイル: パス全体を / 区切りに正規化して渡す。
-            // ファイル名だけでは "node_modules/a.js" のようなパスで `node_modules/` ルールが効かないため、
-            // 親セグメントも照合できるよう IsExcluded 側でディレクトリ限定ルールが親ディレクトリ部にも適用される。
-            // ルート相対のアンカードパターン（"/build" 等）は singleFileMode=true でスキップする。
             relative = GitignoreMatcher.NormalizePath(path).TrimStart('/');
             if (string.IsNullOrEmpty(relative))
                 return false;
@@ -1121,7 +966,6 @@ public static class ArchiveCompressor
     /// </summary>
     internal static (string stem, string extension) SplitStemAndExtension(string fileName)
     {
-        // 既知の複合拡張子パターン（ArchiveFormatConstants で一元管理）
         foreach (var compoundExt in ArchiveFormatConstants.CompoundTarExtensions)
         {
             if (fileName.EndsWith(compoundExt, StringComparison.OrdinalIgnoreCase) && fileName.Length > compoundExt.Length)
@@ -1130,7 +974,6 @@ public static class ArchiveCompressor
             }
         }
 
-        // 通常の拡張子分割
         var ext = Path.GetExtension(fileName);
         var stem = ext.Length > 0 ? fileName[..^ext.Length] : fileName;
         return (stem, ext);
@@ -1160,9 +1003,8 @@ public static class ArchiveCompressor
                 var selection = FindFirstSourceIgnoreFile(frame.path, sourceIgnoreFileNames, priority);
                 if (selection is { } selected)
                 {
-                    // 空ファイル・読込失敗でも候補順位は引き継ぎ、下位候補へ戻らない。
                     priority = selected.candidateIndex;
-                    var lines = TryReadIgnoreFileLines(selected.path);
+                    var lines = ReadIgnoreFileLines(selected.path);
                     if (lines is { Length: > 0 })
                     {
                         var relativeDir = Path.GetRelativePath(root, frame.path);
@@ -1172,13 +1014,12 @@ public static class ArchiveCompressor
                 }
             }
 
-            // ToArray による全件確定を避け、列挙中も進捗通知とキャンセル確認を続ける。
-            IEnumerator<(string Path, bool IsDirectory)> enumerator;
+            IEnumerator<(string Path, bool IsDirectory, bool IsReparsePoint)> enumerator;
             try
             {
-                // FileSystemInfo を生成せず、相対入力でも従来の FullName と同じ絶対パスを返す。
-                enumerator = new FileSystemEnumerable<(string Path, bool IsDirectory)>(frame.path,
-                    static (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.IsDirectory), enumOpts).GetEnumerator();
+                enumerator = new FileSystemEnumerable<(string Path, bool IsDirectory, bool IsReparsePoint)>(frame.path,
+                    static (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.IsDirectory,
+                        (entry.Attributes & FileAttributes.ReparsePoint) != 0), enumOpts).GetEnumerator();
             }
             catch (UnauthorizedAccessException ex)
             {
@@ -1196,7 +1037,7 @@ public static class ArchiveCompressor
             while (true)
             {
                 reportProgress(false);
-                (string Path, bool IsDirectory) entry;
+                (string Path, bool IsDirectory, bool IsReparsePoint) entry;
                 try
                 {
                     if (!entries.MoveNext()) break;
@@ -1204,7 +1045,6 @@ public static class ArchiveCompressor
                 }
                 catch (UnauthorizedAccessException ex)
                 {
-                    // 列挙途中の失敗: このフォルダーの残りは読めないので、部分的な欠落として数える。
                     Logger.Log($"アクセス権限がありません: {frame.path}, {ex.Message}");
                     failures.Record(frame.path);
                     break;
@@ -1220,6 +1060,12 @@ public static class ArchiveCompressor
                 if (outputExclusions.Contains(outputIdentity.GetKey(entry.Path))) continue;
                 if (ShouldExcludeFile(entry.Path, matcher, root, entry.IsDirectory, traversalMode: true))
                     continue;
+                if (entry.IsReparsePoint)
+                {
+                    var check = CheckReparseEntry(entry.Path, File.GetAttributes);
+                    if (check == ReparseEntryCheck.Unreadable) failures.Record(entry.Path);
+                    if (check != ReparseEntryCheck.Include) continue;
+                }
                 if (entry.IsDirectory)
                 {
                     directories?.Add(entry.Path);
@@ -1233,8 +1079,34 @@ public static class ArchiveCompressor
         }
     }
 
+    internal enum ReparseEntryCheck { Include, Exclude, Unreadable }
+
+    /// <summary>列挙した項目をリンクとして対象外にするか（判定できない項目も対象外）。</summary>
+    internal static bool IsExcludedReparseEntry(
+        string path, FileAttributes enumerated, Func<string, FileAttributes> getAttributes)
+        => enumerated.HasFlag(FileAttributes.ReparsePoint)
+            && CheckReparseEntry(path, getAttributes) != ReparseEntryCheck.Include;
+
     /// <summary>
-    /// <see cref="ScanSourceFiles"/> で列挙できなかったフォルダー数を呼び出し元へ返す集計。
+    /// 列挙の属性に ReparsePoint がある項目を、パスの属性で判定し直す。クラウドのプレースホルダーは
+    /// 列挙にだけ ReparsePoint が付くので対象にし、リンク・ジャンクションは除外する。
+    /// </summary>
+    internal static ReparseEntryCheck CheckReparseEntry(string path, Func<string, FileAttributes> getAttributes)
+    {
+        try
+        {
+            return (getAttributes(path) & FileAttributes.ReparsePoint) != 0
+                ? ReparseEntryCheck.Exclude : ReparseEntryCheck.Include;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            Logger.Log($"属性を判定できないため除外します: {path}, {ex.Message}", LogLevel.Warning);
+            return ReparseEntryCheck.Unreadable;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ScanSourceFiles"/> で列挙できなかったフォルダー数（属性を判定できなかった項目を含む）を呼び出し元へ返す集計。
     /// <para>
     /// 列挙に失敗したフォルダーの中身はアーカイブに入らないため、呼び出し元はこの件数を
     /// アクセス不能スキップ数（パスワード保護時に利用者へ通知する値）へ合算する。
@@ -1264,19 +1136,10 @@ public static class ArchiveCompressor
     private static EnumerationOptions CreateNonRecursiveEnumerationOptions(bool includeHiddenAndSystemEntries) => new()
     {
         RecurseSubdirectories = false,
-        // false: アクセス拒否のフォルダーを黙って 0 件扱いにせず、UnauthorizedAccessException として
-        // EnumerateSourceFiles の catch へ届ける（失敗数を数えて利用者への通知・全件不能時の失敗へつなげる）。
-        // 自前 DFS で 1 階層ずつ列挙するため、この設定が効くのは各フォルダー自身を開く時点だけで、
-        // 失敗しても走査全体は止めずに次のフォルダーへ進む。
         IgnoreInaccessible = false,
-        // ReparsePoint（ジャンクション / シンボリックリンク）は常に除外する。手書き DFS
-        // (EnumerateSourceFiles) は RecurseSubdirectories=false で
-        // 自前再帰するため .NET 組込みのループ保護が効かず、自己 / 祖先参照ジャンクションを push すると
-        // 無限ループ（スキャンがハング）、ツリー外向きジャンクションを辿るとドロップ対象外のファイルを
-        // アーカイブに含めてしまう（情報漏えい）。MotwPropagator も同じ理由で ReparsePoint を除外する。
         AttributesToSkip = includeHiddenAndSystemEntries
-            ? FileAttributes.ReparsePoint
-            : FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
+            ? 0
+            : FileAttributes.Hidden | FileAttributes.System,
     };
 
 

@@ -4,17 +4,15 @@
     <ResourceInclude Source="avares://Lhamiel/Resources/Locales/en_US.axaml"/>
   </ResourceDictionary.MergedDictionaries>
 
-  <!-- Window Titles -->
   <x:String x:Key="Text.Error.DirectoryLinkCompressionOutput" xml:space="preserve">Destinatio compressionis est nexus ad indicem et superscribi non potest: {0}</x:String>
+  <x:String x:Key="Text.Error.OutputReplacesSource" xml:space="preserve">Destinatio cum rebus comprimendis congruit et superscribi non potest. Aliam destinationem elige: {0}</x:String>
   <x:String x:Key="Text.Progress.TargetCount" xml:space="preserve">{0} elementa</x:String>
   <x:String x:Key="Text.Progress.CancelAll" xml:space="preserve">Omnia revoca</x:String>
   <x:String x:Key="Text.Progress.Title" xml:space="preserve">Processus...</x:String>
 
-  <!-- Drop Zone -->
   <x:String x:Key="Text.DropZone.Message" xml:space="preserve">Fasciculos hic depone ad comprimendum vel extrahendum</x:String>
   <x:String x:Key="Text.DropZone.Footer" xml:space="preserve">Trahe &amp; depone fasciculos in hanc fenestram ad comprimendum vel extrahendum</x:String>
 
-  <!-- Settings Tabs -->
   <x:String x:Key="Text.Settings.Tab.General" xml:space="preserve">Generalia</x:String>
   <x:String x:Key="Text.Settings.Tab.Extraction" xml:space="preserve">Extractio</x:String>
   <x:String x:Key="Text.Settings.Tab.Compression" xml:space="preserve">Compressio</x:String>
@@ -27,7 +25,6 @@
   <x:String x:Key="Text.Sidebar.Association" xml:space="preserve">Consociationes</x:String>
   <x:String x:Key="Text.Sidebar.Version" xml:space="preserve">Versio</x:String>
 
-  <!-- General Settings -->
   <x:String x:Key="Text.Settings.Theme.Header" xml:space="preserve">Thema</x:String>
   <x:String x:Key="Text.Settings.Theme.Tooltip" xml:space="preserve">Mutare thema applicationis</x:String>
   <x:String x:Key="Text.Settings.Theme.System" xml:space="preserve">Systema (Sequi OS)</x:String>
@@ -50,7 +47,6 @@
   <x:String x:Key="Text.Settings.ContextMenu.EnableCompression" xml:space="preserve">Monstrare «Comprimere cum Lhamiel»</x:String>
   <x:String x:Key="Text.Settings.Language.Header" xml:space="preserve">Lingua</x:String>
 
-  <!-- Output Settings -->
   <x:String x:Key="Text.Settings.Output.Header" xml:space="preserve">Directorium Exitus</x:String>
   <x:String x:Key="Text.Settings.Output.SameDirectory" xml:space="preserve">In eodem directorio ac fasciculus fontis</x:String>
   <x:String x:Key="Text.Settings.Output.SpecifyDirectory" xml:space="preserve">Designare directorium</x:String>
@@ -58,12 +54,10 @@
   <x:String x:Key="Text.Settings.Output.BrowseExtraction" xml:space="preserve">Eligere directorium extractionis</x:String>
   <x:String x:Key="Text.Settings.Output.BrowseCompression" xml:space="preserve">Eligere directorium compressionis</x:String>
 
-  <!-- Extraction Settings -->
   <x:String x:Key="Text.Settings.Extraction.OpenFolder" xml:space="preserve">Aperire directorium post extractionem</x:String>
   <x:String x:Key="Text.Settings.Extraction.OptionHeader" xml:space="preserve">Optiones Extractionis</x:String>
   <x:String x:Key="Text.Settings.Extraction.CreateFolder" xml:space="preserve">Directorium cum nomine archivi creare</x:String>
 
-  <!-- Compression Settings -->
   <x:String x:Key="Text.Settings.Compression.OpenFolder" xml:space="preserve">Aperire directorium post compressionem</x:String>
   <x:String x:Key="Text.Settings.Compression.OptionHeader" xml:space="preserve">Optiones Compressionis</x:String>
   <x:String x:Key="Text.Settings.Compression.MergeOption" xml:space="preserve">Comprimere plures fasciculos in unum archivum</x:String>
@@ -97,7 +91,6 @@
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Invalid" xml:space="preserve">Unum simplex nomen per lineam inscribe. Viae, signa universalia et nomina reservata non licent.</x:String>
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Notice" xml:space="preserve">Hic index nominum configuratio universalis Lhamiel est. Fasciculos quaerendos, non ipsas regulas exclusionis, definit.</x:String>
 
-  <!-- Compression Level Names -->
   <x:String x:Key="Text.CompressionLevel.None" xml:space="preserve">Nulla Compressio</x:String>
   <x:String x:Key="Text.CompressionLevel.Fastest" xml:space="preserve">Celerrimum</x:String>
   <x:String x:Key="Text.CompressionLevel.Fast" xml:space="preserve">Celere</x:String>
@@ -105,7 +98,6 @@
   <x:String x:Key="Text.CompressionLevel.Maximum" xml:space="preserve">Maximum</x:String>
   <x:String x:Key="Text.CompressionLevel.Ultra" xml:space="preserve">Ultra</x:String>
 
-  <!-- Association Settings -->
   <x:String x:Key="Text.Settings.Association.SelectAll" xml:space="preserve">Omnia Eligere</x:String>
   <x:String x:Key="Text.Settings.Association.DeselectAll" xml:space="preserve">Omnia Deligere</x:String>
   <x:String x:Key="Text.Settings.Association.IconHeader" xml:space="preserve">Icon Fasciculi</x:String>
@@ -116,7 +108,6 @@
   <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">Theca in cubo glaciali</x:String>
   <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">Theca coriacea rosea</x:String>
 
-  <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">Instrumentum Compressionis &amp; Extractionis Archivorum</x:String>
   <x:String x:Key="Text.Version.Label" xml:space="preserve">Versio</x:String>
   <x:String x:Key="Text.Version.SevenZipLabel" xml:space="preserve">7-Zip</x:String>
@@ -151,13 +142,11 @@
   <x:String x:Key="Text.Support.CodeSent" xml:space="preserve">Codex confirmationis ad epistulam tuam missus est.</x:String>
   <x:String x:Key="Text.Support.ServerUnreachable" xml:space="preserve">Ministerium auxilii attingi non potest. Postea iterum tenta.</x:String>
 
-  <!-- Buttons -->
   <x:String x:Key="Text.Button.Cancel" xml:space="preserve">Rescindere</x:String>
   <x:String x:Key="Text.Button.OK" xml:space="preserve">Bene</x:String>
   <x:String x:Key="Text.Button.Yes" xml:space="preserve">Ita</x:String>
   <x:String x:Key="Text.Button.No" xml:space="preserve">Non</x:String>
 
-  <!-- Progress Window -->
   <x:String x:Key="Text.Progress.Processing" xml:space="preserve">Processus</x:String>
   <x:String x:Key="Text.Progress.Cancelled" xml:space="preserve">Abrogatum.</x:String>
   <x:String x:Key="Text.Progress.PreparingFiles" xml:space="preserve">Fasciculi parantur...</x:String>
@@ -170,15 +159,11 @@
   <x:String x:Key="Text.Progress.Finalizing" xml:space="preserve">Perficitur...</x:String>
   <x:String x:Key="Text.Progress.CheckingDiskSpace" xml:space="preserve">Spatium liberum inspicitur...</x:String>
 
-  <!-- Overwrite Dialog -->
-
-  <!-- Dialog Titles -->
   <x:String x:Key="Text.Dialog.Error" xml:space="preserve">Error</x:String>
   <x:String x:Key="Text.Dialog.Info" xml:space="preserve">Informatio</x:String>
   <x:String x:Key="Text.Dialog.Completed" xml:space="preserve">Perfectum</x:String>
   <x:String x:Key="Text.Dialog.Details" xml:space="preserve">Singula: </x:String>
 
-  <!-- Error Messages -->
   <x:String x:Key="Text.Error.FileNotFound" xml:space="preserve">Fasciculus designatus non inventus est.\n{0}</x:String>
   <x:String x:Key="Text.Error.FolderNotFound" xml:space="preserve">Fasciculus vel directorium designatum non inventum est.\n{0}</x:String>
   <x:String x:Key="Text.Error.IpcForwardFailed">Cum exemplari Lhamiel iam currente communicari non potuit. Fortasse renovatur. Petitio tua non processa est; paulo post iterum tenta.</x:String>
@@ -195,12 +180,10 @@
   <x:String x:Key="Text.Error.DeselectAll" xml:space="preserve">Error accidit in deselectione omnium.</x:String>
   <x:String x:Key="Text.Error.ExtractionTitle" xml:space="preserve">Error Extractionis</x:String>
 
-  <!-- Shortcut Messages -->
   <x:String x:Key="Text.Shortcut.Created" xml:space="preserve">Compendium in mensa creatum est.</x:String>
   <x:String x:Key="Text.Shortcut.Failed" xml:space="preserve">Compendium creare non potuit.</x:String>
   <x:String x:Key="Text.Shortcut.Error" xml:space="preserve">Error accidit dum compendium creatur.</x:String>
 
-  <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ Error accidit dum renovationes quaeruntur.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Tempus quaerendi renovationes excessum est.</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Renovatio deposita. Applicatur...</x:String>
@@ -210,10 +193,10 @@
   <x:String x:Key="Text.Update.RepoNotConfigured" xml:space="preserve">Repositorium renovationum non configuratum est.</x:String>
   <x:String x:Key="Text.Update.DevSkip" xml:space="preserve">Renovationes in ambitu progressionis quaeri non possunt.</x:String>
 
-  <!-- Self Update Dialog (VelopackUpdateDialog.Avalonia) -->
   <x:String x:Key="Text.Close" xml:space="preserve">Claudere</x:String>
   <x:String x:Key="Text.SelfUpdate.Title" xml:space="preserve">Renovatio Programatis</x:String>
   <x:String x:Key="Text.SelfUpdate.Available" xml:space="preserve">Nova versio huius programatis praesto est: </x:String>
+  <x:String x:Key="Text.SelfUpdate.WaitingForOperations" xml:space="preserve">Finis compressionis vel extractionis exspectatur ante installationem: </x:String>
   <x:String x:Key="Text.SelfUpdate.Checking" xml:space="preserve">Renovationes quaerentes…</x:String>
   <x:String x:Key="Text.SelfUpdate.Error" xml:space="preserve">Quaerere renovationes defecit!</x:String>
   <x:String x:Key="Text.SelfUpdate.DownloadAndInstall" xml:space="preserve">Depone &amp; Installa</x:String>
@@ -224,7 +207,6 @@
   <x:String x:Key="Text.Settings.Version.SkippedVersion" xml:space="preserve">Nuntiationes renovationis pro {0} praetermittuntur</x:String>
   <x:String x:Key="Text.Settings.Version.ClearSkippedVersion" xml:space="preserve">Praetermissionem aufer</x:String>
 
-  <!-- Error Handler -->
   <x:String x:Key="Text.ErrorHandler.FileNotFound" xml:space="preserve">Fasciculus archivi non inventus</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundDetail" xml:space="preserve">Fasciculus designatus non existit: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundAction" xml:space="preserve">Viam fasciculi verifica et fasciculum existere confirma.</x:String>
@@ -259,13 +241,10 @@
   <x:String x:Key="Text.ErrorHandler.LastModified" xml:space="preserve">Ultima modificatio: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileInfoFailed" xml:space="preserve">Informationes fasciculi obtinere non potuit</x:String>
 
-  <!-- Partial Extraction -->
-
   <x:String x:Key="Text.Conflict.ColumnLeft" xml:space="preserve">Locus praesens {0}</x:String>
   <x:String x:Key="Text.Conflict.ColumnRight" xml:space="preserve">Destinatio {0}</x:String>
 
 
-  <!-- Disk Space Dialog -->
   <x:String x:Key="Text.DiskSpace.Title" xml:space="preserve">Spatium disci insufficiens</x:String>
   <x:String x:Key="Text.DiskSpace.Required" xml:space="preserve">Spatium necessarium:</x:String>
   <x:String x:Key="Text.DiskSpace.Available" xml:space="preserve">Spatium praesto:</x:String>
@@ -275,10 +254,8 @@
   <x:String x:Key="Text.DiskSpace.Retry" xml:space="preserve">Iterum</x:String>
   <x:String x:Key="Text.DiskSpace.Cancel" xml:space="preserve">Cancellare</x:String>
 
-  <!-- Progress Notice -->
   <x:String x:Key="Text.Progress.ConflictNotice" xml:space="preserve">Si duplicata documenta sunt, post extractionem dialogus confirmationis apparebit</x:String>
 
-  <!-- File Conflict Dialog -->
   <x:String x:Key="Text.Conflict.Header" xml:space="preserve">{0} conflictus fasciculorum</x:String>
   <x:String x:Key="Text.Conflict.Description.Compress" xml:space="preserve">Elige quos fasciculos in archivum includere vis. Si plures electi sunt, numeri nominibus addentur.</x:String>
   <x:String x:Key="Text.Conflict.Description.Extract" xml:space="preserve">Quae documenta servare vis?</x:String>
@@ -286,6 +263,7 @@
   <x:String x:Key="Text.Conflict.Continue" xml:space="preserve">Perge</x:String>
   <x:String x:Key="Text.Conflict.Cancel" xml:space="preserve">Cancella</x:String>
   <x:String x:Key="Text.Conflict.OverwriteAll" xml:space="preserve">Omnia rescribe</x:String>
+  <x:String x:Key="Text.Conflict.KeepAll" xml:space="preserve">Omnia servare</x:String>
   <x:String x:Key="Text.Overwrite.ConfirmTitle" xml:space="preserve">Rescriptionem confirma</x:String>
   <x:String x:Key="Text.Overwrite.Header" xml:space="preserve">Fasciculus eodem nomine iam exstat</x:String>
   <x:String x:Key="Text.Overwrite.Description" xml:space="preserve">Si rescribis, fasciculus exstans novo archivo substituetur.</x:String>
@@ -300,16 +278,15 @@
   <x:String x:Key="Text.Overwrite.SourceMore" xml:space="preserve">Et {0} alia</x:String>
   <x:String x:Key="Text.Overwrite.Overwrite" xml:space="preserve">Rescribe</x:String>
 
-  <!-- Info display -->
   <x:String x:Key="Text.Info.Unknown" xml:space="preserve">Ignotum</x:String>
   <x:String x:Key="Text.Info.LicenseLoadFailed" xml:space="preserve">Informationes licentiae onerare non potuit.</x:String>
 
-  <!-- Error messages (exceptions) -->
   <x:String x:Key="Text.Error.DiskSpaceCancelled" xml:space="preserve">Cancellatum propter spatium disci insufficiens.</x:String>
   <x:String x:Key="Text.Error.UserCancelledExtraction" xml:space="preserve">Usor extractionem cancellavit.</x:String>
   <x:String x:Key="Text.Error.ArchiveNotFound" xml:space="preserve">Fasciculus archivi non inventus: {0}</x:String>
   <x:String x:Key="Text.Error.PreparationFailed" xml:space="preserve">Error accidit dum destinatio paratur. Fasciculus in usu esse potest vel ius delendi deest.</x:String>
-  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">Contenta ad destinationem movere non potuit. Contenta originalia in loco subsidiario manent.</x:String>
+  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">Contenta ad destinationem movere non potuit.</x:String>
+  <x:String x:Key="Text.Error.OriginalKeptAt" xml:space="preserve">Contenta originalia hic servantur:</x:String>
   <x:String x:Key="Text.Error.NoFilesToCompress" xml:space="preserve">Nulli fasciculi ad compressionem designati.</x:String>
   <x:String x:Key="Text.Error.PathNotFound" xml:space="preserve">Via designata non inventa est: {0}</x:String>
   <x:String x:Key="Text.Error.SaveSettingsFailed" xml:space="preserve">Optiones servare non potuit: {0}</x:String>
@@ -318,24 +295,20 @@
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel fasciculum settings.json legere non potuit et cum optionibus praedefinitis incepit. Mutationes huius sessionis non servabuntur. Signum compressionis servatum et tutela signi etiam legi non potuerunt, itaque archiva sine tutela signi fieri possunt. Vide num alius Lhamiel vel alia applicatio settings.json aperuerit, deinde Lhamiel rursus incipe.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Quia settings.json legi non potuit, haec mutatio (menu contextualis, associationes fasciculorum, icones vel breviationes) applicari non potest. Applicationem rursus incipe.</x:String>
 
-  <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">Validatio viae defecit: {0}</x:String>
   <x:String x:Key="Text.Error.ProtectedDirectory" xml:space="preserve">'{0}' a systemate tutum est et superscribi non potest. Aliam locationem elige.</x:String>
   <x:String x:Key="Text.Compressor.Processing" xml:space="preserve">Comprimendo...</x:String>
   <x:String x:Key="Text.Error.ZipSlipDetected" xml:space="preserve">Archivum entriam perniciosam continet quae extra locum extractionis indicat: {0}</x:String>
 
-  <!-- Password Dialog -->
   <x:String x:Key="Text.Password.Title" xml:space="preserve">Tessera opus est</x:String>
   <x:String x:Key="Text.Password.Message" xml:space="preserve">Hoc archivum tessera munitum est. Tesseram insere ut extrahatur.</x:String>
   <x:String x:Key="Text.Password.Placeholder" xml:space="preserve">Tessera</x:String>
   <x:String x:Key="Text.Password.WrongPasswordRetry" xml:space="preserve">Tessera praecedens falsa erat. Iterum tenta, quaeso.</x:String>
 
-  <!-- Encryption-related error -->
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPassword" xml:space="preserve">Tessera opus est aut falsa</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordDetail" xml:space="preserve">Hoc archivum tessera munitum est. Nulla tessera data est aut non congruit: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordAction" xml:space="preserve">Iterum extractionem tenta et tesseram rectam insere.</x:String>
 
-  <!-- Tutela tessera (v1.0.181+) -->
   <x:String x:Key="Text.Settings.Compression.PasswordHeader" xml:space="preserve">Tutela tessera</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePassword" xml:space="preserve">Tessera muniri</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePasswordDescription" xml:space="preserve">ZIP per AES-256 (WinZip AE-2), 7z per AES-256 cryptat.</x:String>

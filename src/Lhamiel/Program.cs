@@ -11,6 +11,8 @@ internal class Program
     internal const string CompressionWorkerArgument = "--compression-worker";
     internal const string ExtractionWorkerArgument = "--extraction-worker";
     internal const string SavedPasswordChangedArgument = "--saved-compression-password-changed";
+    /// <summary>サイレント更新の適用後に Update.exe から起動され、アイコン復元だけを行って終了するための引数。</summary>
+    internal const string RestoreShortcutIconsArgument = "--restore-shortcut-icons";
     internal static bool IsCompressionWorker { get; } =
         Environment.GetCommandLineArgs().Contains(CompressionWorkerArgument, StringComparer.Ordinal);
     internal static bool IsExtractionWorker { get; } =
@@ -47,8 +49,6 @@ internal class Program
     {
         CrashHandler.Register();
 
-        // ダウンロード済みの更新を起動時に自動適用させない。自動適用すると、worker や IPC 転送の起動でも
-        // Update.exe がインストール先の全プロセスを強制終了するため、適用は RunSilentUpdate と更新画面だけが行う。
         VelopackApp.Build()
             .SetAutoApplyOnStartup(false)
             .OnAfterInstallFastCallback(v =>
@@ -58,44 +58,55 @@ internal class Program
             })
             .OnAfterUpdateFastCallback(v =>
             {
+                MarkShortcutIconRestorePending();
+                MarkShellContextMenuRefreshPending(GetShellContextMenuRefreshMarkerPath());
                 StartupRegistration.Register();
                 RefreshShellContextMenuRegistration();
-                MarkShortcutIconRestorePending();
                 NotifyShellIconRefresh();
             })
             .OnRestarted(v =>
             {
-                // 設定を読めず見送ったときは保留マーカーを残し、次回の正常な起動で復元する。
                 if (RestoreSelectedApplicationShortcutIcons())
                     ClearShortcutIconRestorePending();
+                else
+                    MarkShortcutIconRestorePending();
             })
             .OnBeforeUninstallFastCallback(v => CleanupBeforeUninstall())
             .Run();
 
-        // サイレント更新チェックモード
         if (args.Length > 0 && args[0] == "--update-check")
         {
+            RestoreSelectedApplicationShortcutIconsIfPending();
             RunSilentUpdateCheck();
             return;
         }
 
-        // ApplyUpdatesAndExit を使うサイレント更新は OnRestarted を通らないため、
-        // 更新フックが残した保留マーカーを次の通常起動で一度だけ回収する（worker では行わない）。
-        if (!IsArchiveWorker)
+        if (args.Length > 0 && args[0] == RestoreShortcutIconsArgument)
+        {
             RestoreSelectedApplicationShortcutIconsIfPending();
+            Logger.Dispose();
+            return;
+        }
 
-        // インストール／更新フックの登録完了後、最初のウィンドウ生成前に確定する。
+        if (!IsArchiveWorker)
+            RestoreSelectedApplicationShortcutIconsIfPending(retry: false);
+
         TaskbarIdentity.Apply();
         if (!IsArchiveWorker)
             ShortcutCreator.RefreshKnownApplicationShortcutIdentity();
 
+        RunWithStartupErrorLog(() => BuildAvaloniaApp().StartWithClassicDesktopLifetime(args));
+    }
+
+    internal static void RunWithStartupErrorLog(Action run, Action<string, LogLevel>? log = null)
+    {
         try
         {
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+            run();
         }
         catch (Exception ex)
         {
-            Logger.LogException("アプリケーション起動エラー", ex);
+            (log ?? Logger.Log)($"アプリケーション起動エラー: {CrashHandler.FormatExceptionSummary(ex)}", LogLevel.Error);
             throw;
         }
     }
@@ -104,22 +115,28 @@ internal class Program
     /// インストール／更新で実行ファイルの外部配置先が変わったとき、
     /// Windows 11 の sparse パッケージを現在の場所へ張り直す。
     /// </summary>
-    private static void RefreshShellContextMenuRegistration()
+    internal static void RefreshShellContextMenuRegistration(
+        string? markerPath = null,
+        bool? settingsUnreadable = null,
+        Func<(bool Extract, bool Compress)>? readSettings = null,
+        Func<bool, bool, bool>? setEnabled = null)
     {
-        // settings.json を読めなかったときの Current は既定値（両方 OFF）なので、
-        // それを根拠に利用者の右クリックメニュー登録を解除・変更しない。
-        if (SettingsManager.Instance.StartedWithUnreadableSettings)
+        var path = markerPath ?? GetShellContextMenuRefreshMarkerPath();
+        MarkShellContextMenuRefreshPending(path);
+
+        if (settingsUnreadable ?? SettingsManager.Instance.StartedWithUnreadableSettings)
         {
-            // フックは短い時間制限内で終えるため、登録し直しは次の正常な UI 起動に回す。
             Logger.Log("settings.json を読めなかったため、右クリックメニュー登録の更新を見送りました", LogLevel.Warning);
-            WriteMarker(GetShellContextMenuRefreshMarkerPath(), "右クリックメニュー再登録マーカーの作成に失敗しました");
             return;
         }
 
-        var settings = SettingsManager.Instance.Current;
-        if (ShellContextMenu.SetEnabled(settings.AddExtractToContextMenu, settings.AddCompressToContextMenu))
-            DeleteShellContextMenuRefreshMarkers(GetShellContextMenuRefreshMarkerPath());
+        var (extract, compress) = (readSettings ?? ReadContextMenuSettings)();
+        if ((setEnabled ?? ShellContextMenu.SetEnabled)(extract, compress))
+            DeleteShellContextMenuRefreshMarkers(path);
     }
+
+    private static void MarkShellContextMenuRefreshPending(string markerPath) =>
+        WriteMarker(markerPath, "右クリックメニュー再登録マーカーの作成に失敗しました");
 
     /// <summary>回収中に確保したマーカーの名前（マーカーのパス + この拡張子）。</summary>
     private const string ClaimedMarkerSuffix = ".claimed";
@@ -155,7 +172,6 @@ internal class Program
             return false;
         }
 
-        // 前回の異常終了・失敗で確保済みのものがあれば保留とみなす。新しいマーカーは確保して適用の対象に含める。
         if (File.Exists(path))
         {
             try
@@ -227,7 +243,6 @@ internal class Program
         Func<bool>? disassociateAllFileTypes = null,
         Action? clearShellContextMenuRefreshPending = null)
     {
-        // 保留中の再登録がアンインストール後に登録を復活させないよう、先にマーカーを消す。
         (clearShellContextMenuRefreshPending ?? (() =>
             DeleteShellContextMenuRefreshMarkers(GetShellContextMenuRefreshMarkerPath())))();
         (unregisterStartup ?? StartupRegistration.Unregister)();
@@ -248,7 +263,7 @@ internal class Program
         {
             NativeMethods.SHChangeNotify(NativeMethods.SHCNE_ASSOCCHANGED, NativeMethods.SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
         }
-        catch { /* best-effort */ }
+        catch { }
     }
 
     /// <summary>
@@ -260,12 +275,14 @@ internal class Program
     /// この処理はショートカット更新後に発火する <c>OnRestarted</c> から呼び出す。
     /// </remarks>
     /// <returns>
-    /// 復元を実行したら true。設定を読めず既定値のアイコンで既存ショートカットを書き換えてしまう場合は、何もせず false。
+    /// すべて復元できたら true。書き込めないショートカットが残ったとき、または設定を読めず
+    /// 既定値のアイコンで既存ショートカットを書き換えてしまうため何もしなかったときは false。
     /// </returns>
     internal static bool RestoreSelectedApplicationShortcutIcons(
-        Action<string?>? refreshShortcutIcons = null,
+        Func<string?, bool>? refreshShortcutIcons = null,
         string? appIconVariant = null,
-        bool? settingsUnreadable = null)
+        bool? settingsUnreadable = null,
+        bool retry = true)
     {
         if (appIconVariant is null && (settingsUnreadable ?? SettingsManager.Instance.StartedWithUnreadableSettings))
         {
@@ -275,8 +292,9 @@ internal class Program
 
         var variant = Settings.NormalizeAppIconVariant(
             appIconVariant ?? SettingsManager.Instance.Current.AppIconVariant);
-        (refreshShortcutIcons ?? ShortcutCreator.RefreshKnownApplicationShortcutIcons)(variant);
-        return true;
+        return refreshShortcutIcons is null
+            ? ShortcutCreator.RefreshKnownApplicationShortcutIcons(variant, retry)
+            : refreshShortcutIcons(variant);
     }
 
     /// <summary>
@@ -286,19 +304,20 @@ internal class Program
         WriteMarker(markerPath ?? GetShortcutIconRestoreMarkerPath(), "ショートカットアイコン復元マーカーの作成に失敗しました");
 
     /// <summary>
-    /// サイレント更新後の次回起動で、保留中のアイコン復元を一度だけ実行する。
+    /// 保留中のアイコン復元を実行する。復元できたときだけマーカーを消し、できなければ次回の起動で再試行する。
     /// </summary>
     internal static bool RestoreSelectedApplicationShortcutIconsIfPending(
         string? markerPath = null,
-        Action<string?>? refreshShortcutIcons = null,
+        Func<string?, bool>? refreshShortcutIcons = null,
         string? appIconVariant = null,
-        bool? settingsUnreadable = null)
+        bool? settingsUnreadable = null,
+        bool retry = true)
     {
         var path = markerPath ?? GetShortcutIconRestoreMarkerPath();
         if (!File.Exists(path))
             return false;
 
-        if (!RestoreSelectedApplicationShortcutIcons(refreshShortcutIcons, appIconVariant, settingsUnreadable))
+        if (!RestoreSelectedApplicationShortcutIcons(refreshShortcutIcons, appIconVariant, settingsUnreadable, retry))
             return false;
         ClearShortcutIconRestorePending(path);
         return true;
@@ -351,7 +370,7 @@ internal class Program
     /// Windows ログイン時のスタートアップ (`HKCU\Run` 経由) から呼び出される
     /// </summary>
     /// <remarks>
-    /// 適用時の <c>ApplyUpdatesAndExit</c> は Update.exe がインストール先の全プロセスを強制終了するため、
+    /// 適用時は Update.exe がインストール先の全プロセスを強制終了するため、
     /// 動作中の UI・worker があれば適用を見送る。確認とダウンロード（最大10分）の間は Mutex を持たず、
     /// UI の起動を妨げない。適用の直前にだけ <see cref="RunSilentUpdate"/> が Mutex を取って他プロセスを確認する。
     /// 取得済みの更新は、次回のサイレント更新か更新画面の操作時に適用する
@@ -359,33 +378,23 @@ internal class Program
     /// </remarks>
     private static void RunSilentUpdateCheck()
     {
-        // --update-check 経路は App コンストラクタを通らないため Logger.Initialize されておらず、
-        // Logger.Log がすべて _logger == null ガードでサイレント握りつぶしされる経路があった。
-        // ここで最小限の Logger 初期化を行い、サイレント更新チェックの動作ログを残せるようにする。
-        try
-        {
-            Logger.Initialize(new LoggerConfig
-            {
-                LogDirectory = Settings.AppDataDirectory,
-                FilePrefix = "Lhamiel",
-            });
-        }
-        catch (Exception initEx)
-        {
-            System.Diagnostics.Debug.WriteLine($"--update-check モードでの Logger 初期化に失敗: {initEx.Message}");
-        }
+        _ = SettingsManager.Instance;
 
         try
         {
             Logger.Log("サイレント更新チェックを開始します。");
+            using var gate = new UpdateApplyGate();
             RunSilentUpdate(
                 MainWindowSingleInstanceMutexName,
                 CheckAndDownloadForSilentUpdate,
-                IsAnotherInstanceRunning);
+                () =>
+                {
+                    gate.Close();
+                    return IsAnotherInstanceRunning();
+                });
         }
         catch (Exception ex)
         {
-            // Mutex の作成失敗・確認失敗などは、更新を適用せず安全側で中止する。
             Logger.LogException("サイレント更新チェック中にエラーが発生しました (適用せず中止)", ex);
         }
         finally
@@ -403,7 +412,12 @@ internal class Program
             var manager = result.Manager;
             var info = result.Info;
             Logger.Log("ダウンロード完了。適用の可否を確認します。");
-            return () => manager.ApplyUpdatesAndExit(info);
+            return () =>
+            {
+                manager.WaitExitThenApplyUpdates(
+                    info, silent: true, restart: true, restartArgs: [RestoreShortcutIconsArgument]);
+                Environment.Exit(0);
+            };
         }
 
         Logger.Log($"サイレント更新チェック完了: {result.Result} - {result.Message}");
@@ -421,8 +435,6 @@ internal class Program
         Func<Action?> checkAndDownload,
         Func<bool> isAnotherInstanceRunning)
     {
-        // UI が動作中なら、ダウンロードも行わず次回に回す。確認だけなのでハンドルは持ち続けない
-        // （持つと後から起動する UI の createdNew が false になり、多重起動と誤判定される）。
         if (Mutex.TryOpenExisting(mutexName, out var running))
         {
             running.Dispose();
@@ -434,7 +446,6 @@ internal class Program
         if (apply is null)
             return;
 
-        // ダウンロード中に UI が起動した場合に備え、適用の直前に所有権を取り直す。
         using var guard = new Mutex(initiallyOwned: true, mutexName, out var createdNew);
         if (!createdNew)
         {
@@ -444,9 +455,6 @@ internal class Program
 
         try
         {
-            // 適用時の Update.exe はインストール先の全プロセスを強制終了するため、UI 以外（worker 等）も見送りの対象にする。
-            // ただし ApplyUpdatesAndExit はプロセスを直ちに終了させるので、Mutex が守るのは適用開始の判定まで。
-            // 差し替え中に起動した UI・worker は防げず、Update.exe に終了されうる。
             if (isAnotherInstanceRunning())
             {
                 Logger.Log("他の Lhamiel プロセスが動作中のため更新の適用を見送ります (次回のサイレント更新または更新画面で適用)", LogLevel.Warning);
@@ -485,18 +493,24 @@ internal class Program
                     if (string.Equals(path, currentPath, StringComparison.OrdinalIgnoreCase))
                         return true;
                 }
-                catch (System.ComponentModel.Win32Exception)
+                catch (System.ComponentModel.Win32Exception ex)
                 {
-                    // 権限不足などでパスを確認できない同名プロセスは、安全側で動作中とみなす。
-                    return true;
+                    const int accessDenied = 5;
+                    if (ex.NativeErrorCode != accessDenied || IsInCurrentSession(process))
+                        return true;
                 }
                 catch (InvalidOperationException)
                 {
-                    // 確認中に終了したプロセスは無視する。
                 }
             }
         }
         return false;
+    }
+
+    internal static bool IsInCurrentSession(System.Diagnostics.Process process)
+    {
+        using var current = System.Diagnostics.Process.GetCurrentProcess();
+        return process.SessionId == current.SessionId;
     }
 
     /// <summary>

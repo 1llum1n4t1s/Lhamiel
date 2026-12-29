@@ -12,7 +12,6 @@ public sealed class AcrylicFallbackHelperTests
 {
     [Fact]
     public void AcrylicGrantedButTransparencyOff_FallsBack() =>
-        // ライトテーマ灰色化対策の本丸。
         Assert.True(AcrylicFallbackHelper.ShouldUseOpaqueBackgroundCore(
             acrylicGranted: true, isWindows: true, isRemoteSession: false, transparencyEnabled: false));
 

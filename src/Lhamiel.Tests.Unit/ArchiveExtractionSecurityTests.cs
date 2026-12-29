@@ -11,14 +11,9 @@ namespace Lhamiel.Tests.Unit;
 [Collection("Sequential")]
 public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNativeWarmup>
 {
-    // ==============================
-    // ValidateArchiveEntryPaths（ArchiveReader.Save の前に全 FullName を検証する安全境界）
-    // ==============================
-
     [Theory]
     [InlineData("COM¹", "Validation.PathCheckFailed")]
     [InlineData("nested/NUL.txt", "Validation.PathCheckFailed")]
-    // ".." のセグメントは末尾が '.' のため、Windows パスの検査（PathCheckFailed）として拒否される。
     [InlineData("../escape.txt", "Validation.PathCheckFailed")]
     [InlineData("folder/../../escape.txt", "Validation.PathCheckFailed")]
     [InlineData("/absolute.txt", "Error.ZipSlipDetected")]
@@ -27,10 +22,21 @@ public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNati
     {
         using var temp = TestDirectory.Create("EntryPathValidation");
 
-        var ex = Assert.Throws<InvalidOperationException>(() =>
+        var ex = Assert.Throws<UnsafeArchiveEntryException>(() =>
             ArchiveExtractor.ValidateArchiveEntryPaths(["safe.txt", entryName], temp.Path));
 
         Assert.Equal(App.Text(messageKey, entryName), ex.Message);
+    }
+
+    [Fact]
+    public void UnsafeEntryRejection_WordsInTheNameDoNotMeanCorruption()
+    {
+        using var temp = TestDirectory.Create("EntryPathValidation");
+        var ex = new UnsafeArchiveEntryException("crc32./a.c, corrupt, invalid");
+
+        var info = ArchiveErrorHandler.AnalyzeError(ex, "a.zip", temp.Path);
+
+        Assert.Equal((ArchiveErrorType.Unknown, App.Text("ErrorHandler.InvalidOperation")), (info.ErrorType, info.Message));
     }
 
     [Fact]
@@ -40,10 +46,6 @@ public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNati
 
         ArchiveExtractor.ValidateArchiveEntryPaths(["a.txt", "dir/b.txt", null, ""], temp.Path);
     }
-
-    // ==============================
-    // TryResolveSafeEntryPath
-    // ==============================
 
     [Theory]
     [InlineData("CON")]
@@ -67,7 +69,8 @@ public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNati
     {
         using var temp = TestDirectory.Create("ExtractionSecurity");
 
-        Assert.False(ArchiveExtractor.TryResolveSafeEntryPath(temp.Path, entryName, out _));
+        Assert.False(ArchiveExtractor.TryResolveSafeEntryPathFromNormalized(
+            ArchiveExtractor.NormalizeBaseDirectory(temp.Path), entryName, out _));
     }
 
     [Theory]
@@ -82,13 +85,10 @@ public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNati
     {
         using var temp = TestDirectory.Create("ExtractionSecurity");
 
-        Assert.True(ArchiveExtractor.TryResolveSafeEntryPath(temp.Path, entryName, out var resolved));
+        Assert.True(ArchiveExtractor.TryResolveSafeEntryPathFromNormalized(
+            ArchiveExtractor.NormalizeBaseDirectory(temp.Path), entryName, out var resolved));
         Assert.StartsWith(temp.Path, resolved, StringComparison.OrdinalIgnoreCase);
     }
-
-    // ==============================
-    // ValidateExtractionDestinationPath
-    // ==============================
 
     [Fact]
     public void ValidateExtractionDestinationPath_PlainPathInsideRoot_Passes()
@@ -152,10 +152,6 @@ public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNati
         Assert.Throws<SecurityException>(() => ArchiveExtractor.ValidateExtractionDestinationPath(root, link, includeLeaf: true));
     }
 
-    // ==============================
-    // ExtractArchive
-    // ==============================
-
     [Theory]
     [InlineData("NUL")]
     [InlineData("COM¹")]
@@ -173,22 +169,26 @@ public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNati
     }
 
     [Fact]
-    public async Task ExtractArchive_BackupCleanupDoesNotFollowDirectoryJunction()
+    public async Task MoveExtractedFiles_BackupCleanupDoesNotFollowDirectoryJunction()
     {
         using var temp = TestDirectory.Create("ExtractionSecurity");
         var targetFile = Path.Combine(temp.Path, "target", "preserve.txt");
+        var source = Path.Combine(temp.Path, "source");
         var output = Path.Combine(temp.Path, "output");
-        var archive = ExtractorTestFiles.Zip(Path.Combine(temp.Path, "payload.zip"), ("new.txt", "new"));
+        var replaced = Path.Combine(output, "item");
+        ExtractorTestFiles.Write(Path.Combine(source, "item"), "new");
         ExtractorTestFiles.Write(targetFile, "preserve");
-        Directory.CreateDirectory(output);
+        Directory.CreateDirectory(replaced);
         File.SetAttributes(targetFile, File.GetAttributes(targetFile) | FileAttributes.ReadOnly);
-        DirectoryJunction.Create(Path.Combine(output, "link"), Path.Combine(temp.Path, "target"));
+        DirectoryJunction.Create(Path.Combine(replaced, "link"), Path.Combine(temp.Path, "target"));
 
         try
         {
-            await ArchiveExtractor.ExtractArchive(
-                archive, output, overwriteConfirmed: true, cancellationToken: TestContext.Current.CancellationToken);
+            await ArchiveExtractor.MoveExtractedFilesAsync(
+                source, output, new Dictionary<string, string?> { ["item"] = "item" },
+                TestContext.Current.CancellationToken);
 
+            Assert.Equal(["item=new"], ExtractorTestFiles.Snapshot(output));
             Assert.Equal(
                 (true, FileAttributes.ReadOnly),
                 (File.Exists(targetFile), File.GetAttributes(targetFile) & FileAttributes.ReadOnly));
@@ -198,10 +198,6 @@ public sealed class ArchiveExtractionSecurityTests : IClassFixture<ExtractorNati
             ClearReadOnly(targetFile);
         }
     }
-
-    // ==============================
-    // RemoveReadOnlyAttributes
-    // ==============================
 
     [Fact]
     public void RemoveReadOnlyAttributes_DoesNotFollowRootDirectoryJunction()

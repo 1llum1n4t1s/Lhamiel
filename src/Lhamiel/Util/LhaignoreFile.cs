@@ -7,7 +7,7 @@ namespace Lhamiel.Util;
 ///
 /// .lhaignore は .gitignore 互換のテキストファイルで、圧縮時の除外パターンを記述する。
 /// UI から追加・削除すると当ファイルが直接書き換えられる。
-/// 「除外設定ファイルを開く」ボタンでユーザーが直接編集することも想定しているため、
+/// 「共通除外ファイルを開く」ボタンでユーザーが直接編集することも想定しているため、
 /// 既存のコメント・空行は UI 操作で可能な限り保持する。
 /// </summary>
 internal static class LhaignoreFile
@@ -84,17 +84,10 @@ internal static class LhaignoreFile
                     var trimmed = (p ?? string.Empty).Trim();
                     if (trimmed.Length == 0)
                         continue;
-                    // Codex P2 指摘対応: 旧 ExcludedFilePatterns はリテラルなパス成分名だったが、
-                    // .lhaignore は gitignore 仕様で評価されるため、`*` / `?` / `[` / `]` / `\` /
-                    // 先頭 `!` / 先頭 `#` を含むリテラル名はメタ文字として再解釈されてしまう。
-                    // 例: 旧設定で `foo[1].txt` を除外していたユーザは、移行後 character class
-                    // 扱いとなりリテラル `foo[1].txt` がマッチしなくなる。escape して仕様変更を防ぐ。
                     sb.AppendLine(EscapeGitignoreLiteral(trimmed));
                 }
                 content = sb.ToString();
             }
-            // BOM 付き UTF-8（Encoding.UTF8 のプリアンブル）は従来の File.WriteAllText と同じ。
-            // 既存ファイルがあれば上書きせず false（作成競合に負けた = 作成済み）。
             return AtomicFileWriter.TryCreateNew(filePath, content, Encoding.UTF8);
         }
         catch (Exception ex)
@@ -123,14 +116,12 @@ internal static class LhaignoreFile
         for (var i = 0; i < input.Length; i++)
         {
             var c = input[i];
-            // 先頭の '!' / '#' は gitignore で特別な意味を持つので escape
             if (i == 0 && (c == '!' || c == '#'))
             {
                 sb.Append('\\');
                 sb.Append(c);
                 continue;
             }
-            // wildcard / character class / escape 文字
             if (c is '*' or '?' or '[' or ']' or '\\')
             {
                 sb.Append('\\');
@@ -142,27 +133,33 @@ internal static class LhaignoreFile
         return sb.ToString();
     }
 
+    /// <summary>画面の操作（UI スレッド）の試行回数。一時ロックの待ちを合計 0.35 秒ほどに抑える。</summary>
+    internal const int UiMaxAttempts = 4;
+
+    /// <summary>画面の操作で書き込むときの初回再試行待ちミリ秒（以後倍増、合計 0.3 秒ほど）。</summary>
+    private const int UiWriteRetryDelayMs = 10;
+
     /// <summary>
     /// .lhaignore の生の行リストを返す。ファイルが無い場合は空配列。
+    /// 読めない場合は例外を投げる（除外なしのまま圧縮しないため、空配列にしない）。
     /// </summary>
-    public static string[] ReadLines()
+    public static string[] ReadLines() => ReadLinesAt(FilePath);
+
+    /// <summary><see cref="ReadLines"/> の本体。一時的なロックは再試行する。</summary>
+    internal static string[] ReadLinesAt(string filePath, int maxAttempts = 6)
     {
         try
         {
-            return File.Exists(FilePath) ? File.ReadAllLines(FilePath, Encoding.UTF8) : [];
+            return ReadExistingLines(filePath, maxAttempts);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            LogWarning($".lhaignore の読み込みに失敗しました: {ex.Message}");
             return [];
         }
     }
 
-    /// <summary>
-    /// UI 表示用に、コメント・空行を除いたパターン本体だけを返す。
-    /// 重複・前後空白は除去するが、否定（<c>!</c> 始まり）はそのまま表示する。
-    /// </summary>
-    public static List<string> ReadPatterns() => ExtractPatterns(ReadLines());
+    private static string[] ReadExistingLines(string filePath, int maxAttempts) =>
+        LockedFileRetryPolicy.Execute(() => File.ReadAllLines(filePath, Encoding.UTF8), filePath, maxAttempts);
 
     /// <summary>
     /// 行リストから UI 表示用のパターン本体だけを取り出す（コメント・空行を除き、大文字小文字を無視した重複を除く）。
@@ -185,27 +182,21 @@ internal static class LhaignoreFile
     /// <summary>
     /// パターンをファイル末尾に追記する。既に同じパターンが（コメント以外で）あれば追記しない。
     /// </summary>
-    public static void AppendPattern(string pattern)
+    public static void AppendPattern(string pattern) => AppendPatternAt(FilePath, pattern);
+
+    /// <summary><see cref="AppendPattern"/> の本体。読み書きできなければ例外を投げる。</summary>
+    internal static void AppendPatternAt(string filePath, string pattern)
     {
         var normalized = (pattern ?? string.Empty).Trim();
         if (normalized.Length == 0)
             return;
 
-        try
-        {
-            EnsureExists();
-            // EnsureExists 完了後はファイルが存在する前提で読み込む。読み取り直前で別プロセスが消した
-            // 場合は FileNotFoundException が飛ぶが、catch で受けて Logger に警告を出すので安全側に倒す。
-            var lines = File.ReadAllLines(FilePath, Encoding.UTF8);
+        EnsureExistsAt(filePath, legacyPatterns: null);
+        var lines = ReadExistingLines(filePath, UiMaxAttempts);
 
-            var updated = LinesWithPatternAppended(lines, normalized);
-            if (updated is not null)
-                WriteLinesAtomically(updated);
-        }
-        catch (Exception ex)
-        {
-            LogWarning($".lhaignore への追記に失敗しました: {ex.Message}");
-        }
+        var updated = LinesWithPatternAppended(lines, normalized);
+        if (updated is not null)
+            WriteLinesAtomically(filePath, updated);
     }
 
     /// <summary>
@@ -224,7 +215,6 @@ internal static class LhaignoreFile
         }
 
         var updated = new List<string>(lines);
-        // 末尾に空行が無ければ 1 行入れて視認性を確保（ヘッダーコメント直後を除く）
         if (updated.Count > 0 && updated[^1].Trim().Length > 0)
             updated.Add(string.Empty);
         updated.Add(normalizedPattern);
@@ -234,23 +224,18 @@ internal static class LhaignoreFile
     /// <summary>
     /// パターンに完全一致する行を削除する（コメント・空行は保持）。
     /// </summary>
-    public static void RemovePattern(string pattern)
+    public static void RemovePattern(string pattern) => RemovePatternAt(FilePath, pattern);
+
+    /// <summary><see cref="RemovePattern"/> の本体。読み書きできなければ例外を投げる。</summary>
+    internal static void RemovePatternAt(string filePath, string pattern)
     {
         var normalized = (pattern ?? string.Empty).Trim();
-        if (normalized.Length == 0 || !File.Exists(FilePath))
+        if (normalized.Length == 0)
             return;
 
-        try
-        {
-            var lines = File.ReadAllLines(FilePath, Encoding.UTF8);
-            var updated = LinesWithPatternRemoved(lines, normalized);
-            if (updated is not null)
-                WriteLinesAtomically(updated);
-        }
-        catch (Exception ex)
-        {
-            LogWarning($".lhaignore からの削除に失敗しました: {ex.Message}");
-        }
+        var updated = LinesWithPatternRemoved(ReadLinesAt(filePath, UiMaxAttempts), normalized);
+        if (updated is not null)
+            WriteLinesAtomically(filePath, updated);
     }
 
     /// <summary>
@@ -278,23 +263,16 @@ internal static class LhaignoreFile
     /// <summary>
     /// .lhaignore をデフォルト内容で上書きする。
     /// </summary>
-    public static void ResetToDefaults()
-    {
-        try
-        {
-            WriteAtomically(CreateDefaultContent());
-        }
-        catch (Exception ex)
-        {
-            LogWarning($".lhaignore の初期化に失敗しました: {ex.Message}");
-        }
-    }
+    public static void ResetToDefaults() => ResetToDefaultsAt(FilePath);
+
+    /// <summary><see cref="ResetToDefaults"/> の本体。書き込めなければ例外を投げる。</summary>
+    internal static void ResetToDefaultsAt(string filePath) => WriteAtomically(filePath, CreateDefaultContent());
 
     /// <summary>Warning ログを残す。Logger 未初期化などでログ自体が失敗しても呼び出し元へ伝えない。</summary>
     private static void LogWarning(string message)
     {
         try { Logger.Log(message, LogLevel.Warning); }
-        catch { /* Logger 未初期化のケース */ }
+        catch { }
     }
 
     /// <summary>
@@ -307,10 +285,12 @@ internal static class LhaignoreFile
     /// エンコーディングは旧実装の <c>File.WriteAllText(..., Encoding.UTF8)</c> と同じ BOM 付き UTF-8 を維持する。
     /// </para>
     /// </summary>
-    private static void WriteAtomically(string content)
+    private static void WriteAtomically(string filePath, string content)
     {
-        Directory.CreateDirectory(Settings.AppDataDirectory);
-        AtomicFileWriter.WriteAllText(FilePath, content, Encoding.UTF8);
+        var directory = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        AtomicFileWriter.WriteAllText(filePath, content, Encoding.UTF8, UiWriteRetryDelayMs);
     }
 
     /// <summary>
@@ -318,10 +298,9 @@ internal static class LhaignoreFile
     /// 書込み中にプロセスが落ちても <c>.lhaignore</c> は旧内容のまま残るのでデータロスを防げる。
     /// 圧縮実行毎の読み直しと UI の追加・削除が同時に走るケースで「途中状態の空ファイル」を読まれない保証も得られる。
     /// </summary>
-    private static void WriteLinesAtomically(IList<string> lines)
+    private static void WriteLinesAtomically(string filePath, IList<string> lines)
     {
-        // 最終行にも改行を付ける（UNIX/Windows ツールとの互換性のため CRLF）
         var content = string.Join("\r\n", lines) + "\r\n";
-        WriteAtomically(content);
+        WriteAtomically(filePath, content);
     }
 }

@@ -5,7 +5,6 @@ namespace Lhamiel.Util;
 /// </summary>
 public static class PathValidator
 {
-    // Windows予約デバイス名
     private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL",
@@ -34,18 +33,8 @@ public static class PathValidator
     private const string LongPathPrefix = @"\\?\";
     private const string UncLongPathPrefix = @"\\?\UNC\";
 
-    // 保護フォルダのキャッシュ（初回アクセス時に構築）。
-    // 「上書き／削除のターゲットとしてその shell folder 自身を指定された場合」に
-    // 再帰削除を拒否するためのもの。エクスプローラの Desktop / Documents / Downloads 等を
-    // 出力先として選ぶこと自体は許可する（中にサブフォルダを作って展開するのは安全）。
     private static readonly Lazy<HashSet<string>> ProtectedFolders = new(BuildProtectedFolders);
 
-    // システム重大ディレクトリのキャッシュ（同上）。
-    // こちらは「設定値として保存することすら許可しない」レベルの強い制限で、
-    // 主に settings.json 改竄耐性のための判定に使う。
-    // Subdir 版: そのフォルダ自身 + 配下サブディレクトリすべてを禁止（Windows / ProgramFiles / System32 等）
-    // Exact 版: そのフォルダ自身のみ禁止（UserProfile = C:\Users\<user> 直下。
-    //          サブの Desktop / Documents / Downloads は正当な出力先として許可するため）
     private static readonly Lazy<HashSet<string>> SystemCriticalSubdirFolders = new(BuildSystemCriticalSubdirFolders);
     private static readonly Lazy<HashSet<string>> SystemCriticalExactFolders = new(BuildSystemCriticalExactFolders);
 
@@ -86,9 +75,6 @@ public static class PathValidator
 
     private static HashSet<string> BuildSystemCriticalSubdirFolders()
     {
-        // 出力先として「絶対に保存させてはいけない」OS / プログラム本体ディレクトリ。
-        // ここに含めたフォルダは「自身 + サブディレクトリすべて」が禁止される。
-        // 例: Windows を含めると C:\Windows\System32\drivers も禁止される。
         var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var systemFolders = new[]
         {
@@ -111,13 +97,10 @@ public static class PathValidator
 
     private static HashSet<string> BuildSystemCriticalExactFolders()
     {
-        // 「そのフォルダ自身を出力先にすることは禁止だが、サブは許可」の対象。
-        // UserProfile (C:\Users\<user>) はこれ。サブにある Desktop / Documents / Downloads /
-        // Music / Pictures / Videos は正当な出力先として許可するため、サブまで禁止してはいけない。
         var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var exactFolders = new[]
         {
-            Environment.SpecialFolder.UserProfile, // C:\Users\<user> ルートのみ
+            Environment.SpecialFolder.UserProfile,
         };
 
         foreach (var sf in exactFolders)
@@ -145,9 +128,6 @@ public static class PathValidator
 
         try
         {
-            // symlink/junction の最終ターゲットをプラットフォーム既定の上限まで追跡する。
-            // .NET のドキュメント上、深さ上限は Windows が 63、Unix が 40。
-            // ループ・壊れたリンク・非リンクは null を返す（IOException になるケースは catch 側で握る）。
             var resolved = Directory.ResolveLinkTarget(lexical, returnFinalTarget: true);
             if (resolved is DirectoryInfo dirInfo && !string.IsNullOrWhiteSpace(dirInfo.FullName))
             {
@@ -157,7 +137,6 @@ public static class PathValidator
         }
         catch
         {
-            // 非対応パスや権限不足等は lexical チェックのみで判定
         }
 
         return normalizedCandidates;
@@ -176,7 +155,6 @@ public static class PathValidator
     {
         foreach (var candidate in candidates)
         {
-            // 1. ドライブのルートディレクトリチェック（C:\ 等の単独）
             var root = Path.GetPathRoot(candidate);
             if (string.Equals(root?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
                               candidate, StringComparison.OrdinalIgnoreCase))
@@ -184,14 +162,9 @@ public static class PathValidator
                 return true;
             }
 
-            // 2. 完全一致
             if (protectedSet.Contains(candidate))
                 return true;
 
-            // 3. サブディレクトリ一致（IsSystemCriticalDirectory のみ有効化）
-            //    `C:\Windows\System32\drivers` 等を保護するため `<protected>\` で始まるパスもブロック。
-            //    一般保護（IsProtectedDirectory）は Desktop/Documents 等が含まれており、
-            //    サブディレクトリ展開は正常系として許可されるべきなので false で運用。
             if (matchSubdirectories)
             {
                 foreach (var protectedFolder in protectedSet)
@@ -213,13 +186,10 @@ public static class PathValidator
         {
             if (string.IsNullOrWhiteSpace(path)) return true;
             var candidates = ResolveNormalizedCandidates(path);
-            // 一般保護: Desktop / Documents 等の上書き・削除を拒否する目的。
-            // サブディレクトリは「正常な展開先」として許可（matchSubdirectories=false）。
             return IsAnyCandidateProtected(candidates, ProtectedFolders.Value, matchSubdirectories: false);
         }
         catch
         {
-            // エラーが発生した場合は安全のために保護されているとみなす
             return true;
         }
     }
@@ -241,12 +211,8 @@ public static class PathValidator
         {
             if (string.IsNullOrWhiteSpace(path)) return true;
             var candidates = ResolveNormalizedCandidates(path);
-            // 1. サブディレクトリも禁止する強保護: Windows / Program Files / System32 等。
-            //    `C:\Windows\System32\drivers` のような OS 内部パスも遮断する。
             if (IsAnyCandidateProtected(candidates, SystemCriticalSubdirFolders.Value, matchSubdirectories: true))
                 return true;
-            // 2. 完全一致のみ禁止: UserProfile 根（C:\Users\<user>）。
-            //    サブの Desktop / Documents / Downloads は正当な出力先として許可するため、サブまでは禁止しない。
             if (IsAnyCandidateProtected(candidates, SystemCriticalExactFolders.Value, matchSubdirectories: false))
                 return true;
             return false;
@@ -268,18 +234,15 @@ public static class PathValidator
         if (string.IsNullOrEmpty(path))
             return path;
 
-        // \\?\ プレフィックスは絶対パスにのみ有効。相対パスが渡された場合は絶対パスに変換。
         string fullPath;
         try { fullPath = Path.GetFullPath(path); } catch { return path; }
 
-        // 解決後のフルパス長で判定（入力が相対パスの場合、解決後に長くなりうる）
         if (fullPath.Length < MaxPathLength)
             return path;
 
         if (fullPath.StartsWith(LongPathPrefix, StringComparison.Ordinal))
             return fullPath;
 
-        // UNC パス: \\server\share → \\?\UNC\server\share
         if (fullPath.StartsWith(@"\\", StringComparison.Ordinal))
             return UncLongPathPrefix + fullPath[2..];
 

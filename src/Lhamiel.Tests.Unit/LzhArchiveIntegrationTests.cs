@@ -78,15 +78,15 @@ public sealed class LzhArchiveIntegrationTests(
             Directory.CreateDirectory(emptyDirectory);
 
             var unicodeSource = Path.Combine(source, "こんにちは.txt");
-            var skippedSource = Path.Combine(source, "選択除外.txt");
+            var secondSource = Path.Combine(source, "二つ目.txt");
             var ignoredSource = Path.Combine(source, ".DS_Store");
             File.WriteAllText(unicodeSource, UnicodeContents);
-            File.WriteAllText(skippedSource, "must not be extracted");
+            File.WriteAllText(secondSource, "second file");
             File.WriteAllText(ignoredSource, "system metadata");
             File.SetLastWriteTime(unicodeSource, FileTimestamp);
             Directory.SetLastWriteTime(emptyDirectory, DirectoryTimestamp);
             SourceBytes = new FileInfo(unicodeSource).Length
-                + new FileInfo(skippedSource).Length
+                + new FileInfo(secondSource).Length
                 + new FileInfo(ignoredSource).Length;
 
             Archive = Path.Combine(_temp.Path, "日本語書庫.lzh");
@@ -98,7 +98,7 @@ public sealed class LzhArchiveIntegrationTests(
                 cancellationToken,
                 [
                     (unicodeSource, "資料/こんにちは.txt"),
-                    (skippedSource, "除外フォルダ/子.txt"),
+                    (secondSource, "追加フォルダ/子.txt"),
                     (ignoredSource, ".DS_Store"),
                     (emptyDirectory, "資料/空/"),
                 ]);
@@ -111,11 +111,7 @@ public sealed class LzhArchiveIntegrationTests(
                 Archive,
                 Output,
                 progressCallback: value => ExtractionProgress.Add(value),
-                cancellationToken: cancellationToken,
-                skipRelativePaths: new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    "除外フォルダ",
-                });
+                cancellationToken: cancellationToken);
         }
 
         public ValueTask DisposeAsync()
@@ -129,18 +125,11 @@ public sealed class LzhArchiveIntegrationTests(
         value.IsIndeterminate && value.Status == App.Text("Progress.Finalizing");
 
     [Fact]
-    public void RoundTrip_CompressionSkipsNothing()
+    public void RoundTrip_CompressionPublishesTheArchiveAndSkipsNothing()
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), NativeAssetIsWindowsOnly);
 
         Assert.Equal(0, roundTrip.SkippedCount);
-    }
-
-    [Fact]
-    public void RoundTrip_CompressionPublishesTheArchive()
-    {
-        Assert.SkipWhen(!OperatingSystem.IsWindows(), NativeAssetIsWindowsOnly);
-
         Assert.True(File.Exists(roundTrip.Archive));
     }
 
@@ -170,7 +159,7 @@ public sealed class LzhArchiveIntegrationTests(
                 (".DS_Store", false),
                 ("資料/こんにちは.txt", false),
                 ("資料/空", true),
-                ("除外フォルダ/子.txt", false),
+                ("追加フォルダ/子.txt", false),
             ],
             roundTrip.ArchivedEntries
                 .Select(entry => (entry.Name, entry.IsDirectory))
@@ -208,7 +197,7 @@ public sealed class LzhArchiveIntegrationTests(
         Assert.SkipWhen(!OperatingSystem.IsWindows(), NativeAssetIsWindowsOnly);
 
         Assert.Equal(
-            ["資料", "除外フォルダ"],
+            ["資料", "追加フォルダ"],
             roundTrip.Structure.RootItemNames.Order(StringComparer.Ordinal).ToArray());
     }
 
@@ -228,14 +217,6 @@ public sealed class LzhArchiveIntegrationTests(
         Assert.SkipWhen(!OperatingSystem.IsWindows(), NativeAssetIsWindowsOnly);
 
         Assert.True(Directory.Exists(Path.Combine(roundTrip.Output, "資料", "空")));
-    }
-
-    [Fact]
-    public void RoundTrip_ExtractionLeavesOutTheDeselectedFolder()
-    {
-        Assert.SkipWhen(!OperatingSystem.IsWindows(), NativeAssetIsWindowsOnly);
-
-        Assert.False(File.Exists(Path.Combine(roundTrip.Output, "除外フォルダ", "子.txt")));
     }
 
     [Fact]
@@ -357,6 +338,57 @@ public sealed class LzhArchiveIntegrationTests(
         Assert.SkipWhen(!OperatingSystem.IsWindows(), NativeAssetIsWindowsOnly);
 
         Assert.Equal(MethodFixture.Contents, methods.ExtractedByMethod[selectedMethod]);
+    }
+
+    [Fact]
+    public async Task ExtractLzh_BrieflyLockedArchive_IsRetried()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), NativeAssetIsWindowsOnly);
+        using var temp = TestDirectory.Create(nameof(ExtractLzh_BrieflyLockedArchive_IsRetried));
+        var source = Path.Combine(temp.Path, "a.txt");
+        File.WriteAllText(source, "a");
+        var archive = Path.Combine(temp.Path, "locked.lzh");
+        await ArchiveCompressor.CompressFilesAsync(
+            [source], archive, Format.Lzh, cancellationToken: TestContext.Current.CancellationToken);
+        var output = Path.Combine(temp.Path, "out");
+
+        ArchiveExtractor.ArchiveStructureInfo structure;
+        using (new ExtractorBriefLock(archive, 100))
+            structure = ArchiveExtractor.GetArchiveStructureInfo(archive, cancellationToken: TestContext.Current.CancellationToken);
+        using (new ExtractorBriefLock(archive, 100))
+            await ArchiveExtractor.ExtractArchive(archive, output, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["a.txt"], structure.RootItemNames);
+        Assert.Equal("a", File.ReadAllText(Path.Combine(output, "a.txt")));
+    }
+
+    [Theory]
+    [InlineData(FileShare.Read)]
+    [InlineData(FileShare.None)]
+    public async Task ExtractLzh_HeldByAWriter_FailsOnlyWhenReadingIsNotShared(FileShare share)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), NativeAssetIsWindowsOnly);
+        using var temp = TestDirectory.Create(nameof(ExtractLzh_HeldByAWriter_FailsOnlyWhenReadingIsNotShared));
+        var source = Path.Combine(temp.Path, "a.txt");
+        File.WriteAllText(source, "a");
+        var archive = Path.Combine(temp.Path, "held.lzh");
+        await ArchiveCompressor.CompressFilesAsync(
+            [source], archive, Format.Lzh, cancellationToken: TestContext.Current.CancellationToken);
+        var output = Path.Combine(temp.Path, "out");
+
+        using var writer = new FileStream(archive, FileMode.Open, FileAccess.Write, share);
+        var extract = () => ArchiveExtractor.ExtractArchive(archive, output, cancellationToken: TestContext.Current.CancellationToken);
+
+        if (share == FileShare.None)
+        {
+            var error = await Assert.ThrowsAsync<IOException>(extract);
+            Assert.Equal(32, error.HResult & 0xffff);
+        }
+        else
+        {
+            await extract();
+            Assert.Equal("a", File.ReadAllText(Path.Combine(output, "a.txt")));
+        }
     }
 
     [Fact]
@@ -608,7 +640,6 @@ public sealed class LzhArchiveIntegrationTests(
     public void GetArchiveStructureInfo_Lzh_UsesStreamingEntryVisitor()
     {
         using var temp = TestDirectory.Create(nameof(GetArchiveStructureInfo_Lzh_UsesStreamingEntryVisitor));
-        // 大文字の .LHA 拡張子でも LZH 分岐に入ること（旧 IsLzhArchivePath の検査をここへ統合）。
         var archive = Path.Combine(temp.Path, "streaming.LHA");
         File.WriteAllBytes(archive, [0x00]);
         var backend = new StreamingOnlyBackend(
@@ -673,7 +704,7 @@ public sealed class LzhArchiveIntegrationTests(
         var backend = new UnsafeEntryBackend();
         using var scope = UseBackend(backend);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<UnsafeArchiveEntryException>(() =>
             ArchiveExtractor.ExtractArchive(
                 archive,
                 output,

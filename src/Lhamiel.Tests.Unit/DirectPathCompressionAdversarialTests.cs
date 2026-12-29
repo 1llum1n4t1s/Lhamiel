@@ -32,10 +32,6 @@ public class DirectPathCompressionAdversarialTests
             sources, archivePath, Format.Zip, progress, cancellationToken,
             settingsOverride: IncludeRootSettings());
 
-    // ==============================
-    // 境界値・極端入力
-    // ==============================
-
     /// <summary>@adversarial @category boundary @severity high。空ファイル（0 バイト）を直接パスで圧縮してもクラッシュしない。以前はコピー時に特殊処理していたが、直接パスでは 7z.dll に直接渡される。</summary>
     [Fact]
     public async Task ZeroByteFile_DirectPath_CompressesWithoutCrash()
@@ -71,14 +67,10 @@ public class DirectPathCompressionAdversarialTests
         }
         finally
         {
-            File.SetAttributes(file, FileAttributes.Normal); // 後始末のために読み取り専用を解除
+            File.SetAttributes(file, FileAttributes.Normal);
         }
         AssertNoLeakedTempDirs(snapshot);
     }
-
-    // ==============================
-    // 並行性・レースコンディション
-    // ==============================
 
     /// <summary>
     /// @adversarial @category concurrency @severity high。ファイルを追加している途中（Save の前）にキャンセルされても、
@@ -113,12 +105,6 @@ public class DirectPathCompressionAdversarialTests
         AssertNoLeakedTempDirs(snapshot);
     }
 
-    // ==============================
-    // 状態遷移の矛盾
-    // ==============================
-
-    // 走査後のファイル消失は FileDeletionTimingTests.DeletedBeforeAdd_SkippedAndArchiveCreated が検証する。
-
     /// <summary>
     /// @adversarial @category state @severity medium。空のディレクトリのみを圧縮した場合、root 自身を空ディレクトリエントリとして含む
     /// 有効なアーカイブを作る (codex P2 #3384620482)。走査時のディレクトリ一覧は子ディレクトリだけを含むため、
@@ -137,10 +123,6 @@ public class DirectPathCompressionAdversarialTests
 
         Assert.Equal(["empty_folder"], ArchiveDirectoryNames(archivePath));
     }
-
-    // ==============================
-    // 環境異常・カオステスト
-    // ==============================
 
     /// <summary>@adversarial @category chaos @severity high。出力先ディレクトリが存在しない場合に自動作成される。</summary>
     [Fact]

@@ -4,17 +4,15 @@
     <ResourceInclude Source="avares://Lhamiel/Resources/Locales/en_US.axaml"/>
   </ResourceDictionary.MergedDictionaries>
 
-  <!-- Window Titles -->
   <x:String x:Key="Text.Error.DirectoryLinkCompressionOutput" xml:space="preserve">சுருக்கக் கோப்பின் வெளியீட்டு இடம் ஒரு கோப்புறைக்கான இணைப்பாக இருப்பதால் அதை மேலெழுத முடியாது: {0}</x:String>
+  <x:String x:Key="Text.Error.OutputReplacesSource" xml:space="preserve">வெளியீட்டு இடம் சுருக்க வேண்டிய உருப்படிகளுடன் ஒன்றிணைவதால் அதை மேலெழுத முடியாது. வேறு இடத்தைத் தேர்ந்தெடுக்கவும்: {0}</x:String>
   <x:String x:Key="Text.Progress.TargetCount" xml:space="preserve">{0} உருப்படிகள்</x:String>
   <x:String x:Key="Text.Progress.CancelAll" xml:space="preserve">அனைத்தையும் ரத்துசெய்</x:String>
   <x:String x:Key="Text.Progress.Title" xml:space="preserve">செயலாக்கம்...</x:String>
 
-  <!-- Drop Zone -->
   <x:String x:Key="Text.DropZone.Message" xml:space="preserve">சுருக்க அல்லது பிரித்தெடுக்க கோப்புகளை இங்கே இழுக்கவும்</x:String>
   <x:String x:Key="Text.DropZone.Footer" xml:space="preserve">சுருக்க அல்லது பிரித்தெடுக்க கோப்புகளை இந்த சாளரத்தில் இழுத்து விடவும்</x:String>
 
-  <!-- Settings Tabs -->
   <x:String x:Key="Text.Settings.Tab.General" xml:space="preserve">பொது</x:String>
   <x:String x:Key="Text.Settings.Tab.Extraction" xml:space="preserve">பிரித்தெடுத்தல்</x:String>
   <x:String x:Key="Text.Settings.Tab.Compression" xml:space="preserve">சுருக்கம்</x:String>
@@ -27,7 +25,6 @@
   <x:String x:Key="Text.Sidebar.Association" xml:space="preserve">இணைப்பு</x:String>
   <x:String x:Key="Text.Sidebar.Version" xml:space="preserve">பதிப்பு</x:String>
 
-  <!-- General Settings -->
   <x:String x:Key="Text.Settings.Theme.Header" xml:space="preserve">தீம்</x:String>
   <x:String x:Key="Text.Settings.Theme.Tooltip" xml:space="preserve">பயன்பாட்டின் தீமை மாற்றவும்</x:String>
   <x:String x:Key="Text.Settings.Theme.System" xml:space="preserve">அமைப்பு (OS ஐ பின்பற்று)</x:String>
@@ -50,7 +47,6 @@
   <x:String x:Key="Text.Settings.ContextMenu.EnableCompression" xml:space="preserve">“Lhamiel மூலம் சுருக்கு” என்பதைக் காட்டு</x:String>
   <x:String x:Key="Text.Settings.Language.Header" xml:space="preserve">மொழி</x:String>
 
-  <!-- Output Settings (shared) -->
   <x:String x:Key="Text.Settings.Output.Header" xml:space="preserve">வெளியீட்டு அடைவு</x:String>
   <x:String x:Key="Text.Settings.Output.SameDirectory" xml:space="preserve">மூலக் கோப்பின் அதே அடைவில் வெளியிடு</x:String>
   <x:String x:Key="Text.Settings.Output.SpecifyDirectory" xml:space="preserve">ஒரு அடைவைக் குறிப்பிடு</x:String>
@@ -58,12 +54,10 @@
   <x:String x:Key="Text.Settings.Output.BrowseExtraction" xml:space="preserve">பிரித்தெடுக்கும் கோப்புறையைத் தேர்ந்தெடுக்கவும்</x:String>
   <x:String x:Key="Text.Settings.Output.BrowseCompression" xml:space="preserve">சுருக்கக் கோப்புறையைத் தேர்ந்தெடுக்கவும்</x:String>
 
-  <!-- Extraction Settings -->
   <x:String x:Key="Text.Settings.Extraction.OpenFolder" xml:space="preserve">பிரித்தெடுத்த பின் இலக்கு கோப்புறையைத் திற</x:String>
   <x:String x:Key="Text.Settings.Extraction.OptionHeader" xml:space="preserve">பிரித்தெடுக்கும் விருப்பங்கள்</x:String>
   <x:String x:Key="Text.Settings.Extraction.CreateFolder" xml:space="preserve">காப்பக பெயருடன் கோப்புறையை உருவாக்கவும்</x:String>
 
-  <!-- Compression Settings -->
   <x:String x:Key="Text.Settings.Compression.OpenFolder" xml:space="preserve">சுருக்கிய பின் இலக்கு கோப்புறையைத் திற</x:String>
   <x:String x:Key="Text.Settings.Compression.OptionHeader" xml:space="preserve">சுருக்க விருப்பங்கள்</x:String>
   <x:String x:Key="Text.Settings.Compression.MergeOption" xml:space="preserve">பல கோப்புகளை ஒரே காப்பகமாக சுருக்கு</x:String>
@@ -97,7 +91,6 @@
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Invalid" xml:space="preserve">ஒரு வரிக்கு ஒரு எளிய கோப்புப் பெயரை உள்ளிடவும். பாதைகள், காட்டுக்குறிகள் மற்றும் ஒதுக்கப்பட்ட பெயர்கள் அனுமதிக்கப்படாது.</x:String>
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Notice" xml:space="preserve">இந்தப் பெயர் பட்டியல் Lhamiel முழுவதற்குமான அமைப்பு. இது தேட வேண்டிய கோப்புகளைச் சொல்கிறது; விலக்கு விதிகளை அல்ல.</x:String>
 
-  <!-- Compression Level Names -->
   <x:String x:Key="Text.CompressionLevel.None" xml:space="preserve">சுருக்கமில்லை</x:String>
   <x:String x:Key="Text.CompressionLevel.Fastest" xml:space="preserve">மிக வேகமான</x:String>
   <x:String x:Key="Text.CompressionLevel.Fast" xml:space="preserve">வேகமான</x:String>
@@ -105,7 +98,6 @@
   <x:String x:Key="Text.CompressionLevel.Maximum" xml:space="preserve">அதிகபட்ச</x:String>
   <x:String x:Key="Text.CompressionLevel.Ultra" xml:space="preserve">உச்ச</x:String>
 
-  <!-- Association Settings -->
   <x:String x:Key="Text.Settings.Association.SelectAll" xml:space="preserve">அனைத்தையும் தேர்</x:String>
   <x:String x:Key="Text.Settings.Association.DeselectAll" xml:space="preserve">அனைத்தையும் நீக்கு</x:String>
   <x:String x:Key="Text.Settings.Association.IconHeader" xml:space="preserve">கோப்பு ஐகான்</x:String>
@@ -116,7 +108,6 @@
   <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">பனிக்கட்டிக் கோப்புறை</x:String>
   <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">இளஞ்சிவப்பு தோல் கோப்புறை</x:String>
 
-  <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">காப்பக சுருக்கம் &amp; பிரித்தெடுத்தல் கருவி</x:String>
   <x:String x:Key="Text.Version.Label" xml:space="preserve">பதிப்பு</x:String>
   <x:String x:Key="Text.Version.SevenZipLabel" xml:space="preserve">7-Zip</x:String>
@@ -151,13 +142,11 @@
   <x:String x:Key="Text.Support.CodeSent" xml:space="preserve">சரிபார்ப்புக் குறியீடு உங்கள் மின்னஞ்சலுக்கு அனுப்பப்பட்டது.</x:String>
   <x:String x:Key="Text.Support.ServerUnreachable" xml:space="preserve">ஆதரவு சேவையை அணுக முடியவில்லை. பின்னர் மீண்டும் முயற்சிக்கவும்.</x:String>
 
-  <!-- Buttons -->
   <x:String x:Key="Text.Button.Cancel" xml:space="preserve">ரத்துசெய்</x:String>
   <x:String x:Key="Text.Button.OK" xml:space="preserve">சரி</x:String>
   <x:String x:Key="Text.Button.Yes" xml:space="preserve">ஆம்</x:String>
   <x:String x:Key="Text.Button.No" xml:space="preserve">இல்லை</x:String>
 
-  <!-- Progress Window -->
   <x:String x:Key="Text.Progress.Processing" xml:space="preserve">செயலாக்கம்</x:String>
   <x:String x:Key="Text.Progress.Cancelled" xml:space="preserve">ரத்துசெய்யப்பட்டது.</x:String>
   <x:String x:Key="Text.Progress.PreparingFiles" xml:space="preserve">கோப்புகள் தயாராகின்றன...</x:String>
@@ -170,15 +159,11 @@
   <x:String x:Key="Text.Progress.Finalizing" xml:space="preserve">நிறைவு செய்யப்படுகிறது...</x:String>
   <x:String x:Key="Text.Progress.CheckingDiskSpace" xml:space="preserve">காலி இடம் சரிபார்க்கப்படுகிறது...</x:String>
 
-  <!-- Overwrite Dialog -->
-
-  <!-- Dialog Titles (MessageService) -->
   <x:String x:Key="Text.Dialog.Error" xml:space="preserve">பிழை</x:String>
   <x:String x:Key="Text.Dialog.Info" xml:space="preserve">தகவல்</x:String>
   <x:String x:Key="Text.Dialog.Completed" xml:space="preserve">நிறைவடைந்தது</x:String>
   <x:String x:Key="Text.Dialog.Details" xml:space="preserve">விவரங்கள்: </x:String>
 
-  <!-- Error Messages -->
   <x:String x:Key="Text.Error.FileNotFound" xml:space="preserve">குறிப்பிட்ட கோப்பு கிடைக்கவில்லை.\n{0}</x:String>
   <x:String x:Key="Text.Error.FolderNotFound" xml:space="preserve">குறிப்பிட்ட கோப்பு அல்லது கோப்புறை கிடைக்கவில்லை.\n{0}</x:String>
   <x:String x:Key="Text.Error.IpcForwardFailed">இயங்கிக்கொண்டிருக்கும் Lhamiel நிகழ்வுடன் தொடர்புகொள்ள முடியவில்லை. அது புதுப்பிக்கப்பட்டுக் கொண்டிருக்கலாம். உங்கள் கோரிக்கை செயலாக்கப்படவில்லை; சிறிது நேரம் கழித்து மீண்டும் முயலுங்கள்.</x:String>
@@ -195,12 +180,10 @@
   <x:String x:Key="Text.Error.DeselectAll" xml:space="preserve">அனைத்தையும் நீக்கும் போது பிழை ஏற்பட்டது.</x:String>
   <x:String x:Key="Text.Error.ExtractionTitle" xml:space="preserve">பிரித்தெடுத்தல் பிழை</x:String>
 
-  <!-- Shortcut Messages -->
   <x:String x:Key="Text.Shortcut.Created" xml:space="preserve">டெஸ்க்டாப்பில் குறுக்குவழி உருவாக்கப்பட்டது.</x:String>
   <x:String x:Key="Text.Shortcut.Failed" xml:space="preserve">குறுக்குவழியை உருவாக்க இயலவில்லை.</x:String>
   <x:String x:Key="Text.Shortcut.Error" xml:space="preserve">குறுக்குவழியை உருவாக்கும் போது பிழை ஏற்பட்டது.</x:String>
 
-  <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ புதுப்பிப்புகளைச் சரிபார்க்கும் போது பிழை ஏற்பட்டது.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">புதுப்பிப்பு சரிபார்ப்பு காலாவதியானது.</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">புதுப்பிப்பு பதிவிறக்கப்பட்டது. பயன்படுத்துகிறது...</x:String>
@@ -210,10 +193,10 @@
   <x:String x:Key="Text.Update.RepoNotConfigured" xml:space="preserve">புதுப்பிப்பு களஞ்சியம் கட்டமைக்கப்படவில்லை.</x:String>
   <x:String x:Key="Text.Update.DevSkip" xml:space="preserve">மேம்பாட்டு சூழலில் புதுப்பிப்புகளைச் சரிபார்க்க இயலாது.</x:String>
 
-  <!-- Self Update Dialog (VelopackUpdateDialog.Avalonia) -->
   <x:String x:Key="Text.Close" xml:space="preserve">மூடு</x:String>
   <x:String x:Key="Text.SelfUpdate.Title" xml:space="preserve">மென்பொருள் புதுப்பி</x:String>
   <x:String x:Key="Text.SelfUpdate.Available" xml:space="preserve">இந்த மென்பொருளின் புதிய பதிப்பு கிடைக்கிறது: </x:String>
+  <x:String x:Key="Text.SelfUpdate.WaitingForOperations" xml:space="preserve">நிறுவும் முன் சுருக்கம் அல்லது பிரித்தெடுப்பு முடியக் காத்திருக்கிறது: </x:String>
   <x:String x:Key="Text.SelfUpdate.Checking" xml:space="preserve">புதுப்பிப்புகளைச் சரிபார்க்கிறது…</x:String>
   <x:String x:Key="Text.SelfUpdate.Error" xml:space="preserve">புதுப்பிப்புகளைச் சரிபார்க்க முடியவில்லை!</x:String>
   <x:String x:Key="Text.SelfUpdate.DownloadAndInstall" xml:space="preserve">பதிவிறக்கி நிறுவு</x:String>
@@ -224,7 +207,6 @@
   <x:String x:Key="Text.Settings.Version.SkippedVersion" xml:space="preserve">{0} இன் புதுப்பிப்பு அறிவிப்புகள் தவிர்க்கப்படுகின்றன</x:String>
   <x:String x:Key="Text.Settings.Version.ClearSkippedVersion" xml:space="preserve">தவிர்ப்பை ரத்து செய்</x:String>
 
-  <!-- Error Handler -->
   <x:String x:Key="Text.ErrorHandler.FileNotFound" xml:space="preserve">காப்பகக் கோப்பு கிடைக்கவில்லை</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundDetail" xml:space="preserve">குறிப்பிட்ட கோப்பு இல்லை: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundAction" xml:space="preserve">கோப்பு பாதையைச் சரிபார்த்து கோப்பு இருப்பதை உறுதிசெய்யவும்.</x:String>
@@ -259,13 +241,10 @@
   <x:String x:Key="Text.ErrorHandler.LastModified" xml:space="preserve">கடைசியாக மாற்றப்பட்டது: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileInfoFailed" xml:space="preserve">கோப்பு தகவலைப் பெற இயலவில்லை</x:String>
 
-  <!-- Partial Extraction -->
-
   <x:String x:Key="Text.Conflict.ColumnLeft" xml:space="preserve">தற்போதைய இடம் {0}</x:String>
   <x:String x:Key="Text.Conflict.ColumnRight" xml:space="preserve">இலக்கு {0}</x:String>
 
 
-  <!-- Disk Space Dialog -->
   <x:String x:Key="Text.DiskSpace.Title" xml:space="preserve">போதுமான வட்டு இடம் இல்லை</x:String>
   <x:String x:Key="Text.DiskSpace.Required" xml:space="preserve">தேவையான இடம்:</x:String>
   <x:String x:Key="Text.DiskSpace.Available" xml:space="preserve">கிடைக்கும் இடம்:</x:String>
@@ -275,10 +254,8 @@
   <x:String x:Key="Text.DiskSpace.Retry" xml:space="preserve">மீண்டும் முயற்சி</x:String>
   <x:String x:Key="Text.DiskSpace.Cancel" xml:space="preserve">ரத்துசெய்</x:String>
 
-  <!-- Progress Notice -->
   <x:String x:Key="Text.Progress.ConflictNotice" xml:space="preserve">நகல் கோப்புகள் இருந்தால், பிரித்தெடுத்த பின் உறுதிப்படுத்தல் உரையாடல் தோன்றும்</x:String>
 
-  <!-- File Conflict Dialog -->
   <x:String x:Key="Text.Conflict.Header" xml:space="preserve">{0} கோப்பு மோதல்கள்</x:String>
   <x:String x:Key="Text.Conflict.Description.Compress" xml:space="preserve">காப்பகத்தில் சேர்க்க வேண்டிய கோப்புகளைத் தேர்ந்தெடுக்கவும். பல தேர்ந்தெடுத்தால், எண்கள் சேர்க்கப்படும்.</x:String>
   <x:String x:Key="Text.Conflict.Description.Extract" xml:space="preserve">எந்த கோப்புகளை வைத்திருக்க விரும்புகிறீர்கள்?</x:String>
@@ -286,6 +263,7 @@
   <x:String x:Key="Text.Conflict.Continue" xml:space="preserve">தொடரவும்</x:String>
   <x:String x:Key="Text.Conflict.Cancel" xml:space="preserve">ரத்துசெய்</x:String>
   <x:String x:Key="Text.Conflict.OverwriteAll" xml:space="preserve">அனைத்தையும் மேலெழுது</x:String>
+  <x:String x:Key="Text.Conflict.KeepAll" xml:space="preserve">அனைத்தையும் வைத்திரு</x:String>
   <x:String x:Key="Text.Overwrite.ConfirmTitle" xml:space="preserve">மேலெழுதலை உறுதிசெய்</x:String>
   <x:String x:Key="Text.Overwrite.Header" xml:space="preserve">அதே பெயரில் கோப்பு ஏற்கனவே உள்ளது</x:String>
   <x:String x:Key="Text.Overwrite.Description" xml:space="preserve">மேலெழுதினால், ஏற்கனவே உள்ள கோப்பு புதிய காப்பகத்தால் மாற்றப்படும்.</x:String>
@@ -300,16 +278,15 @@
   <x:String x:Key="Text.Overwrite.SourceMore" xml:space="preserve">மேலும் {0}</x:String>
   <x:String x:Key="Text.Overwrite.Overwrite" xml:space="preserve">மேலெழுது</x:String>
 
-  <!-- Info display -->
   <x:String x:Key="Text.Info.Unknown" xml:space="preserve">தெரியாது</x:String>
   <x:String x:Key="Text.Info.LicenseLoadFailed" xml:space="preserve">உரிம தகவலை ஏற்ற இயலவில்லை.</x:String>
 
-  <!-- Error messages (exceptions) -->
   <x:String x:Key="Text.Error.DiskSpaceCancelled" xml:space="preserve">போதுமான வட்டு இடம் இல்லாததால் ரத்துசெய்யப்பட்டது.</x:String>
   <x:String x:Key="Text.Error.UserCancelledExtraction" xml:space="preserve">பயனர் பிரித்தெடுத்தலை ரத்துசெய்தார்.</x:String>
   <x:String x:Key="Text.Error.ArchiveNotFound" xml:space="preserve">காப்பகக் கோப்பு கிடைக்கவில்லை: {0}</x:String>
   <x:String x:Key="Text.Error.PreparationFailed" xml:space="preserve">இலக்கை தயார் செய்யும்போது பிழை ஏற்பட்டது. கோப்பு பயன்பாட்டில் இருக்கலாம் அல்லது நீக்குவதற்கான அனுமதி இல்லை.</x:String>
-  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">உள்ளடக்கங்களை இலக்குக்கு நகர்த்த இயலவில்லை. அசல் உள்ளடக்கங்கள் காப்புப் பிரதி இடத்தில் உள்ளன.</x:String>
+  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">உள்ளடக்கங்களை இலக்குக்கு நகர்த்த இயலவில்லை.</x:String>
+  <x:String x:Key="Text.Error.OriginalKeptAt" xml:space="preserve">அசல் உள்ளடக்கங்கள் இங்கே உள்ளன:</x:String>
   <x:String x:Key="Text.Error.NoFilesToCompress" xml:space="preserve">சுருக்குவதற்கு கோப்புகள் குறிப்பிடப்படவில்லை.</x:String>
   <x:String x:Key="Text.Error.PathNotFound" xml:space="preserve">குறிப்பிட்ட பாதை கிடைக்கவில்லை: {0}</x:String>
   <x:String x:Key="Text.Error.SaveSettingsFailed" xml:space="preserve">அமைப்புகளைச் சேமிக்க இயலவில்லை: {0}</x:String>
@@ -318,24 +295,20 @@
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel ஆல் settings.json ஐப் படிக்க முடியவில்லை, இயல்புநிலை அமைப்புகளுடன் தொடங்கியது. இந்த அமர்வில் செய்யும் மாற்றங்கள் சேமிக்கப்படாது. சேமித்த சுருக்கக் கடவுச்சொல்லும் கடவுச்சொல் பாதுகாப்பு அமைப்பும் படிக்கப்படவில்லை, எனவே காப்பகங்கள் கடவுச்சொல் பாதுகாப்பு இல்லாமல் உருவாக்கப்படலாம். வேறு Lhamiel அல்லது பயன்பாடு settings.json ஐத் திறந்துள்ளதா எனச் சரிபார்த்து, Lhamiel ஐ மீண்டும் தொடங்கவும்.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">settings.json ஐப் படிக்க முடியாததால், இந்த மாற்றத்தை (வலது-கிளிக் மெனு, கோப்பு தொடர்புகள், ஐகான்கள், குறுக்குவழிகள்) செயல்படுத்த முடியாது. பயன்பாட்டை மீண்டும் தொடங்கவும்.</x:String>
 
-  <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">பாதை சரிபார்ப்பு தோல்வியடைந்தது: {0}</x:String>
   <x:String x:Key="Text.Error.ProtectedDirectory" xml:space="preserve">'{0}' கணினியால் பாதுகாக்கப்பட்டுள்ளது மற்றும் மேலெழுத முடியாது. வேறு இடத்தைத் தேர்ந்தெடுக்கவும்.</x:String>
   <x:String x:Key="Text.Compressor.Processing" xml:space="preserve">சுருக்குகிறது...</x:String>
   <x:String x:Key="Text.Error.ZipSlipDetected" xml:space="preserve">பிரித்தெடுப்பதற்கான இலக்கிற்கு வெளியே சுட்டிக்காட்டும் பாதுகாப்பற்ற உள்ளீட்டை காப்பகம் கொண்டுள்ளது: {0}</x:String>
 
-  <!-- Password Dialog -->
   <x:String x:Key="Text.Password.Title" xml:space="preserve">கடவுச்சொல் தேவை</x:String>
   <x:String x:Key="Text.Password.Message" xml:space="preserve">இந்த காப்பகம் கடவுச்சொல்லால் பாதுகாக்கப்பட்டுள்ளது. பிரித்தெடுக்க கடவுச்சொல்லை உள்ளிடவும்.</x:String>
   <x:String x:Key="Text.Password.Placeholder" xml:space="preserve">கடவுச்சொல்</x:String>
   <x:String x:Key="Text.Password.WrongPasswordRetry" xml:space="preserve">முந்தைய கடவுச்சொல் தவறானது. மீண்டும் முயற்சிக்கவும்.</x:String>
 
-  <!-- Encryption-related error -->
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPassword" xml:space="preserve">கடவுச்சொல் தேவை அல்லது தவறு</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordDetail" xml:space="preserve">இந்த காப்பகம் கடவுச்சொல்லால் பாதுகாக்கப்பட்டுள்ளது. கடவுச்சொல் வழங்கப்படவில்லை அல்லது பொருந்தவில்லை: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordAction" xml:space="preserve">பிரித்தெடுப்பதை மீண்டும் முயற்சித்து சரியான கடவுச்சொல்லை உள்ளிடவும்.</x:String>
 
-  <!-- கடவுச்சொல் பாதுகாப்பு (v1.0.181+) -->
   <x:String x:Key="Text.Settings.Compression.PasswordHeader" xml:space="preserve">கடவுச்சொல் பாதுகாப்பு</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePassword" xml:space="preserve">கடவுச்சொல்லால் பாதுகாக்கவும்</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePasswordDescription" xml:space="preserve">ZIP-க்கு AES-256 (WinZip AE-2), 7z-க்கு AES-256 மூலம் குறியாக்குகிறது.</x:String>

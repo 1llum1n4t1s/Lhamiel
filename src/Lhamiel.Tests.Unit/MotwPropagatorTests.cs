@@ -23,8 +23,6 @@ public sealed class MotwPropagatorTests : IDisposable
 
     private static string? ReadAds(string file) => File.Exists(file + Ads) ? File.ReadAllText(file + Ads) : null;
 
-    // ReadZoneIdentifier
-
     [Fact]
     public void ReadZoneIdentifier_FileWithAds_ReturnsContent()
     {
@@ -54,8 +52,6 @@ public sealed class MotwPropagatorTests : IDisposable
     {
         Assert.Null(MotwPropagator.ReadZoneIdentifier(Path.Combine(_temp.Path, "missing.zip")));
     }
-
-    // PropagateToDirectory
 
     [Fact]
     public void PropagateToDirectory_WritesToAllFilesAtEveryDepth()
@@ -112,8 +108,6 @@ public sealed class MotwPropagatorTests : IDisposable
         Assert.Throws<OperationCanceledException>(() => MotwPropagator.PropagateToDirectory(_temp.Path, ZoneContent, cts.Token));
     }
 
-    // TryWriteZoneIdentifier
-
     [Fact]
     public void TryWriteZoneIdentifier_RegularFile_WritesAndReturnsTrue()
     {
@@ -122,6 +116,26 @@ public sealed class MotwPropagatorTests : IDisposable
         var written = MotwPropagator.TryWriteZoneIdentifier(file, ZoneContent);
 
         Assert.Equal((true, ZoneContent), (written, ReadAds(file)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryWriteZoneIdentifier_KeepsTheTimestampAndAttributes(bool readOnly)
+    {
+        var file = Make("keep.txt");
+        var modified = new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(file, modified);
+        if (readOnly) File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
+        var attributes = File.GetAttributes(file);
+        try
+        {
+            var written = MotwPropagator.TryWriteZoneIdentifier(file, ZoneContent);
+
+            Assert.Equal((true, ZoneContent), (written, ReadAds(file)));
+            Assert.Equal((modified, attributes), (File.GetLastWriteTimeUtc(file), File.GetAttributes(file)));
+        }
+        finally { File.SetAttributes(file, FileAttributes.Normal); }
     }
 
     [Fact]

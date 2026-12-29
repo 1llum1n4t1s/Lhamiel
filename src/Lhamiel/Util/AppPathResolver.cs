@@ -18,29 +18,24 @@ public static class AppPathResolver
     {
         try
         {
-            // Environment.ProcessPath（単一ファイル公開・Native AOT対応）
             var processPath = Environment.ProcessPath;
             if (!string.IsNullOrEmpty(processPath) && File.Exists(processPath))
                 return processPath;
 
-            // フォールバック: Process.GetCurrentProcess().MainModule.FileName
             using var process = Process.GetCurrentProcess();
             processPath = process.MainModule?.FileName;
             if (!string.IsNullOrEmpty(processPath) && File.Exists(processPath))
                 return processPath;
 
-            // ベースディレクトリからexeファイルを探す
             var baseDirectory = AppContext.BaseDirectory;
             var exeFiles = Directory.GetFiles(baseDirectory, "*.exe");
             if (exeFiles.Length > 0)
             {
-                // Lhamiel.exe を優先
                 var mainExe = exeFiles.FirstOrDefault(f =>
                     Path.GetFileName(f).Equals("Lhamiel.exe", StringComparison.OrdinalIgnoreCase));
                 return mainExe ?? exeFiles[0];
             }
 
-            // 最終フォールバック: AppContext.BaseDirectory + Lhamiel.exe
             var assemblyPath = AppContext.BaseDirectory;
             if (!string.IsNullOrEmpty(assemblyPath))
             {

@@ -20,14 +20,12 @@
                     TintColor="{DynamicResource Color.Window}" />
             </ExperimentalAcrylicBorder.Material>
         </ExperimentalAcrylicBorder>
-        <!-- 白いデスクトップが透けても文字とのコントラストを保つテーマ色のスクリム -->
         <Border
             Background="{DynamicResource Brush.Window}"
             IsHitTestVisible="False"
             Opacity="0.5" />
         <Grid x:Name="DialogBody" RowDefinitions="Auto,Auto">
 
-            <!--  メッセージ  -->
             <TextBlock
                 x:Name="MessageText"
                 Grid.Row="0"
@@ -35,7 +33,6 @@
                 Foreground="{DynamicResource Brush.FG1}"
                 TextWrapping="Wrap" />
 
-            <!--  ボタン  -->
             <StackPanel x:Name="DialogActions"
                 Grid.Row="1"
                 HorizontalAlignment="Right"

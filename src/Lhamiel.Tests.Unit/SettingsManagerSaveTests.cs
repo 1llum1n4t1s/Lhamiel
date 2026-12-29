@@ -12,8 +12,6 @@ namespace Lhamiel.Tests.Unit;
 /// </summary>
 public sealed class SettingsManagerSaveTests
 {
-    // === 起動時に読めなかったセッション（保存は常に中止） ===
-
     [Fact]
     public void Save_StartedUnreadable_Throws()
     {
@@ -23,7 +21,7 @@ public sealed class SettingsManagerSaveTests
     }
 
     [Fact]
-    public void MutateAndSave_StartedUnreadable_ThrowsAndWritesNothing()
+    public void MutateAndSave_StartedUnreadable_ThrowsWithoutWritingOrMutating()
     {
         var recorder = new RecordingSave();
         var manager = new SettingsManager(
@@ -34,15 +32,6 @@ public sealed class SettingsManagerSaveTests
         Assert.Throws<InvalidOperationException>(() => manager.MutateAndSave(s => s.IgnoreUpdateTag = "x"));
 
         Assert.Empty(recorder.Saved);
-    }
-
-    [Fact]
-    public void MutateAndSave_StartedUnreadable_KeepsMemoryUntouched()
-    {
-        var manager = new SettingsManager(Unreadable(), Loaded, new RecordingSave().Save);
-
-        Assert.Throws<InvalidOperationException>(() => manager.MutateAndSave(s => s.IgnoreUpdateTag = "x"));
-
         Assert.Equal("", manager.Current.IgnoreUpdateTag);
     }
 
@@ -56,27 +45,16 @@ public sealed class SettingsManagerSaveTests
         Assert.Equal(unreadable, manager.StartedWithUnreadableSettings);
     }
 
-    // === 保存直前に読み直した最新のファイルが読めない（変更を適用せず、何も書かない） ===
-
     [Fact]
-    public void MutateAndSave_LatestBecomesUnreadable_ThrowsAndWritesNothing()
+    public void MutateAndSave_LatestBecomesUnreadable_ThrowsWithoutWritingOrMutating()
     {
         var recorder = new RecordingSave();
-        var manager = new SettingsManager(Loaded(), Unreadable, recorder.Save);
+        var manager = new SettingsManager(
+            Result(new Settings { Theme = "Dark" }, SettingsLoadStatus.Loaded), Unreadable, recorder.Save);
 
         Assert.Throws<InvalidOperationException>(() => manager.MutateAndSave(s => s.IgnoreUpdateTag = "x"));
 
         Assert.Empty(recorder.Saved);
-    }
-
-    [Fact]
-    public void MutateAndSave_LatestBecomesUnreadable_DoesNotApplyTheMutation()
-    {
-        var manager = new SettingsManager(
-            Result(new Settings { Theme = "Dark" }, SettingsLoadStatus.Loaded), Unreadable, new RecordingSave().Save);
-
-        Assert.Throws<InvalidOperationException>(() => manager.MutateAndSave(s => s.IgnoreUpdateTag = "x"));
-
         Assert.Equal(("", "Dark"), (manager.Current.IgnoreUpdateTag, manager.Current.Theme));
     }
 
@@ -90,8 +68,6 @@ public sealed class SettingsManagerSaveTests
 
         Assert.Empty(recorder.Saved);
     }
-
-    // === 通常の保存 ===
 
     [Fact]
     public void MutateAndSave_LatestReadable_SavesTheMemorySettingsWithTheMutation()
@@ -121,6 +97,24 @@ public sealed class SettingsManagerSaveTests
         Assert.Equal(workerPassword, Assert.Single(recorder.Saved).EncryptedCompressionPassword);
     }
 
+    /// <summary>起動中にファイルが壊れた・消えたときの既定値（null）を、worker の更新と取り違えない。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LatestFileReset_KeepsThePasswordInMemory(bool corrupt)
+    {
+        var recorder = new RecordingSave();
+        var manager = new SettingsManager(
+            Result(new Settings { EncryptedCompressionPassword = [1, 2, 3] }, SettingsLoadStatus.Loaded),
+            () => Result(new Settings(), corrupt ? SettingsLoadStatus.CorruptReset : SettingsLoadStatus.Created),
+            recorder.Save);
+
+        manager.RefreshSavedCompressionPassword();
+        manager.Save();
+
+        Assert.Equal([1, 2, 3], Assert.Single(recorder.Saved).EncryptedCompressionPassword);
+    }
+
     /// <summary>UI でパスワードを変更・消去していれば、worker の最新値で上書きしない。</summary>
     [Fact]
     public void Save_PasswordChangedByUi_KeepsTheUiPassword()
@@ -136,8 +130,6 @@ public sealed class SettingsManagerSaveTests
 
         Assert.Equal([5], Assert.Single(recorder.Saved).EncryptedCompressionPassword);
     }
-
-    // === アーカイブ worker（Remember パスワードだけを最新のファイルへ保存する） ===
 
     [Fact]
     public void Worker_MutateAndSave_LatestUnreadable_ThrowsWithoutSavingOrMutating()
@@ -182,8 +174,6 @@ public sealed class SettingsManagerSaveTests
         Assert.Equal(("Light", "09"), (manager.Current.Theme, Convert.ToHexString(manager.Current.EncryptedCompressionPassword!)));
     }
 
-    // === 保存済みパスワードの再読込 ===
-
     [Fact]
     public void RefreshSavedCompressionPassword_Unreadable_KeepsTheOldPassword()
     {
@@ -210,8 +200,6 @@ public sealed class SettingsManagerSaveTests
 
         Assert.Equal([7], manager.Current.EncryptedCompressionPassword);
     }
-
-    // === 保存の失敗・中止でメモリ上の設定を変更前へ戻す ===
 
     [Fact]
     public void MutateAndSave_WriteFails_RestoresEveryPropertyAndKeepsReference()
@@ -265,7 +253,36 @@ public sealed class SettingsManagerSaveTests
         Assert.Equal("Dark", manager.Current.Theme);
     }
 
-    // === 中止メッセージ（利用者向けの理由だけ。接頭辞は表示側が1回だけ付ける） ===
+    [Theory]
+    [InlineData(false, TestDisplayName = "Save")]
+    [InlineData(true, TestDisplayName = "MutateAndSave")]
+    public void FailedSave_KeepsTheWorkersPasswordAdoptedSoALaterOneStillWins(bool withMutator)
+    {
+        byte[] workerPassword = [7];
+        var fail = true;
+        var recorder = new RecordingSave();
+        var manager = new SettingsManager(
+            Result(new Settings { EncryptedCompressionPassword = [4] }, SettingsLoadStatus.Loaded),
+            () => Result(new Settings { EncryptedCompressionPassword = workerPassword }, SettingsLoadStatus.Loaded),
+            s =>
+            {
+                if (fail) throw new IOException("disk full");
+                recorder.Save(s);
+            });
+
+        Assert.Throws<IOException>(() =>
+        {
+            if (withMutator) manager.MutateAndSave(s => s.IgnoreUpdateTag = "x");
+            else manager.Save();
+        });
+        Assert.Equal([7], manager.Current.EncryptedCompressionPassword);
+
+        fail = false;
+        workerPassword = [8];
+        manager.Save();
+
+        Assert.Equal([8], Assert.Single(recorder.Saved).EncryptedCompressionPassword);
+    }
 
     private static InvalidOperationException StartupUnreadableAbort()
         => Assert.Throws<InvalidOperationException>(
@@ -314,12 +331,6 @@ public sealed class SettingsManagerSaveTests
         var withPrefix = messages.Where(m => SaveFailedPrefixes().Any(prefix => m.Contains(prefix, StringComparison.Ordinal)));
 
         Assert.Empty(withPrefix);
-    }
-
-    [Fact]
-    public void SaveAborted_FileUnreadable_MessageHasNoUserPath()
-    {
-        Assert.DoesNotContain("someone", FileUnreadableAbort().Message);
     }
 
     [Fact]

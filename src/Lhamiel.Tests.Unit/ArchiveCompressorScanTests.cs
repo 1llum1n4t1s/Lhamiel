@@ -27,8 +27,6 @@ public class ScanSourceFilesTests
             includeHiddenAndSystemEntriesOverride: includeHiddenAndSystem,
             progress: progress);
 
-    // === 入力の形 ===
-
     [Fact]
     public async Task ASingleFile()
     {
@@ -58,7 +56,7 @@ public class ScanSourceFilesTests
     public async Task ASingleFileWithADecomposedNameWhileNormalizing()
     {
         using var temp = TestDirectory.Create("lhamiel_scan");
-        var decomposed = "が.txt"; // か + 濁点（NFD の が）
+        var decomposed = "が.txt";
         WriteFiles(temp.Path, decomposed);
 
         var result = await ScanAsync(
@@ -106,8 +104,6 @@ public class ScanSourceFilesTests
         Assert.Equal(["Source/a.txt"], RelativePaths(result));
     }
 
-    // === ディレクトリ構造モード ===
-
     [Fact]
     public async Task AFolderWithIncludeRoot()
     {
@@ -143,8 +139,6 @@ public class ScanSourceFilesTests
 
         Assert.Equal(["a.txt", "b.txt"], RelativePaths(result));
     }
-
-    // === 空フォルダー ===
 
     [Fact]
     public async Task EmptySubfoldersWithIncludeRoot()
@@ -209,8 +203,6 @@ public class ScanSourceFilesTests
         Assert.Equal(["Source/keep.txt", "Source/logs/"], RelativePaths(result));
     }
 
-    // === 隠し・システム属性とリンク ===
-
     [Fact]
     public async Task AHiddenFolderWhenHiddenEntriesAreIncluded()
     {
@@ -256,7 +248,36 @@ public class ScanSourceFilesTests
         Assert.Equal(["Source/a.txt"], RelativePaths(result));
     }
 
-    // === 進捗とキャンセル ===
+    /// <summary>
+    /// 列挙の属性にだけ ReparsePoint が付く項目（クラウドのプレースホルダー）は、パスの属性に無ければ格納する。
+    /// リンクは除外し、判定できなければ除外して失敗に数える。
+    /// </summary>
+    [Fact]
+    public void AnEntryEnumeratedAsAReparsePointIsCheckedAgainByItsPath()
+    {
+        ArchiveCompressor.ReparseEntryCheck[] results =
+        [
+            ArchiveCompressor.CheckReparseEntry("placeholder", _ => FileAttributes.Archive),
+            ArchiveCompressor.CheckReparseEntry("link", _ => FileAttributes.Directory | FileAttributes.ReparsePoint),
+            ArchiveCompressor.CheckReparseEntry("denied", _ => throw new UnauthorizedAccessException()),
+        ];
+
+        Assert.Equal(
+            [
+                ArchiveCompressor.ReparseEntryCheck.Include,
+                ArchiveCompressor.ReparseEntryCheck.Exclude,
+                ArchiveCompressor.ReparseEntryCheck.Unreadable,
+            ],
+            results);
+    }
+
+    /// <summary>MotW 伝播・読み取り専用解除・合計サイズの走査が共有する判定。</summary>
+    [Theory]
+    [InlineData(FileAttributes.Directory, FileAttributes.Directory, false)]
+    [InlineData(FileAttributes.ReparsePoint, FileAttributes.Archive, false)]
+    [InlineData(FileAttributes.ReparsePoint, FileAttributes.ReparsePoint, true)]
+    public void OnlyARealLinkIsExcluded(FileAttributes enumerated, FileAttributes byPath, bool expected) =>
+        Assert.Equal(expected, ArchiveCompressor.IsExcludedReparseEntry("item", enumerated, _ => byPath));
 
     [Fact]
     public async Task TheFinalProgressReportCountsEveryInspectedEntry()
@@ -269,7 +290,6 @@ public class ScanSourceFilesTests
 
         await ScanAsync([source], DirectoryStructureMode.IncludeRoot, progress: progress, cancellationToken: TestContext.Current.CancellationToken);
 
-        // 確認したのは、入力 1 件（Source）と列挙した 1 エントリ（a.txt）。
         Assert.Equal(App.Text("Progress.ScanningFiles", 2L), statuses[^1]);
     }
 

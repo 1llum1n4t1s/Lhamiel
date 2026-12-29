@@ -45,20 +45,12 @@ internal static class MotwPropagator
         if (!Directory.Exists(directoryPath))
             return;
 
-        // ジャンクション/シンボリックリンクを辿らない手書き DFS で列挙する。
-        // AttributesToSkip=ReparsePoint は「結果に含めない（ShouldIncludeEntry）」だけで、
-        // RecurseSubdirectories=true の再帰（ShouldRecurseIntoEntry）自体は止めない。そのため
-        // 展開ツリー内に junction があると、その先（ディスク上の任意の場所、例 C:\Windows）の
-        // 実ファイルにまで Zone.Identifier を書いてしまう（展開ツリー外への MotW 書き込み）。
-        // 各ディレクトリを非再帰で列挙し、reparse point でないサブディレクトリだけ stack に積む
-        // ことで out-of-tree 書き込みを防ぐ（ArchiveCompressor の圧縮スキャンと同じ対策）。
         var files = new List<string>();
         var enumOpts = new EnumerationOptions
         {
             RecurseSubdirectories = false,
             IgnoreInaccessible = true,
-            // reparse point は結果からもサブディレクトリ列挙からも除外され、stack に積まれない。
-            AttributesToSkip = FileAttributes.ReparsePoint,
+            AttributesToSkip = 0,
         };
         var stack = new Stack<string>();
         stack.Push(directoryPath);
@@ -68,17 +60,16 @@ internal static class MotwPropagator
             var current = stack.Pop();
             try
             {
-                // 列挙オプションは子だけに適用される。起点や stack へ積んだ後に
-                // リンクへ差し替えられたディレクトリ自身も、開く直前に除外する。
                 if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
                     continue;
 
-                // 列挙時の情報だけで分類し、二重走査と不要な FileSystemInfo の生成を避ける。
-                var entries = new FileSystemEnumerable<(string Path, bool IsDirectory)>(current,
-                    static (ref FileSystemEntry entry) => (entry.ToSpecifiedFullPath(), entry.IsDirectory), enumOpts);
+                var entries = new FileSystemEnumerable<(string Path, bool IsDirectory, FileAttributes Attributes)>(current,
+                    static (ref FileSystemEntry entry) => (entry.ToSpecifiedFullPath(), entry.IsDirectory, entry.Attributes), enumOpts);
                 foreach (var entry in entries)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (ArchiveCompressor.IsExcludedReparseEntry(entry.Path, entry.Attributes, File.GetAttributes))
+                        continue;
                     if (entry.IsDirectory)
                         stack.Push(entry.Path);
                     else
@@ -87,7 +78,6 @@ internal static class MotwPropagator
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
             {
-                // 個別ディレクトリの列挙失敗はスキップして続行（全体を止めない）。
                 Logger.Log($"MotW 伝播の列挙中にエラー (スキップ): {current} - {ex.Message}", LogLevel.Warning);
             }
         }
@@ -95,8 +85,6 @@ internal static class MotwPropagator
         if (files.Count == 0)
             return;
 
-        // 並列度は ProcessorCount 上限。LockedFileRetryPolicy の Thread.Sleep が
-        // ThreadPool を食いつぶさないよう、過剰並列化は避ける。
         var maxParallelism = Math.Max(1, Math.Min(Environment.ProcessorCount, 8));
         var propagatedCount = 0;
         var options = new ParallelOptions
@@ -130,16 +118,48 @@ internal static class MotwPropagator
     {
         try
         {
-            if ((File.GetAttributes(filePath) & FileAttributes.ReparsePoint) != 0)
+            var attributes = File.GetAttributes(filePath);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
                 return false;
             var adsPath = PathValidator.EnsureLongPathPrefix(filePath) + ZoneIdentifierSuffix;
-            LockedFileRetryPolicy.Execute(() => File.WriteAllText(adsPath, zoneIdentifierContent), filePath);
+            var created = File.GetCreationTimeUtc(filePath);
+            var modified = File.GetLastWriteTimeUtc(filePath);
+            try
+            {
+                if ((attributes & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(filePath, attributes & ~FileAttributes.ReadOnly);
+                LockedFileRetryPolicy.Execute(() => File.WriteAllText(adsPath, zoneIdentifierContent), filePath);
+            }
+            finally
+            {
+                TryRestore(filePath, () =>
+                {
+                    if (File.GetCreationTimeUtc(filePath) != created)
+                        File.SetCreationTimeUtc(filePath, created);
+                    if (File.GetLastWriteTimeUtc(filePath) != modified)
+                        File.SetLastWriteTimeUtc(filePath, modified);
+                });
+                TryRestore(filePath, () =>
+                {
+                    if (File.GetAttributes(filePath) != attributes)
+                        File.SetAttributes(filePath, attributes);
+                });
+            }
             return true;
         }
         catch (Exception ex)
         {
             Logger.Log($"Zone.Identifier の書き込みに失敗: {filePath} - {ex.Message}", LogLevel.Warning);
             return false;
+        }
+    }
+
+    private static void TryRestore(string filePath, Action restore)
+    {
+        try { LockedFileRetryPolicy.Execute(restore, filePath); }
+        catch (Exception ex)
+        {
+            Logger.Log($"Zone.Identifier 書き込み後の日時・属性の復元に失敗: {filePath} - {ex.Message}", LogLevel.Warning);
         }
     }
 }

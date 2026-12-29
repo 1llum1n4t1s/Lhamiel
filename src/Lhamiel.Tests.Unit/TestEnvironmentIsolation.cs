@@ -27,25 +27,20 @@ internal static class TestEnvironmentIsolation
     internal static void Initialize()
     {
         SweepStaleDirectories();
-        // 名前に PID を含め、後続の実行が「所有プロセスが生きていない」フォルダーだけを判定して片付けられるようにする。
         var root = Path.Combine(
             Path.GetTempPath(), $"lhamiel-tests-{Environment.ProcessId}-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
         IsolatedDirectory = root;
 
-        // 参照が型初期化を起こすため、元の値の初期化が先に終わってから上書きする。
         AppDataDirectoryField(null) = root;
         SettingsFilePathField(null) = Path.Combine(root, "settings.json");
 
-        // 隔離先の設定後に初回初期化（約74ms）を済ませ、各クラスの最初のテストに乗らないようにする。
-        // 読み込み先は上で差し替えた使い捨てフォルダーのため、実ユーザーの %LocalAppData% には触れない。
         _ = SettingsManager.Instance;
 
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
-            // ログのファイルハンドルを先に閉じてから削除する（開いたままだと削除に失敗して残る）。
             try { Logger.Dispose(); }
-            catch (Exception) { /* 閉じられなくても削除は試みる */ }
+            catch (Exception) { }
             TryDelete(root);
         };
     }
@@ -65,35 +60,33 @@ internal static class TestEnvironmentIsolation
                     TryDelete(dir);
             }
         }
-        catch (Exception) { /* 片付けは best-effort */ }
+        catch (Exception) { }
     }
 
     private static bool IsStale(string dir)
     {
         var parts = Path.GetFileName(dir).Split('-');
-        // lhamiel-tests-<pid>-<guid> → ["lhamiel", "tests", "<pid>", "<guid>"]
         if (parts.Length != 4 || !int.TryParse(parts[2], out var pid))
             return DateTime.UtcNow - Directory.GetLastWriteTimeUtc(dir) > TimeSpan.FromDays(1);
 
         try
         {
             using var owner = Process.GetProcessById(pid);
-            // PID が再利用されていれば、所有プロセスの開始はフォルダー作成より後になる。
             return owner.StartTime.ToUniversalTime() > Directory.GetCreationTimeUtc(dir).AddSeconds(1);
         }
         catch (ArgumentException)
         {
-            return true; // プロセスが存在しない
+            return true;
         }
         catch (Exception)
         {
-            return false; // 判定できないものは消さない
+            return false;
         }
     }
 
     private static void TryDelete(string directory)
     {
         try { Directory.Delete(directory, recursive: true); }
-        catch (Exception) { /* ログ等が保持中なら一時フォルダーに残す */ }
+        catch (Exception) { }
     }
 }

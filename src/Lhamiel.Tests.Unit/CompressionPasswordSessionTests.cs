@@ -65,7 +65,6 @@ public class CompressionPasswordSessionTests
     public void TryUnprotect_GarbageCiphertext_ReturnsNullWithoutThrowing()
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI は Windows 限定");
-        // 意図的に壊れたバイト列 → CryptographicException が内部で握り潰されて null が返る
         var garbage = new byte[64];
         for (var i = 0; i < garbage.Length; i++) garbage[i] = (byte)(i * 7 + 13);
 

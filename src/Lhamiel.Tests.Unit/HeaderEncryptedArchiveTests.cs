@@ -142,7 +142,6 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
             while (now > (seen = Volatile.Read(ref MaxObservedConcurrency)))
                 Interlocked.CompareExchange(ref MaxObservedConcurrency, now, seen);
             Interlocked.Increment(ref CallCount);
-            // ゲートが無い場合に 2 つ目のプロンプトと確実に重なる猶予を作る
             await Task.Delay(150, cancellationToken);
             Interlocked.Decrement(ref _active);
             return null;
@@ -169,8 +168,6 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
         }
     }
 
-    // RecordingMessageService / SyncUiDispatcher は TestDoubles.cs の共有実装を使う。
-
     /// <summary>ひな形の 7z をこのテスト専用のフォルダーへコピーする（同名 "data.7z"。<paramref name="slot"/> でフォルダーを分ける）。</summary>
     private string CopyArchive(string fixtureArchive, string slot = "in")
     {
@@ -187,14 +184,11 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
 
     private string OutputDirectory(string slot = "out") => Path.Combine(_temp.Path, slot);
 
-    // --- ArchiveExtractor.GetArchiveStructureInfo（実 7z.dll が要る） ---
-
     [Fact]
     public void GetArchiveStructureInfo_HeaderEncrypted_WithoutPassword_ReportsOpenFailed()
     {
         var info = ArchiveExtractor.GetArchiveStructureInfo(CopyHeaderEncrypted());
 
-        // 構造不明なので ShouldSkipFolderCreation は判定不能 (既定 false)
         Assert.Equal((true, false), (info.OpenFailed, info.ShouldSkipFolderCreation));
     }
 
@@ -211,13 +205,10 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
     {
         var info = ArchiveExtractor.GetArchiveStructureInfo(CopyHeaderEncrypted(), Password);
 
-        // ルートフォルダ "data" == アーカイブ名 "data" → フォルダ作成スキップ (Foo/Foo 防止)
         Assert.Equal(
             (false, true, "data", (long)SecretContent.Length),
             (info.OpenFailed, info.ShouldSkipFolderCreation, info.SingleRootItemName, info.TotalUncompressedSize));
     }
-
-    // --- ArchiveExtractor.ExtractArchive ---
 
     [Fact]
     public async Task ExtractArchive_WithKnownPassword_ExtractsWithoutDialog()
@@ -231,7 +222,7 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
             cancellationToken: TestContext.Current.CancellationToken,
             knownPassword: Password);
 
-        Assert.Equal(0, stub.CallCount); // 検証済みパスワードで完結、再ダイアログなし
+        Assert.Equal(0, stub.CallCount);
         Assert.Equal(
             SecretContent,
             await File.ReadAllTextAsync(Path.Combine(outDir, "data", "secret.txt"), TestContext.Current.CancellationToken));
@@ -240,9 +231,6 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
     [Fact]
     public async Task ExtractArchive_HeaderVisibleEncrypted_PromptedPassword_InvokesCallback()
     {
-        // codex P2 #3386876537: ヘッダ可視の暗号化アーカイブ (パスワード ZIP / he=off 7z) は
-        // 展開中の AsyncPasswordQuery が平文パスワードを知る唯一の経路。入力されたパスワードが
-        // onPasswordPrompted で呼び出し側に通知される (上位層での redaction 登録に使う)。
         var stub = new CorrectPasswordDialog();
         ArchiveProcessor.PasswordDialogImpl = stub;
         var prompted = new List<string>();
@@ -260,29 +248,23 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
             await File.ReadAllTextAsync(Path.Combine(outDir, "data", "secret.txt"), TestContext.Current.CancellationToken));
     }
 
-    // --- ArchiveProcessor.ExtractArchiveAsync（構造解析のパスワード確認フロー） ---
-
     [Fact]
     public async Task ExtractArchiveAsync_HeaderEncrypted_CancelPrompt_CancelsExtraction()
     {
-        // codex P2 #3385210131: 構造解析プロンプトの明示キャンセルは従来経路へ合流せず
-        // 展開ごと中止する (合流すると展開中の AsyncPasswordQuery が再ダイアログを出す)。
-        var stub = new CountingPasswordDialog(); // null = キャンセルを返す
+        var stub = new CountingPasswordDialog();
         ArchiveProcessor.PasswordDialogImpl = stub;
         var outDir = OutputDirectory();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             ArchiveProcessor.ExtractArchiveAsync(CopyHeaderEncrypted(), outDir, outputToSameDirectory: false, progressWindow: null));
 
-        Assert.Equal(1, stub.CallCount); // キャンセル後に 2 つ目のダイアログが出ない
-        Assert.False(Directory.Exists(outDir)); // 何も展開されていない
+        Assert.Equal(1, stub.CallCount);
+        Assert.False(Directory.Exists(outDir));
     }
 
     [Fact]
     public async Task ExtractArchiveAsync_ParallelHeaderEncrypted_PromptsAreSerialized()
     {
-        // codex P2 #3385210128: バッチ並列で複数の he=on アーカイブが同時に構造解析へ到達しても
-        // StructurePasswordPromptGate がプロンプトを 1 つずつに直列化する。
         var stub = new ConcurrencyTrackingPasswordDialog();
         ArchiveProcessor.PasswordDialogImpl = stub;
 
@@ -291,16 +273,12 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => t1);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => t2);
 
-        // ダイアログが積み重ならない
         Assert.Equal((2, 1), (stub.CallCount, stub.MaxObservedConcurrency));
     }
 
     [Fact]
     public async Task ExtractArchiveAsync_HeaderEncrypted_ExhaustedWrongPasswords_ShowsErrorNotSilentCancel()
     {
-        // codex P2 #3386575724: 構造解析で 3 回パスワードを間違えたら、従来経路の AsyncPasswordQuery で
-        // さらに 3 回プロンプトを出さない（CallCount==3 のまま）。結果は「無言キャンセル（OCE）」ではなく
-        // 「暗号化/パスワード誤り」エラーとして表示し、失敗（null 戻り）として扱う (#5)。
         var pwdStub = new WrongPasswordDialog();
         var msgStub = new RecordingMessageService();
         ArchiveProcessor.PasswordDialogImpl = pwdStub;
@@ -310,19 +288,16 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
         var (outputPath, _) = await ArchiveProcessor.ExtractArchiveAsync(
             CopyHeaderEncrypted(), OutputDirectory(), outputToSameDirectory: false, progressWindow: null);
 
-        Assert.Null(outputPath); // 展開は失敗として扱われる
-        Assert.Equal(3, pwdStub.CallCount); // 構造解析の 3 回のみ。展開段の再プロンプト無し
+        Assert.Null(outputPath);
+        Assert.Equal(3, pwdStub.CallCount);
         Assert.Equal(
             [$"{App.Text("ErrorHandler.EncryptedOrWrongPassword")}\n\n{App.Text("ErrorHandler.EncryptedOrWrongPasswordAction")}"],
-            msgStub.Errors); // 無言ではなくエラーが表示された
+            msgStub.Errors);
     }
 
     [Fact]
     public async Task ExtractArchiveAsync_MixedEncryptedBatch_DialogsAreSerialized()
     {
-        // codex P2 #3386575715: he=on (構造解析プロンプト) とヘッダ可視の暗号化アーカイブ
-        // (展開中の AsyncPasswordQuery プロンプト) が並列バッチで混在しても、
-        // ExtractionPasswordDialogGate がダイアログ表示を 1 つずつに直列化する。
         var stub = new ConcurrencyTrackingPasswordDialog();
         ArchiveProcessor.PasswordDialogImpl = stub;
 
@@ -331,17 +306,12 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => t1);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => t2);
 
-        // 構造解析側 1 回 + 展開中クエリ側 1 回。経路をまたいでも積み重ならない
         Assert.Equal((2, 1), (stub.CallCount, stub.MaxObservedConcurrency));
     }
 
     [Fact]
     public async Task ExtractArchiveAsync_HeaderVisibleEncrypted_PromptedPassword_CompletesWithoutErrors()
     {
-        // ヘッダ可視の暗号化アーカイブ (パスワード ZIP / he=off 7z) を、展開中プロンプトで
-        // 受理されたパスワードで最後まで展開できることの end-to-end 確認。
-        // CRC は展開中に 7z.dll が照合する (不一致なら reader.Save が失敗して Errors に出る)
-        // ため、Errors が空であること = 全エントリが CRC 検証済みで展開されたことの裏付け。
         var pwdStub = new CorrectPasswordDialog();
         var msgStub = new RecordingMessageService();
         ArchiveProcessor.PasswordDialogImpl = pwdStub;
@@ -356,7 +326,7 @@ public class HeaderEncryptedArchiveTests(HeaderEncryptedArchiveFixture fixture)
         Assert.Equal(
             SecretContent,
             await File.ReadAllTextAsync(Path.Combine(outDir, "data", "secret.txt"), TestContext.Current.CancellationToken));
-        Assert.Empty(msgStub.Errors); // 展開エラー (CRC 不一致含む) が発生していない
-        Assert.Equal(1, pwdStub.CallCount); // 展開中の 1 回のみ (ヘッダ可視なので構造解析プロンプトは不要)
+        Assert.Empty(msgStub.Errors);
+        Assert.Equal(1, pwdStub.CallCount);
     }
 }

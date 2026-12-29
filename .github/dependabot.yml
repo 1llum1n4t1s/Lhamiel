@@ -1,4 +1,3 @@
-# 更新方針: 毎週月曜09:00（日本時間）、minor/patchを集約、majorは個別PR。
 version: 2
 updates:
 - package-ecosystem: github-actions
@@ -53,7 +52,6 @@ updates:
   allow:
   - dependency-type: all
 - package-ecosystem: dotnet-sdk
-  # global.json の SDK pin。SDK 更新は暗黙 ILCompiler 版を変えるため、PR では lockfile の再生成が必要になる。
   directory: /
   schedule:
     interval: weekly

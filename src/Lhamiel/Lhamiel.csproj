@@ -10,19 +10,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>ja</SatelliteResourceLanguages>
     <Optimize>true</Optimize>
-    <!-- ネイティブAOT -->
     <PublishAot>true</PublishAot>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <!--
-      IL3053 = "Assembly produced AOT analysis warnings"。Velopack 1.2.161 内部の
-      Velopack.Windows.ShellLink+CShellLink (COM interop) で ILC 11.0.0 が「Invalid IL or CLR
-      metadata」と判定し (抑制を外した publish で再現を確認済み)、Directory.Build.props の TreatWarningsAsErrors=true でビルドエラー化される。
-      該当 COM ctor は本アプリのコードパスでは呼ばれないため (TrimmerRootAssembly で Velopack を
-      root 化しているがランタイム到達経路は無い)、警告を抑制して publish を継続する。
-      Velopack 側で AOT 対応の修正が入ったら除去する。
-    -->
     <NoWarn>$(NoWarn);IL3053</NoWarn>
-    <!-- CLIから -p:RuntimeIdentifier=win-arm64 で切り替え可能 -->
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -33,11 +23,7 @@
     <UnLhaReVersion>1.0.4</UnLhaReVersion>
   </PropertyGroup>
 
-  <!-- .axaml は Avalonia SDK が自動インクルードするため明示不要 -->
-
   <ItemGroup>
-    <!-- .slnx はソリューション外の条件付き参照から Configuration/Platform を除去するため、
-         親の Debug/Release を明示的に継承し、CPU 非依存 SDK は AnyCPU でビルドする。 -->
     <ProjectReference
       Include="$(KagayoiSupportClientProject)"
       Condition="'$(KagayoiSupportClientProject)' != ''"
@@ -48,9 +34,6 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
-    <!-- CRDebugger.Avalonia は復元グラフを構成非依存に保ち、Debug 時だけ下の Reference で使用する。
-         PackageReference を Configuration 条件付きにすると、共有 project.assets.json が Release 復元で
-         上書きされた後の Debug Rebuild で CS0246 になるため、compile/runtime asset は常時除外する。 -->
     <PackageReference
       Include="CRDebugger.Avalonia"
       Version="1.0.40"
@@ -58,19 +41,14 @@
       GeneratePathProperty="true"
       PrivateAssets="all" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="1llum1n4t1s.Sevenzip" Version="1.0.98" GeneratePathProperty="true" />
+    <PackageReference Include="1llum1n4t1s.Sevenzip" Version="1.0.99" GeneratePathProperty="true" />
     <PackageReference Include="Kagayoi.UnLhaRe" Version="$(UnLhaReVersion)" />
     <PackageReference Include="SuperLightLogger" Version="1.0.24" />
-    <!-- 圧縮パスワードを DPAPI (CurrentUser) で暗号化して settings.json に保存するため。
-         Windows 専用 (Lhamiel 自体 Windows 専用なので問題なし)。Native AOT 対応。
-         製品の TargetFramework (net11.0) に合わせて 11.x を使う。 -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
-    <!-- 7z.dll は 1llum1n4t1s.Sevenzip の runtimes/{rid}/native/ から .NET SDK が自動配置 -->
-    <PackageReference Include="VelopackUpdateDialog.Avalonia" Version="1.0.28" />
+    <PackageReference Include="VelopackUpdateDialog.Avalonia" Version="1.0.29" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 同梱する 7z.dll の告知は NuGet の原本を build/publish の両方へ含める。 -->
     <Content Include="$(Pkg1llum1n4t1s_Sevenzip)\licenses\7-Zip\License.txt"
              Link="licenses\7-Zip\License.txt"
              CopyToOutputDirectory="PreserveNewest"
@@ -85,12 +63,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- VelopackUpdateDialog: ViewModel / DefaultStrings / DefaultIcons などが XAML compiled binding 経由でしか参照されないため、AOT trim で削られないよう root 化する -->
     <TrimmerRootAssembly Include="VelopackUpdateDialog" />
     <TrimmerRootAssembly Include="Velopack" />
   </ItemGroup>
 
-  <!-- 設定画面とバージョン画面に表示するアプリアイコンを Avalonia リソースとして埋め込む -->
   <ItemGroup>
     <AvaloniaResource Include="Resources\FluentSystemIcons\*.png" />
     <AvaloniaResource Include="icon\app_icon.png" />
@@ -99,7 +75,6 @@
     <AvaloniaResource Include="icon\app_icon_prism.png" />
   </ItemGroup>
 
-  <!-- アイコンを Publish 出力にコピー -->
   <ItemGroup>
     <ApplicationIconFile Include="icon\app.ico;icon\app_classic.ico;icon\app_crystal.ico;icon\app_legacy.ico;icon\app_prism.ico;icon\file.ico;icon\file_folder.ico;icon\file_cute.ico;icon\file_ice.ico;icon\file_ice_cube.ico;icon\file_leather.ico" />
   </ItemGroup>
@@ -108,7 +83,6 @@
     <Copy SourceFiles="@(ApplicationIconFile)" DestinationFolder="$(PublishDir)" />
   </Target>
 
-  <!-- Build 出力にもコピー（dev 実行での関連付けアイコン解決・設定画面プレビュー用） -->
   <Target Name="CopyIconsBuild" AfterTargets="Build">
     <Copy SourceFiles="@(ApplicationIconFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>

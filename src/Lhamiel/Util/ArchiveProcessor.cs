@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Cube.FileSystem.SevenZip;
 using Lhamiel.View;
 using LzhArchiveNativeException = Kagayoi.UnLhaRe.ArchiveNativeException;
 namespace Lhamiel.Util;
@@ -23,9 +24,6 @@ internal sealed record PasswordResolutionState(string? Password, bool EncryptFil
 /// </summary>
 public static class ArchiveProcessor
 {
-    // 進捗ディスパッチ系のヘルパは ArchiveProgressHelper.cs に分離。
-
-    // テスト可能化用の差し替えポイント（DI コンテナは導入せず internal static プロパティで差し替え）
     internal static IMessageService MessageServiceImpl { get; set; } = new DefaultMessageService();
     internal static IUiDispatcher UiDispatcherImpl { get; set; } = new DefaultUiDispatcher();
     internal static IConflictDialogService ConflictDialogImpl { get; set; } = new DefaultConflictDialogService();
@@ -110,20 +108,6 @@ public static class ArchiveProcessor
         if (!settings.IsPasswordProtectionEnabled)
             return new PasswordResolutionState(null, false);
 
-        // TAR/LZH はパスワード保護非対応。明示的に非対応形式が要求された場合は password 解決を
-        // スキップして「保護なし」で続行する (codex P2 #3384620480)。
-        //
-        // ここは fail-loud (throw) にしない: UI は TAR 選択時に checkbox を disable して
-        // 「TAR に保護は適用されない」ことを明示しており、保存済みの IsPasswordProtectionEnabled
-        // は ZIP/7z 用の選好にすぎない。シェル/CLI の明示 `--format TAR` は
-        // CompressItemAsync/CompressMergedAsync が新規 snapshot (= ZIP/7z 選好の保護 ON) を
-        // 取るためこの分岐に必ず到達し、throw すると「ZIP の保護設定を OFF にしないと
-        // TAR 圧縮できない」誤爆になる。coerce が UI ドロップ経路 (VM での強制 false) と
-        // 同じ意味論。
-        //
-        // 「暗号化されたつもりの無保護 TAR」footgun への防御線は
-        // ArchiveCompressor.CreateArchiveWriter の「非 null password + TAR → InvalidOperationException」
-        // が担う (こちらは本物のバグ検知用で fail-loud を維持)。
         if (formatHint is { } fmt
             && !string.Equals(fmt, "ZIP", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(fmt, "7z", StringComparison.OrdinalIgnoreCase))
@@ -133,23 +117,13 @@ public static class ArchiveProcessor
         }
 
         var encryptFileNames = settings.EncryptFileNames;
-        // 同梱 7-Zip 26.00 は ZIP 作成時に非 ASCII パスワードを E_INVALIDARG で拒否する
-        // (upstream regression、ライブラリ CLAUDE.md の既知問題。7z は非 ASCII でも正常動作)。
-        // ZIP のときはここで検証して再プロンプトし、ネイティブの不透明な失敗まで進ませない。
         var isZip = formatHint is { } zipFmt && string.Equals(zipFmt, "ZIP", StringComparison.OrdinalIgnoreCase);
         string? plaintext;
 
         if (string.Equals(settings.PasswordMode, "Remember", StringComparison.Ordinal))
         {
-            // 保存済み ciphertext があれば復号を試行
             plaintext = CompressionPasswordSession.TryUnprotect(settings.EncryptedCompressionPassword);
 
-            // 復号できても redaction 下限 (= MinCompressPasswordLength) 未満の保存値は使用しない
-            // (codex P2 #3390183195)。4 文字フロア導入前のビルドで保存された legacy 値が対象。
-            // Logger.RegisterRedactionToken は 4 文字未満で no-op のため、このまま圧縮スコープに
-            // 入るとライブラリ例外経由で平文がログに残りうる。復号失敗と同様に通知 +
-            // CompressNew 再プロンプト (ダイアログが 4 文字以上を強制) し、下の保存パスで
-            // 新しい値に移行する (保存値の上書き)。
             var savedTooShort = plaintext is not null && plaintext.Length < View.PasswordDialog.MinCompressPasswordLength;
             if (savedTooShort)
             {
@@ -159,9 +133,6 @@ public static class ArchiveProcessor
                         App.Text("Notify.SavedPasswordTooShort", View.PasswordDialog.MinCompressPasswordLength)));
             }
 
-            // 保存済みパスワードが復号できても、ZIP + 非 ASCII は使用不能 (7-Zip 26.00 regression)。
-            // 7z では引き続き有効なパスワードなので保存値は変更せず、
-            // この圧縮限りの一時パスワードを再プロンプトする。
             var savedUnusableForZip = plaintext is not null && isZip && ArchiveCompressor.ContainsNonAscii(plaintext);
             if (savedUnusableForZip)
             {
@@ -172,10 +143,6 @@ public static class ArchiveProcessor
 
             if (plaintext is null)
             {
-                // 復号失敗 (別ユーザー/PC コピー等) → ユーザーに通知して再プロンプト。
-                // ciphertext 未保存 (初回 Remember 利用) との区別はユーザー視点では不要なので
-                // 通知は ciphertext があった場合のみ表示する (ZIP 非対応文字・短すぎる保存値の
-                // 通知済みケースを除く)。
                 if (!savedUnusableForZip && !savedTooShort && settings.EncryptedCompressionPassword is { Length: > 0 })
                 {
                     await UiDispatcherImpl.InvokeAsync(() =>
@@ -184,11 +151,10 @@ public static class ArchiveProcessor
 
                 plaintext = await PromptCompressionPasswordAsync(
                     archiveDisplayName, isZip, parentWindow, cancellationToken);
-                if (plaintext is null) return null; // user cancelled
+                if (plaintext is null) return null;
 
                 if (savedUnusableForZip)
                 {
-                    // 保存済みパスワード (7z 用に有効) は上書きせず、今回の圧縮限りで使用する。
                     Logger.Log("ZIP 用の一時パスワードを使用します (保存済みパスワードは変更しません)", LogLevel.Info);
                     return new PasswordResolutionState(plaintext, encryptFileNames)
                     {
@@ -196,30 +162,14 @@ public static class ArchiveProcessor
                     };
                 }
 
-                // 新パスワードを DPAPI 暗号化して永続化 (Remember モードの初回保存 / 再設定)。
-                // 保存失敗時は圧縮自体は継続する (UI/UX 上、パスワード保護はあくまでオプション機能なので)。
                 try
                 {
                     var ciphertext = CompressionPasswordSession.Protect(plaintext);
-                    // codex P2 #3384706123: VM の AutoSave は 300ms デバウンスされるため、
-                    // ダイアログ操作中の「PromptEachTime 切替 / 保護 OFF」がまだ永続層
-                    // (SettingsManager.Current) に届いていないことがある。下の MutateAndSave の
-                    // 再チェックが古い値を見て保存してしまわないよう、保存判定の直前に VM の
-                    // 保留中 AutoSave を UI スレッドでフラッシュして永続層を最新化する
-                    // (テスト等 VM 不在時は no-op)。
                     await UiDispatcherImpl.InvokeAsync(() =>
                     {
                         ViewModels.MainWindowViewModel.Current?.FlushPendingAutoSave();
                         return Task.CompletedTask;
                     });
-                    // codex P2 #3384569058: ダイアログ表示中に設定パネルで PromptEachTime へ
-                    // 切替・保護 OFF された場合は保存しない。PasswordDialog の ShowDialog は
-                    // owner (進捗ウィンドウ) だけを無効化し MainWindow は操作可能なため、
-                    // snapshot 時点の Remember 判定と live 設定が乖離しうる。MutateAndSave は
-                    // _lock 内で mutator を実行するので、mutator 内の再チェックで「mode 確認 →
-                    // 保存」が atomic になる (AutoSave の Mutate とも直列化)。保存しなかった
-                    // 場合も今回の圧縮自体は入力されたパスワードで継続する (PromptEachTime の
-                    // 意味論と一致)。
                     var saved = false;
                     SettingsManager.Instance.MutateAndSave(s =>
                     {
@@ -232,11 +182,6 @@ public static class ArchiveProcessor
                     });
                     if (saved)
                     {
-                        // codex P2 #3382276703: 設定パネルの「設定済 / 未設定」表示と
-                        // 「Clear」ボタンの enable 状態を即時更新する。
-                        // MainWindowViewModel.HasSavedPassword / SavedPasswordStatusText は
-                        // SettingsManager.Current 直読みのため、PropertyChanged を明示発火しないと
-                        // 次回起動まで UI が古い (Remember 初回保存後も「未設定」のまま、Clear 不可)。
                         ViewModels.MainWindowViewModel.RaiseSavedPasswordExternallyChanged();
                         if (Program.IsCompressionWorker)
                             await IpcService.SendArgsToExistingInstanceAsync([Program.SavedPasswordChangedArgument]);
@@ -254,16 +199,11 @@ public static class ArchiveProcessor
         }
         else
         {
-            // PromptEachTime: 毎回入力。設定は変更しない。
             plaintext = await PromptCompressionPasswordAsync(
                 archiveDisplayName, isZip, parentWindow, cancellationToken);
-            if (plaintext is null) return null; // user cancelled
+            if (plaintext is null) return null;
         }
 
-        // 平文を解決した瞬間にログ redaction を発火 (CodeRabbit #3381138424)。
-        // 後段の log (削除確認・scan・ディスク容量・圧縮実行・後処理) を全て保護する。
-        // 戻り値の PasswordResolutionState は IDisposable で、using 解放時に refcount が 1 減る
-        // (refcount 化済みなので CompressFilesAsync 内側の using と重複しても安全)。
         return new PasswordResolutionState(plaintext, encryptFileNames)
         {
             RedactionScope = Logger.RegisterRedactionToken(plaintext),
@@ -295,7 +235,7 @@ public static class ArchiveProcessor
         {
             var plaintext = await PasswordDialogImpl.PromptForPasswordAsync(
                 archiveDisplayName, PasswordDialogMode.CompressNew, isRetry, parentWindow, cancellationToken);
-            if (plaintext is null) return null; // user cancelled
+            if (plaintext is null) return null;
 
             if (!isZip || !ArchiveCompressor.ContainsNonAscii(plaintext))
                 return plaintext;
@@ -325,35 +265,21 @@ public static class ArchiveProcessor
     {
         Logger.Log($"ArchiveProcessor.ExtractArchiveAsync開始: filePath={filePath}, outputDir={outputDir}, outputToSameDirectory={outputToSameDirectory}");
 
-        // ファイル存在確認などの軽量なチェックはUIスレッドで実施
         if (!File.Exists(filePath))
         {
             Logger.Log($"指定されたファイルが存在しません: {filePath}");
+            if (closeWindowOnCompletion) progressWindow?.CloseSafe();
             await MessageServiceImpl.ShowError(App.Text("Error.FileNotFound", filePath));
             return (null, null);
         }
 
-        // I/Oを含む重い処理全体を Task.Run でバックグラウンドに移動
         return await Task.Run(async () =>
         {
             string? outputPath = null;
             ArchiveExtractor.ArchiveStructureInfo? structureInfo = null;
-            // he=on 構造解析で確定したパスワードの redaction 登録。catch の LogException 時にも
-            // 有効なように try の外で保持し finally で解放する (codex P2 #3386575721)。
-            // knownPassword 自体も catch から参照する (redaction 不能な 1〜3 文字パスワードの
-            // 例外詳細を生ログしない分岐、codex P2 #3386732834) ため try の外で宣言する。
             IDisposable? knownPasswordRedaction = null;
             string? knownPassword = null;
-            // he=on 構造解析でパスワードを使い切ったか（誤入力の繰り返し、または暗号化アーカイブを
-            // パスワード無しでは開けない）。展開段で出る OCE を「無言キャンセル」ではなく
-            // 「暗号化/パスワード誤り」エラーとして扱うため catch から参照する必要があり、try の外で宣言する (#5)。
             var structurePromptExhausted = false;
-            // 展開中の AsyncPasswordQuery でユーザーが入力したパスワードの捕捉
-            // (codex P2 #3386876537)。ヘッダ可視の暗号化アーカイブ (パスワード ZIP /
-            // he=off 7z) は構造解析プロンプトを通らず knownPassword が null のままなので、
-            // ExtractArchive からのコールバックでこの層の catch/finally 寿命の redaction
-            // scope を登録する。
-            // コールバックは 7z.dll 由来のスレッドから呼ばれるためリスト自身を lock に使う。
             var promptedPasswordRedactions = new List<IDisposable>();
             var hasUnredactablePromptedPassword = false;
             void OnPasswordPrompted(string pw)
@@ -367,7 +293,6 @@ public static class ArchiveProcessor
             }
             try
             {
-                // UIスレッドからアクセスが必要なプログレス表示用のラッパー
                 var progress = individualProgress;
                 if (progress == null && progressWindow != null)
                 {
@@ -375,7 +300,6 @@ public static class ArchiveProcessor
                         ArchiveProgressHelper.DispatchProgress(progressWindow, info));
                 }
 
-                // ファイル拡張子の確認（ArchiveExtractor.SupportedExtensions を参照して重複管理を回避）
                 var extension = Path.GetExtension(filePath).ToLowerInvariant();
 
                 if (!ArchiveExtractor.SupportedExtensions.Contains(extension)
@@ -383,65 +307,52 @@ public static class ArchiveProcessor
                          && ArchiveExtractor.IsSupportedDirectExtractionType(filePath)))
                 {
                     Logger.Log($"サポートされていないファイル形式です: {extension}");
+                    if (closeWindowOnCompletion) progressWindow?.CloseSafe();
                     await UiDispatcherImpl.InvokeAsync(() => MessageServiceImpl.ShowError(App.Text("Error.UnsupportedFormat", extension)));
                     return (null, null);
                 }
 
-                // --- ここから重いI/O処理 ---
-
-                // 1. 出力先の決定 (バックグラウンドで実行)
                 var baseDirectory = ArchiveExtractor.GetBaseOutputDirectory(filePath, outputDir, outputToSameDirectory);
 
-                // アーカイブの構造を一度だけ解析
                 var rawStructureInfo = ArchiveExtractor.GetArchiveStructureInfo(
                     filePath,
                     cancellationToken: cancellationToken);
 
-                // he=on (ヘッダ暗号化) の 7z/rar はパスワード無しだと開くこと自体に失敗し
-                // (7z.dll は「暗号化ヘッダ」と「破損」を ctor 時点で区別できない、実機確認済み)、
-                // 構造解析が空 (OpenFailed) になる。そのまま進むと ShouldSkipFolderCreation が
-                // 常に false になり「Foo/Foo」二重ネストが起きる (codex P2 #3384706128)。
-                // 該当拡張子ならここでパスワードを確認して再解析し、検証済みパスワードは
-                // 展開・CRC 検証にも引き回す (展開中の再ダイアログを回避)。
-                // 全試行失敗時は従来経路 (パスワード無し) に合流するが、展開中の再プロンプトは
-                // 抑止する (suppressPasswordPrompt)。本当に破損したアーカイブはパスワード
-                // コールバック自体が呼ばれずエラー表示経路に進むため UX は変わらない。
-                // 明示キャンセルは展開ごと中止する。
-                // (knownPassword / structurePromptExhausted の宣言は catch から参照するため try の外にある)
-                if (rawStructureInfo.OpenFailed && extension is ".7z" or ".rar")
+                var openError = rawStructureInfo.OpenError;
+                var canRecoverWithPassword = extension is ".7z" or ".rar"
+                    || (extension == ArchiveExtractor.SelfExtractingExecutableExtension
+                        && openError?.SourceException is EncryptionException
+                            or SevenZipException { Code: SevenZipCode.WrongPassword });
+                if (rawStructureInfo.OpenFailed && canRecoverWithPassword)
                 {
                     const int MaxStructurePasswordAttempts = 3;
                     var archiveDisplayName = Path.GetFileName(filePath);
-                    // バッチ並列時にプロンプトが積み重ならないよう、ループ全体をゲートで直列化する
-                    // (codex P2 #3385210128)。
                     await StructurePasswordPromptGate.WaitAsync(cancellationToken);
                     try
                     {
                         for (var attempt = 1; attempt <= MaxStructurePasswordAttempts; attempt++)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            // ダイアログ表示そのものは展開中プロンプトと共有の葉ゲートで直列化する
-                            // (codex P2 #3386575715)。保持中に他のゲートを取得しないこと。
                             var pw = await PromptForExtractionPasswordAsync(
                                 archiveDisplayName, attempt > 1, progressWindow, cancellationToken);
                             if (pw is null)
                             {
-                                // 明示キャンセルはこのアーカイブの展開ごと中止する (codex P2 #3385210131)。
-                                // 従来経路に合流させると展開中の AsyncPasswordQuery がもう一度ダイアログを
-                                // 出してしまう。展開経路のキャンセル (EncryptionException → OCE 変換) と同じ
-                                // 形に揃える。バッチ側は OCE を「失敗ではなくスキップ」として扱う。
                                 Logger.Log("ヘッダ暗号化解析のパスワード入力がキャンセルされたため展開を中止します");
                                 throw new OperationCanceledException(App.Text("Error.UserCancelledExtraction"), cancellationToken);
                             }
 
-                            // 解析が例外メッセージ経由で平文パスワードをログに混入させないよう、
-                            // パスワードを渡す前に redaction を登録する (codex P2 #3385210137)。
-                            // using var は各 iteration 終端で解放され、確定後は下の knownPassword 登録が引き継ぐ。
-                            // redaction 対象外の 1〜3 文字パスワード (Extract は既存書庫互換で受理) は、
-                            // GetArchiveStructureInfo がパスワード付き失敗時に例外メッセージ自体を
-                            // ログへ出さないことで守る (codex P2 #3385301557)。
                             using var attemptRedaction = Logger.RegisterRedactionToken(pw);
-                            var retried = ArchiveExtractor.GetArchiveStructureInfo(filePath, pw, cancellationToken);
+                            ArchiveExtractor.ArchiveStructureInfo retried;
+                            try
+                            {
+                                retried = ArchiveExtractor.GetArchiveStructureInfo(filePath, pw, cancellationToken);
+                            }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                if (ex is UnauthorizedAccessException)
+                                    throw new UnauthorizedAccessException();
+                                throw new IOException(App.Text("ErrorHandler.IOError"), ex.HResult);
+                            }
                             if (!retried.OpenFailed)
                             {
                                 rawStructureInfo = retried;
@@ -458,87 +369,65 @@ public static class ArchiveProcessor
 
                     if (knownPassword is null)
                     {
-                        // 試行上限まで失敗: 従来経路 (パスワード無し) には合流するが、展開中の
-                        // AsyncPasswordQuery で再びダイアログ一式を出さないよう抑止フラグを立てる
-                        // (codex P2 #3386575724)。本当に破損したアーカイブはパスワードコールバック
-                        // 自体が呼ばれないため、従来どおりエラー表示経路に進む。
                         structurePromptExhausted = true;
                         Logger.Log($"パスワードでアーカイブ構造を解析できませんでした (展開中の再プロンプトは抑止): {archiveDisplayName}", LogLevel.Warning);
                     }
                 }
                 else if (rawStructureInfo.OpenFailed)
                 {
-                    // ZIP 等で構造解析がリトライ後も失敗したまま展開へ進むと、直後の展開側リトライだけが
-                    // 成功した場合に RootItemNames が空のままになり、MotW と二重ネスト防止が欠落する。
-                    // ヘッダ暗号化を別処理する 7z/RAR 以外は、安全に必要な構造を取得できない時点で中止する。
                     Logger.Log($"アーカイブ構造を解析できないため展開を中止します: {Path.GetFileName(filePath)}", LogLevel.Warning);
+                    openError?.Throw();
                     throw new IOException(App.Text("ErrorHandler.IOError"));
                 }
-                // 平文パスワードのログ混入防止 (defense-in-depth)。catch の LogException でも
-                // 有効である必要があるため、try 内の using ではなく外側の変数に登録して
-                // finally で解放する (codex P2 #3386575721: using は unwind 時に catch より
-                // 先に dispose される)。
+
+                using var stagedTar = await ArchiveExtractor.StageInnerTarAsync(
+                    filePath, rawStructureInfo, baseDirectory, progress, progressWindow, cancellationToken);
+                var extractionPath = filePath;
+                if (stagedTar is not null)
+                {
+                    extractionPath = stagedTar.TarPath;
+                    rawStructureInfo = stagedTar.Structure;
+                    progress = ArchiveExtractor.ScaleProgress(progress, 50);
+                }
+
                 knownPasswordRedaction = Logger.RegisterRedactionToken(knownPassword);
-                // 設定は処理開始時点でスナップショットを取って一貫性を保つ（UIの設定変更と race しない）。
-                // バッチ処理から渡された settingsSnapshot があればそれを再利用し、各ファイルごとの
-                // ロック競合＆浅コピーアロケを回避する。
                 var snapshot = settingsSnapshot ?? SettingsManager.Instance.CreateSnapshot();
                 var createFolder = snapshot.CreateArchiveNameFolder;
-                // 後段の FolderOpener が同じ値を使うよう、スナップショットした createFolder を
-                // ArchiveStructureInfo に同梱して返す（with 式で rawStructureInfo の他プロパティを
-                // そのまま引き継ぐため、ArchiveStructureInfo にプロパティが追加されても自動追従する）。
                 structureInfo = rawStructureInfo with
                 {
                     CapturedCreateArchiveNameFolder = createFolder,
                 };
 
-                // 出力先を決定
                 if (!createFolder)
                 {
-                    // フォルダ作成OFF: 常にbaseDirectoryに直接展開
                     outputPath = baseDirectory;
                     Logger.Log($"フォルダ作成OFF: baseDirectoryに直接展開 -> {outputPath}");
                 }
                 else if (structureInfo.ShouldSkipFolderCreation)
                 {
-                    // フォルダ作成ON だが、ルートフォルダがアーカイブ名と一致 → 二重ネスト防止のためフォルダ作成スキップ
                     outputPath = baseDirectory;
                     Logger.Log($"フォルダ作成スキップ（二重ネスト防止）: {outputPath}");
                 }
                 else
                 {
-                    // フォルダ作成ON: アーカイブ名フォルダを作成
                     outputPath = ArchiveExtractor.ResolveArchiveOutputDirectory(baseDirectory, filePath);
                     Logger.Log($"フォルダ作成ON: {outputPath}");
                 }
 
-                // NativeArchiveGate は reader の使用中だけを直列化し、展開後の一時フォルダから
-                // outputPath への最終移動はゲート外で実行される。同名アーカイブやフォルダ作成 OFF の
-                // バッチが同じ outputPath に到達した場合は上書き判定と最終移動が競合するため、
-                // 実際に競合する展開先だけを処理完了まで直列化する。異なる展開先は従来どおり並行する。
                 using var destinationGate = await ExtractionDestinationGate.EnterAsync(outputPath, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // 2. 展開実行
-                // 上書き確認パスの精密化:
-                // フォルダ作成時: outputPath（baseDir/archiveName）の存在をチェック → overwriteCheckPaths=null
-                // baseDir直接展開時: 展開されるトップレベルアイテムのパスのみをチェック
                 IReadOnlyList<string>? overwriteCheckPaths = null;
                 if (outputPath == baseDirectory)
                 {
-                    // 既存の baseDirectory へ直接展開するときは、単一／複数ルートを問わず
-                    // アーカイブが実際に置換するトップレベル項目だけを退避する。
-                    // null のままだと outputPath 全体が退避・破棄され、書庫と無関係な既存
-                    // ファイルまで失われる。空配列も「置換対象なし」として明示的に渡す。
                     overwriteCheckPaths = structureInfo.RootItemNames
                         .Select(rootName => Path.Combine(outputPath, rootName))
                         .ToArray();
                 }
 
-                // 一時フォルダ方式（上書き確認あり）or 直接展開
-                // structureInfo.TotalUncompressedSize は GetArchiveStructureInfo で計算済み。
-                // ExtractArchiveAsync 側で再度 reader を開いて Items を走査するのを避ける。
-                await ArchiveExtractor.ExtractArchiveAsync(filePath, outputPath,
+                var resolvedOutputPath = outputPath;
+
+                var placedFiles = await ArchiveExtractor.ExtractArchiveAsync(extractionPath, outputPath,
                     progress,
                     progressWindow,
                     cancellationToken,
@@ -548,20 +437,11 @@ public static class ArchiveProcessor
                     snapshot.NormalizeUnicodeFileNames,
                     knownPassword,
                     structurePromptExhausted,
-                    OnPasswordPrompted);
+                    OnPasswordPrompted,
+                    structureInfo.ContainerFormat,
+                    destination => resolvedOutputPath = destination);
+                outputPath = resolvedOutputPath;
 
-                // CRC 整合性は展開中に 7z.dll が照合済み (二度読みの再検証パスは v1.0.183 で廃止)。
-                // エントリの CRC 不一致は SetOperationResult(CRCError) → ライブラリが Cancel を
-                // 返して展開を中断 → reader.Save が SevenZipException を投げるため、
-                // ExtractArchiveAsync が成功した時点で全エントリの CRC 検証が完了している
-                // (ライブラリの ExtractCallback / CallbackBase.Make(Failed)=Cancel の構造的保証)。
-                // 旧実装はここで ArchiveIntegrityVerifier.VerifyArchiveAsync (reader.Test()) を
-                // 呼んでいたが、同じアーカイブの全エントリをもう一度フルデコードするだけの
-                // 重複処理で、大型アーカイブでは展開時間を約 2 倍にしていた。
-
-                // Mark of the Web 伝播（設定で有効 かつ 元アーカイブに Zone.Identifier がある場合）
-                // 既存ファイルに誤って Zone.Identifier を付与しないよう、ディレクトリ全体ではなく
-                // 展開されたルートアイテムのみに限定する（outputPath が既存フォルダの場合も安全）
                 if (snapshot.PropagateMarkOfTheWeb && outputPath != null && structureInfo != null)
                 {
                     UiDispatcherImpl.Post(() => progressWindow?.SetIndeterminate(App.Text("Progress.ApplyingSecurityMark")));
@@ -573,10 +453,19 @@ public static class ArchiveProcessor
                         var capturedNormalize = snapshot.NormalizeUnicodeFileNames;
                         await Task.Run(() =>
                         {
+                            if (placedFiles != null)
+                            {
+                                var options = new ParallelOptions
+                                {
+                                    MaxDegreeOfParallelism = ArchiveProgressHelper.IoBoundParallelism,
+                                };
+                                Parallel.ForEach(placedFiles, options, file => MotwPropagator.TryWriteZoneIdentifier(file, zoneId));
+                                return;
+                            }
+
                             var normalizedMotwBase = ArchiveExtractor.NormalizeBaseDirectory(capturedOutputPath);
                             foreach (var rootName in capturedRootNames)
                             {
-                                cancellationToken.ThrowIfCancellationRequested();
                                 if (!ArchiveExtractor.TryResolveExistingEntryPathFromNormalized(
                                         normalizedMotwBase, rootName, out var rootItemPath, capturedNormalize))
                                 {
@@ -584,11 +473,11 @@ public static class ArchiveProcessor
                                     continue;
                                 }
                                 if (Directory.Exists(rootItemPath))
-                                    MotwPropagator.PropagateToDirectory(rootItemPath, zoneId, cancellationToken);
+                                    MotwPropagator.PropagateToDirectory(rootItemPath, zoneId, CancellationToken.None);
                                 else if (File.Exists(rootItemPath))
                                     MotwPropagator.TryWriteZoneIdentifier(rootItemPath, zoneId);
                             }
-                        }, cancellationToken);
+                        }, CancellationToken.None);
                     }
                 }
 
@@ -603,15 +492,6 @@ public static class ArchiveProcessor
                 && !cancellationToken.IsCancellationRequested
                 && oce.Data.Contains(ArchiveExtractor.PasswordCancelledOceDataKey))
             {
-                // 構造解析でパスワードを使い切った（誤入力の繰り返し、または暗号化アーカイブを
-                // パスワード無しでは開けない）結果の OCE。これはユーザーの明示キャンセルではなく
-                // 「展開失敗」なので、無言キャンセル（バッチで成功にも失敗にも計上されず消滅、
-                // 単一経路でダイアログ無し終了）にせず、暗号化/パスワード誤りエラーとして表示し
-                // 失敗として扱う（null 戻り = 呼び出し側で失敗計上、#5）。!cancellationToken... の
-                // ガードで「ユーザーが進捗ウィンドウでキャンセルした」本物のキャンセルは除外する。
-                // oce.Data sentinel で、DiskSpaceChecker の extractCts.Cancel() 由来 OCE
-                // (ArchiveExtractor 内のローカル CTS で、外側 cancellationToken は未キャンセル) を
-                // 区別する (CodeRabbit レビュー指摘)。disk 容量 cancel は別の通常エラー経路に流す。
                 Logger.Log($"暗号化アーカイブのパスワードを解決できなかったため展開に失敗しました: {filePath}", LogLevel.Warning);
                 if (closeWindowOnCompletion)
                 {
@@ -625,9 +505,6 @@ public static class ArchiveProcessor
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // 1〜3 文字のパスワード (knownPassword / 展開中プロンプト入力) は redaction
-                // 対象外のため、例外の全文 (スタックトレース・ライブラリ例外メッセージ) を
-                // 生ログしない (codex P2 #3386732834 / #3386876537)。
                 bool promptedUnredactable;
                 lock (promptedPasswordRedactions)
                 {
@@ -640,35 +517,24 @@ public static class ArchiveProcessor
                 else
                     Logger.Log($"展開処理でエラーが発生 (パスワード付き・詳細抑止): {filePath} - {ex.GetType().Name} (HResult=0x{ex.HResult:X8})", LogLevel.Error);
                 var errorInfo = ArchiveErrorHandler.AnalyzeError(ex, filePath, outputPath ?? string.Empty);
-                // redaction 不能な短パスワードが scope にあるときは、ダイアログ本文の詳細も
-                // 型名 + HResult の要約に置換する。MessageService.ShowError はダイアログ本文を
-                // Logger.Log で永続化するため、上のログ抑止だけでは ex.Message 由来の
-                // errorInfo.Details 経由で平文が残る (codex P2 #3389751077)。
-                // errorInfo.Message は常にローカライズ済みカテゴリ文字列 (App.Text) なので安全。
-                var dialogDetails = sanitizeDetails
-                    ? $"{ex.GetType().Name} (HResult=0x{ex.HResult:X8})"
-                    : errorInfo.Details;
-                // 進捗ウィンドウを先に閉じてからダイアログを表示。Post + 破棄では進捗ウィンドウの
-                // クローズ遷移と競合し、ダイアログが背面に隠れる/表示されないことがあるため、
-                // ここで明示的に閉じてから await し、ダイアログの表示完了を待ってから return する。
+                var dialogDetails = FormatExtractionErrorDetails(ex, errorInfo, sanitizeDetails);
                 if (closeWindowOnCompletion)
                 {
                     progressWindow?.CloseSafe();
                 }
                 await UiDispatcherImpl.InvokeAsync(() =>
-                    MessageServiceImpl.ShowError(
+                    ShowFailureAsync(
+                        ex,
                         $"{errorInfo.Message}\n\n{App.Text("Dialog.Details")}{dialogDetails}",
                         App.Text("Error.ExtractionTitle")));
                 return ((string?)null, (ArchiveExtractor.ArchiveStructureInfo?)null);
             }
             finally
             {
-                // 例外発生時にも確実にクリーンアップ（catch 内で既に閉じていれば CloseSafe が no-op）
                 if (closeWindowOnCompletion)
                 {
                     progressWindow?.CloseSafe();
                 }
-                // redaction は catch の LogException 完了まで有効にするため最後に解放する。
                 knownPasswordRedaction?.Dispose();
                 lock (promptedPasswordRedactions)
                 {
@@ -678,6 +544,20 @@ public static class ArchiveProcessor
                 }
             }
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// 展開失敗のダイアログに出す詳細。<paramref name="sanitize"/> なら例外文を型名と HResult に置き換えるが、
+    /// 退避先は利用者が原本を取り戻すために残す。
+    /// </summary>
+    internal static string FormatExtractionErrorDetails(Exception ex, ArchiveErrorInfo errorInfo, bool sanitize)
+    {
+        if (!sanitize)
+            return errorInfo.Details;
+        var retained = ex as RetainedBackupException;
+        var cause = retained?.InnerException ?? ex;
+        var summary = $"{cause.GetType().Name} (HResult=0x{cause.HResult:X8})";
+        return retained?.AppendLocations(summary) ?? summary;
     }
 
     /// <summary>
@@ -701,18 +581,13 @@ public static class ArchiveProcessor
             var failedFiles = new List<string>();
             var lockObject = new Lock();
 
-            // ディスクI/O負荷を考慮し、並列数をCPUコア数ではなく制限
             var maxDegreeOfParallelism = ArchiveProgressHelper.IoBoundParallelism;
             using var semaphore = new SemaphoreSlim(maxDegreeOfParallelism);
 
             Logger.Log($"複数ファイル展開開始: {totalCount}個のファイル、最大並列度={maxDegreeOfParallelism}");
 
-            // バッチ処理の開始時点で 1 回だけスナップショットを取って全タスクに配る。
-            // 各並列タスクが個別に CreateSnapshot すると同じ設定の浅コピー + ロック競合が
-            // 並列度分発生するため、それを回避する。
             var sharedSettings = SettingsManager.Instance.CreateSnapshot();
 
-            // 全タスク横断で共有するスロットラー（UIスレッドへの通知頻度を全体で制限）
             var sharedThrottler = new ProgressThrottler();
 
             var tasks = filePaths.Select(async (filePath, index) =>
@@ -731,7 +606,6 @@ public static class ArchiveProcessor
                     var finalOutputPath = extractResult.outputPath;
                     var structureInfo = extractResult.structureInfo;
 
-                    // lock 内で状態のみ更新し、Dispatcher への通知は lock 外で実行
                     var progressToReport = 0;
 
                     lock (lockObject)
@@ -746,7 +620,6 @@ public static class ArchiveProcessor
                             failedFiles.Add(Path.GetFileName(filePath));
                         }
 
-                        // 完了数ベースの進捗を計算（並列時も単調増加が保証される）
                         progressToReport = (int)((double)(successCount + failedFiles.Count) / totalCount * 100);
                     }
 
@@ -756,7 +629,6 @@ public static class ArchiveProcessor
                 catch (OperationCanceledException)
                 {
                     Logger.Log($"ファイル展開がキャンセルされました: {filePath}");
-                    // Ice と同様にタスク内では再スローせず、WhenAll 後に一度だけスローする
                 }
                 catch (Exception ex)
                 {
@@ -768,18 +640,14 @@ public static class ArchiveProcessor
                 }
                 finally
                 {
-                    // WaitAsync が失敗した場合（キャンセル等）は Release しない。
-                    // 成功時のみ Release することで SemaphoreFullException / カウント超過を防ぐ。
                     if (acquired) semaphore.Release();
                 }
             }).ToList();
 
             await Task.WhenAll(tasks);
 
-            // 並列タスク内ではスローせず、WhenAll 後にここで一度だけスローする
             cancellationToken.ThrowIfCancellationRequested();
 
-            // 完了処理
             if (closeWindowOnCompletion)
             {
                 progressWindow?.CloseSafe();
@@ -789,13 +657,11 @@ public static class ArchiveProcessor
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logger.LogException("複数ファイル展開処理でエラーが発生", ex);
-            await UiDispatcherImpl.InvokeAsync(() => MessageServiceImpl.ShowError(App.Text("Error.DuringExtraction", ex.Message)));
-
-            // 例外発生時にも確実にクリーンアップ
             if (closeWindowOnCompletion)
             {
                 progressWindow?.CloseSafe();
             }
+            await UiDispatcherImpl.InvokeAsync(() => MessageServiceImpl.ShowError(App.Text("Error.DuringExtraction", ex.Message)));
 
             return results;
         }
@@ -816,73 +682,58 @@ public static class ArchiveProcessor
     /// <param name="settingsSnapshot">設定のスナップショット（バッチ処理時に呼び出し側で 1 回だけ取得して渡すと、各ファイルごとのロック競合＆アロケを削減できる）</param>
     /// <param name="resolvedPasswordState">バッチ呼び出し側で解決済みのパスワード状態。<c>null</c> なら内部で <see cref="TryResolveCompressionPasswordAsync"/> を呼んで解決する（単発呼び出し時の経路）。</param>
     /// <param name="outputPlan">バッチ全体で登録済みの出力計画。単発では内部で作成する。</param>
+    /// <param name="batchSourcePaths">利用者が指定した全対象（競合画面で外したものも含む）。出力がほかの対象を上書きしないかを調べる。単発では省く。</param>
     /// <returns>処理が成功した場合はtrue、そうでなければfalse</returns>
-    internal static async Task<bool> CompressItemAsync(string sourcePath, string outputDir, bool outputToSameDirectory, string format, ProgressWindow? progressWindow, IProgress<ProgressInfo>? progressReporter = null, CancellationToken cancellationToken = default, bool closeWindowOnCompletion = true, string? overrideOutputPath = null, Settings? settingsSnapshot = null, PasswordResolutionState? resolvedPasswordState = null, CompressionOutputRegistry.Plan? outputPlan = null)
+    internal static async Task<bool> CompressItemAsync(string sourcePath, string outputDir, bool outputToSameDirectory, string format, ProgressWindow? progressWindow, IProgress<ProgressInfo>? progressReporter = null, CancellationToken cancellationToken = default, bool closeWindowOnCompletion = true, string? overrideOutputPath = null, Settings? settingsSnapshot = null, PasswordResolutionState? resolvedPasswordState = null, CompressionOutputRegistry.Plan? outputPlan = null, IReadOnlyList<string>? batchSourcePaths = null)
     {
         Logger.Log($"ArchiveProcessor.CompressItemAsync開始: sourcePath={sourcePath}, outputDir={outputDir}, outputToSameDirectory={outputToSameDirectory}, format={format}");
 
-        // 対象の存在確認（軽量なチェックはUIスレッドで実施）
         if (!File.Exists(sourcePath) && !Directory.Exists(sourcePath))
         {
             Logger.Log($"指定された対象が存在しません: {sourcePath}");
+            if (progressReporter == null && closeWindowOnCompletion) progressWindow?.CloseSafe();
             await MessageServiceImpl.ShowError(App.Text("Error.FolderNotFound", sourcePath));
             return false;
         }
 
-        // 圧縮形式の確認
         if (!ArchiveCompressor.WritableFormats.Contains(format))
         {
             Logger.Log($"サポートされていない圧縮形式です: {format}");
+            if (progressReporter == null && closeWindowOnCompletion) progressWindow?.CloseSafe();
             await MessageServiceImpl.ShowError(App.Text("Error.UnsupportedCompression", format));
             return false;
         }
 
-        // ProgressWindow のキャンセルと呼び出し元のキャンセルを両方尊重するためリンクする。
-        // 旧実装は progressWindow!=null のとき引数の cancellationToken を無視していた。
         using var linkedCts = progressWindow != null
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, progressWindow.GetCancellationToken())
             : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var actualCancellationToken = linkedCts.Token;
 
-        // catch/finally から見えるよう、上書き判定 / temp パスを Task.Run 外スコープで宣言する。
-        // 圧縮成功時の atomic swap (codex P1 #3381582647) と例外時の temp 削除に必要。
         var outputPath = overrideOutputPath ?? ArchiveCompressor.GetCompressedFileName(sourcePath, format, outputDir, outputToSameDirectory);
         var ownsOutputRegistration = outputPlan is null;
         outputPlan ??= CompressionOutputRegistry.Plan.Create(outputPath);
-        // 事前計画を渡したバッチは、全子の完了までその登録を所有する。
-        // 項目ごとの重複登録を作らず、重なる長い走査の履歴も増殖させない。
         using var outputRegistration = ownsOutputRegistration
             ? CompressionOutputRegistry.Register([outputPlan], actualCancellationToken) : null;
-        // 展開先の退避・配置・復元と協調する。親は共有、出力ファイルだけ排他にして
-        // 同じフォルダー内の別アーカイブの並列圧縮を保つ。取得順は階層ゲート→mutex。
         using var destinationGate = await ExtractionDestinationGate.EnterAsync(outputPath, actualCancellationToken);
         using var outputGate = await CrossProcessResourceGate.EnterAsync(outputPath, actualCancellationToken);
         var targetExists = File.Exists(outputPath) || Directory.Exists(outputPath);
         var tempOutputPath = outputPlan.TemporaryPath;
 
-        // 重い処理全体を Task.Run でバックグラウンドへ移動
         return await Task.Run(async () =>
         {
-            // codex P2 #3381905952: redaction scope を try/catch の外で保持する。
-            // using var を try 内に置くと unwinding 時 (catch 到達前) に Dispose が走り、
-            // catch 内 LogException でライブラリ例外メッセージ中の password 平文が漏れる。
-            // 自分が解決した場合のみ dispose 責任を持つ (バッチ親由来は親が保持)。
             PasswordResolutionState? passwordStateForCleanup = null;
             try
             {
                 Logger.Log($"圧縮処理を開始: {sourcePath}");
 
-                // 設定スナップショットを Task.Run の先頭で 1 回だけ取って以降の race を防ぐ。
-                // バッチから渡された settingsSnapshot があれば再利用 (ロック競合回避)。
-                // パスワード解決にも使うため early に確保する必要がある。
                 var settings = settingsSnapshot ?? SettingsManager.Instance.CreateSnapshot();
 
-                // 上書き対象の存在は事前判定済み (targetExists)。
                 if (targetExists)
                 {
                     Logger.Log($"出力先が既に存在します: {outputPath}");
+                    EnsureOutputDoesNotReplaceSources(outputPath, [sourcePath], batchSourcePaths ?? [sourcePath]);
 
-                    var canOverwrite = await ConflictDialogImpl.CanOverwriteFromBackgroundAsync([sourcePath], outputPath, progressWindow);
+                    var canOverwrite = await ConflictDialogImpl.CanOverwriteFromBackgroundAsync([sourcePath], outputPath, progressWindow, actualCancellationToken);
                     Logger.Log($"上書き確認ダイアログ結果: canOverwrite={canOverwrite}");
 
                     if (!canOverwrite)
@@ -892,10 +743,6 @@ public static class ArchiveProcessor
                     }
                 }
 
-                // パスワード解決 (バッチからの override がなければ内部で解決)。
-                // 既存ファイル削除より前に行うことが重要: ここでキャンセルされたとき
-                // 既に上書き対象を消した状態だと「元ファイルも新ファイルも無い」状態になる。
-                // CodeRabbit/codex P1 指摘 #3381085172 対応。
                 var ownsPasswordState = resolvedPasswordState is null;
                 var passwordState = resolvedPasswordState
                     ?? await TryResolveCompressionPasswordAsync(settings, Path.GetFileName(outputPath), progressWindow, actualCancellationToken, format);
@@ -904,44 +751,25 @@ public static class ArchiveProcessor
                     Logger.Log("ユーザーがパスワード入力をキャンセルしたため圧縮を中止します");
                     return false;
                 }
-                // 自分が解決した場合のみ Dispose 責任を持つ (バッチ親由来は親が using で保持)。
-                // CodeRabbit #3381138424 + codex #3381905952: try 外スコープに保存して
-                // catch 内 LogException が redaction 適用中に走るようにする。
                 passwordStateForCleanup = ownsPasswordState ? passwordState : null;
 
-                // 上書き対象が「保護されたパス」(shell folder / ドライブルート 等) の場合は事前拒否。
-                // 実際の削除は CompressFilesAsync 成功直前まで遅らせる (codex P1 #3381582647) ので、
-                // ここでは「削除可否の事前バリデーション」だけ行う。
                 if (targetExists && PathValidator.IsProtectedDirectory(outputPath))
                 {
                     Logger.Log($"圧縮上書き: 保護されたパスへの削除を拒否: {outputPath}", LogLevel.Warning);
                     throw new InvalidOperationException(App.Text("Error.ProtectedDirectory", outputPath));
                 }
 
-                // 既存ファイルを失わないため、圧縮は一時パスに対して行い、成功時に atomic swap する
-                // (codex P1 #3381582647: 旧パスに直接書くと addedCount==0 早期 throw 等で既存が消える)。
-                // TAR/LZH の内部 sidecar も登録済みの私有領域へ閉じ込める。
                 outputPlan.Prepare();
 
-                // CompressFilesAsync が IProgress<ProgressInfo> に統一されたので直接渡す。
-                // progressReporter が渡されていればそれをそのまま使い、Progress<T> の二重
-                // ラップと無駄なアロケ・同期コンテキスト転送を避ける。null のときだけ
-                // progressWindow への DispatchProgress 用ラッパを 1 個だけ作る。
                 IProgress<ProgressInfo> compressionProgress = progressReporter
                     ?? new Progress<ProgressInfo>(info => ArchiveProgressHelper.DispatchProgress(progressWindow, info));
 
-                // 圧縮処理を実行
                 Logger.Log($"ArchiveCompressor.CompressFilesAsyncを呼び出し: sourcePath={sourcePath}, outputPath={outputPath}, format={format}");
 
                 var parsedFormat = ArchiveCompressor.ParseFormat(format);
 
-                // 容量見積りと実際の圧縮が同じ対象一覧を使うよう、全モードで先に 1 回だけスキャンする。
-                // sourcePath を SearchOption.AllDirectories で別途走査すると、.lhaignore と
-                // SourceIgnoreFileNames を無視するだけでなく、除外対象の reparse point 配下まで辿って
-                // 過大な空き容量を要求し得る。ここで得た一覧は CompressFilesAsync にもそのまま渡す。
                 var lhaignoreLines = LhaignoreFile.ReadLines();
                 var ignoreMatcher = GitignoreMatcher.Compile(lhaignoreLines);
-                // 走査で列挙できなかったフォルダー数。圧縮側のアクセス不能スキップ数へ合算して通知に使う。
                 var scanFailures = new ArchiveCompressor.ScanFailureCounter();
                 compressionProgress.Report(new ProgressInfo(App.Text("Progress.ScanningFiles", 0)));
                 List<(string fullPath, string relativePath)> resolvedFiles = await ArchiveCompressor.ScanSourceFiles(
@@ -956,37 +784,28 @@ public static class ArchiveProcessor
                     sourceIgnoreFileNames: settings.SourceIgnoreFileNames,
                     progress: compressionProgress,
                     scanFailures: scanFailures);
+                ThrowIfNothingWasReadable(resolvedFiles, scanFailures);
 
-                // Flatモードで個別圧縮時に relativePath 重複があれば競合ダイアログを表示。
-                if (settings.DirectoryStructureMode == DirectoryStructureMode.Flat && Directory.Exists(sourcePath))
+                var conflicts = ArchiveCompressor.DetectConflicts(resolvedFiles);
+                if (conflicts.Count > 0)
                 {
-                    var conflicts = ArchiveCompressor.DetectConflicts(resolvedFiles);
-                    if (conflicts.Count > 0)
-                    {
-                        var (result, selectedFiles) = await ConflictDialogImpl.ShowFromBackgroundAsync(conflicts, progressWindow, isTwoPane: false);
-                        if (result == Models.FileConflictResult.Cancel)
-                            return false;
+                    var (result, selectedFiles) = await ConflictDialogImpl.ShowFromBackgroundAsync(
+                        conflicts, progressWindow, isTwoPane: false, actualCancellationToken);
+                    if (result == Models.FileConflictResult.Cancel)
+                        return false;
 
-                        // 競合ファイルを除外し、選択されたファイルを追加
-                        var conflictingPaths = new HashSet<string>(
-                            conflicts.SelectMany(g => g.Entries.Select(e => e.FullPath)),
-                            StringComparer.OrdinalIgnoreCase);
-                        resolvedFiles = resolvedFiles
-                            .Where(f => !conflictingPaths.Contains(f.fullPath))
-                            .Concat(selectedFiles)
-                            .ToList();
-                        if (resolvedFiles.Count == 0)
-                        {
-                            Logger.Log("圧縮: 競合解決後のファイルが0件のため何も作成しません");
-                            await NotifyNothingToCompressAsync(
-                                progressReporter == null && closeWindowOnCompletion ? progressWindow : null);
-                            return false;
-                        }
-                    }
+                    resolvedFiles = ConflictNameResolver.MergeCompressionSelection(resolvedFiles, conflicts, selectedFiles);
                 }
 
-                // 空ディレクトリマーカーの fullPath は実ディレクトリを指すため、ここで
-                // GetTotalFileSize に渡すと再帰列挙が復活する。通常ファイルだけを合計する。
+                if (resolvedFiles.Count == 0)
+                {
+                    Logger.Log("圧縮: 対象のファイルが0件のため何も作成しません");
+                    await NotifyNothingToCompressAsync(
+                        progressReporter == null && closeWindowOnCompletion ? progressWindow : null);
+                    return false;
+                }
+                resolvedFiles = ConflictNameResolver.NumberFilesNamedLikeFolders(resolvedFiles);
+
                 compressionProgress.Report(new ProgressInfo(App.Text("Progress.CheckingDiskSpace")));
                 var estimatedSize = DiskSpaceChecker.GetTotalFileSize(
                     resolvedFiles
@@ -1000,28 +819,20 @@ public static class ArchiveProcessor
                         throw new OperationCanceledException(App.Text("Error.DiskSpaceCancelled"));
                 }
 
-                // 走査で列挙できなかったフォルダーも、アーカイブに入らなかった「アクセス不能スキップ」として合算する。
                 var inaccessibleSkipped = await ArchiveCompressor.CompressFilesCoreAsync(
                     [sourcePath], tempOutputPath, parsedFormat, compressionProgress, actualCancellationToken,
                     resolvedFiles, settingsOverride: settings,
                     password: passwordState.Password, encryptFileNames: passwordState.EncryptFileNames)
                     + scanFailures.Count;
 
-                // atomic swap: 圧縮が成功して初めて既存ファイルを破壊する
                 CommitStagedOutput(tempOutputPath, outputPath, outputPlan, targetExists, "圧縮");
                 Logger.Log($"圧縮処理が完了: {sourcePath} -> {outputPath}");
 
                 if (progressReporter == null && closeWindowOnCompletion)
                 {
-                    // UIスレッド上で安全にクローズ
                     progressWindow?.CloseSafe();
                 }
 
-                // パスワード保護圧縮でアクセス不能スキップが発生した場合は UI でも警告する
-                // (codex P2 #3386876544)。スキップされたファイルは暗号化アーカイブに含まれず
-                // 平文のまま元の場所に残るため、ログのみだと「全て保護された」と誤認しうる。
-                // 非保護圧縮は従来どおりログのみ (1 ファイル不能で全体を死なせない resilience は維持)。
-                // 進捗ウィンドウを閉じた後に表示する (クローズ遷移との競合で背面に隠れるのを防ぐ)。
                 if (passwordState.Password is not null && inaccessibleSkipped > 0)
                 {
                     await UiDispatcherImpl.InvokeAsync(() =>
@@ -1035,27 +846,20 @@ public static class ArchiveProcessor
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Logger.LogException($"圧縮処理でエラーが発生: {sourcePath}", ex);
-                // 進捗ウィンドウを先に閉じてから await でダイアログ表示完了を待つ（背面隠れ防止）
                 if (progressReporter == null && closeWindowOnCompletion)
                 {
                     progressWindow?.CloseSafe();
                 }
-                // atomic swap 用 temp ファイルが残っていれば削除 (codex P1 #3381582647)
-                try { if (targetExists && !string.Equals(tempOutputPath, outputPath, StringComparison.OrdinalIgnoreCase) && File.Exists(tempOutputPath)) File.Delete(tempOutputPath); } catch { /* best-effort */ }
                 await UiDispatcherImpl.InvokeAsync(() =>
-                    MessageServiceImpl.ShowError(FormatCompressionErrorMessage(ex, outputPath)));
+                    ShowFailureAsync(ex, FormatCompressionErrorMessage(ex, outputPath)));
                 return false;
             }
             finally
             {
-                // 例外発生時にも確実にクリーンアップ
                 if (progressReporter == null && closeWindowOnCompletion)
                 {
                     progressWindow?.CloseSafe();
                 }
-                // OperationCanceledException 経路の温存も含めた最終クリーンアップ
-                try { if (targetExists && !string.Equals(tempOutputPath, outputPath, StringComparison.OrdinalIgnoreCase) && File.Exists(tempOutputPath)) File.Delete(tempOutputPath); } catch { /* best-effort */ }
-                // redaction scope を最後に解放 (catch 内 LogException 実行後に Dispose されるよう保証)。
                 passwordStateForCleanup?.Dispose();
                 outputPlan.Cleanup();
             }
@@ -1068,9 +872,9 @@ public static class ArchiveProcessor
     /// </summary>
     /// <returns>解決後の (sourcePaths, outputPaths) ペア。キャンセル時は空配列</returns>
     private static async Task<(string[] sourcePaths, string[] outputPaths)> ResolveOutputPathConflictsWithDialog(
-        string[] sourcePaths, string outputDir, bool outputToSameDirectory, string format, ProgressWindow? progressWindow)
+        string[] sourcePaths, string outputDir, bool outputToSameDirectory, string format, ProgressWindow? progressWindow,
+        CancellationToken cancellationToken)
     {
-        // 出力パスを計算してグループ化
         var entries = sourcePaths.Select(sp => new
         {
             SourcePath = sp,
@@ -1084,11 +888,9 @@ public static class ArchiveProcessor
 
         if (conflictGroups.Count == 0)
         {
-            // 衝突なし: そのまま返す
             return (sourcePaths, entries.Select(e => e.OutputPath).ToArray());
         }
 
-        // 衝突グループを FileConflictGroup に変換
         var dialogGroups = conflictGroups.Select(g =>
         {
             var outputName = Path.GetFileName(g.Key);
@@ -1110,22 +912,25 @@ public static class ArchiveProcessor
 
         Logger.Log($"個別圧縮の出力パス衝突を検出: {conflictGroups.Count}グループ");
 
-        // ダイアログ表示（圧縮時は縦1列モード）
-        var (result, selectedFiles) = await ConflictDialogImpl.ShowFromBackgroundAsync(dialogGroups, progressWindow, isTwoPane: false);
+        var (result, selectedFiles) = await ConflictDialogImpl.ShowFromBackgroundAsync(
+            dialogGroups, progressWindow, isTwoPane: false, cancellationToken);
         if (result == Models.FileConflictResult.Cancel)
             return ([], []);
 
-        // ダイアログで選択されたソースパスのセット（リネーム後のrelativePathとペア）
-        var selectedSourcePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (fullPath, relativePath) in selectedFiles)
-        {
-            selectedSourcePaths[fullPath] = relativePath;
-        }
-
-        // 衝突していないエントリ + ダイアログで選択されたエントリをマージ
         var conflictingSourcePaths = new HashSet<string>(
             conflictGroups.SelectMany(g => g.Select(e => e.SourcePath)),
             StringComparer.OrdinalIgnoreCase);
+
+        var outputBySource = entries.DistinctBy(e => e.SourcePath, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(e => e.SourcePath, e => e.OutputPath, StringComparer.OrdinalIgnoreCase);
+        var reserved = ConflictNameResolver.CreateReservedSet(entries.Select(e => e.OutputPath));
+        var assigned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var selectedOutputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (fullPath, _) in selectedFiles)
+        {
+            var output = outputBySource[fullPath];
+            selectedOutputs[fullPath] = assigned.Add(output) ? output : ConflictNameResolver.AllocateNumbered(output, reserved);
+        }
 
         var resolvedSources = new List<string>();
         var resolvedOutputs = new List<string>();
@@ -1134,18 +939,14 @@ public static class ArchiveProcessor
         {
             if (!conflictingSourcePaths.Contains(entry.SourcePath))
             {
-                // 衝突なし: そのまま
                 resolvedSources.Add(entry.SourcePath);
                 resolvedOutputs.Add(entry.OutputPath);
             }
-            else if (selectedSourcePaths.TryGetValue(entry.SourcePath, out var renamedName))
+            else if (selectedOutputs.TryGetValue(entry.SourcePath, out var output))
             {
-                // ダイアログで選択された: リネーム後の名前で出力
-                var outputDir2 = Path.GetDirectoryName(entry.OutputPath) ?? "";
                 resolvedSources.Add(entry.SourcePath);
-                resolvedOutputs.Add(Path.Combine(outputDir2, renamedName));
+                resolvedOutputs.Add(output);
             }
-            // else: ダイアログで非選択 → スキップ
         }
 
         return (resolvedSources.ToArray(), resolvedOutputs.ToArray());
@@ -1165,11 +966,10 @@ public static class ArchiveProcessor
     /// <returns>成功した出力が1つ以上ある場合はtrue、そうでなければfalse</returns>
     public static async Task<bool> CompressItemsAsync(string[] sourcePaths, string outputDir, bool outputToSameDirectory, string format, ProgressWindow progressWindow, CancellationToken cancellationToken = default, bool closeWindowOnCompletion = true, Action<bool>? reportAllSucceeded = null)
     {
-        // codex P2 #3381905952: catch 内 LogException が redaction 適用中に走るよう、
-        // batchPasswordState を try/catch 外スコープで保持する。
         PasswordResolutionState? batchPasswordForCleanup = null;
         try
         {
+            sourcePaths = DistinctSources(sourcePaths);
             var totalCount = sourcePaths.Length;
             var successCount = 0;
             var failedPaths = new List<string>();
@@ -1185,9 +985,8 @@ public static class ArchiveProcessor
 
             Logger.Log($"複数対象圧縮開始: {totalCount}個の対象、並列制限={maxDegreeOfParallelism}、形式={format}");
 
-            // 出力パスを事前計算し、衝突を検出
             var (resolvedSourcePaths, resolvedOutputPaths) = await ResolveOutputPathConflictsWithDialog(
-                sourcePaths, outputDir, outputToSameDirectory, format, progressWindow);
+                sourcePaths, outputDir, outputToSameDirectory, format, progressWindow, actualCancellationToken);
 
             if (resolvedSourcePaths.Length == 0)
             {
@@ -1196,22 +995,14 @@ public static class ArchiveProcessor
                 return false;
             }
 
-            // 衝突解決後のカウントで進捗管理
             totalCount = resolvedSourcePaths.Length;
-            // 待機中の子も含め、全出力の final/temp/bak を最初の走査より先に登録する。
             var outputPlans = resolvedOutputPaths.Select(CompressionOutputRegistry.Plan.Create).ToArray();
             using var batchOutputRegistration = CompressionOutputRegistry.Register(outputPlans, actualCancellationToken);
 
-            // 全タスク横断で共有するスロットラー（UIスレッドへの通知頻度を全体で制限）
             var sharedThrottler = new ProgressThrottler();
 
-            // バッチ開始時点で 1 回だけスナップショットを取って全タスクに配る（ロック競合回避）
             var sharedSettings = SettingsManager.Instance.CreateSnapshot();
 
-            // パスワード解決をバッチ単位で 1 回だけ行う。
-            // 「ドロップごとに確認」モードでも 1 ドロップ操作 = 1 バッチなので 1 回の入力で済む。
-            // ユーザーがキャンセルしたら全バッチをキャンセル。
-            // 表示名は先頭ファイル + "（他 N 件）" を仮で渡し、ダイアログ側でアーカイブ名表示として使う。
             var firstArchiveName = Path.GetFileName(resolvedOutputPaths[0]);
             var batchDisplayName = totalCount > 1
                 ? $"{firstArchiveName} (+{totalCount - 1})"
@@ -1224,10 +1015,6 @@ public static class ArchiveProcessor
                 if (closeWindowOnCompletion) progressWindow?.CloseSafe();
                 return false;
             }
-            // バッチ全体で redaction scope を保持。
-            // 各 CompressItemAsync(resolvedPasswordState: batchPasswordState) は親が dispose する前提で
-            // 自分では dispose しない (PasswordResolutionState IDisposable、CodeRabbit #3381138424)。
-            // codex #3381905952: try 外スコープに保存 → finally で Dispose する。
             batchPasswordForCleanup = batchPasswordState;
 
             var tasks = resolvedSourcePaths.Select(async (sourcePath, index) =>
@@ -1242,10 +1029,8 @@ public static class ArchiveProcessor
                     var innerProgress = ArchiveProgressHelper.CreateMappedProgress(
                         totalCount, lockObject, () => successCount + failedPaths.Count, progressWindow, sharedThrottler);
 
-                    // 事前計算された出力パスを使用して圧縮処理を実行（共有スナップショット + バッチ解決済みパスワードを再利用）
-                    var success = await CompressItemAsync(sourcePath, outputDir, outputToSameDirectory, format, progressWindow, innerProgress, actualCancellationToken, closeWindowOnCompletion: false, overrideOutputPath: resolvedOutputPaths[index], settingsSnapshot: sharedSettings, resolvedPasswordState: batchPasswordState, outputPlan: outputPlans[index]);
+                    var success = await CompressItemAsync(sourcePath, outputDir, outputToSameDirectory, format, progressWindow, innerProgress, actualCancellationToken, closeWindowOnCompletion: false, overrideOutputPath: resolvedOutputPaths[index], settingsSnapshot: sharedSettings, resolvedPasswordState: batchPasswordState, outputPlan: outputPlans[index], batchSourcePaths: sourcePaths);
 
-                    // lock 内で状態のみ更新し、Dispatcher への通知は lock 外で実行
                     var completedProgress = 0;
 
                     lock (lockObject)
@@ -1259,7 +1044,6 @@ public static class ArchiveProcessor
                             failedPaths.Add(Path.GetFileName(sourcePath));
                         }
 
-                        // 完了数ベースの進捗を計算（並列時も単調増加が保証される）
                         completedProgress = (int)((double)(successCount + failedPaths.Count) / totalCount * 100);
                     }
 
@@ -1269,7 +1053,6 @@ public static class ArchiveProcessor
                 catch (OperationCanceledException)
                 {
                     Logger.Log($"圧縮がキャンセルされました: {sourcePath}");
-                    // Ice と同様にタスク内では再スローせず、WhenAll 後に一度だけスローする
                 }
                 catch (Exception ex)
                 {
@@ -1281,23 +1064,19 @@ public static class ArchiveProcessor
                 }
                 finally
                 {
-                    // WaitAsync が失敗した場合（キャンセル等）は Release しない。
                     if (acquired) semaphore.Release();
                 }
             }).ToList();
 
             await Task.WhenAll(tasks);
 
-            // 並列タスク内ではスローせず、WhenAll 後にここで一度だけスローする
             actualCancellationToken.ThrowIfCancellationRequested();
 
-            // 完了メッセージを表示
             reportAllSucceeded?.Invoke(successCount == totalCount);
             if (successCount == totalCount)
             {
                 Logger.Log($"複数対象圧縮完了: {successCount}/{totalCount}個の圧縮に成功");
 
-                // UIスレッド上で安全にクローズ
                 if (closeWindowOnCompletion)
                 {
                     progressWindow?.CloseSafe();
@@ -1315,26 +1094,80 @@ public static class ArchiveProcessor
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logger.LogException("複数対象圧縮処理でエラーが発生", ex);
-            await UiDispatcherImpl.InvokeAsync(() => MessageServiceImpl.ShowError(App.Text("Error.DuringCompression", ex.Message)));
-
-            // 例外発生時にも確実にクリーンアップ
             if (closeWindowOnCompletion)
             {
                 progressWindow?.CloseSafe();
             }
+            await UiDispatcherImpl.InvokeAsync(() => MessageServiceImpl.ShowError(App.Text("Error.DuringCompression", ex.Message)));
 
             return false;
         }
         finally
         {
-            // catch 内 LogException 完了後に redaction を解除する (codex #3381905952)
             batchPasswordForCleanup?.Dispose();
         }
     }
 
+    /// <summary>既存出力を退避した直後（配置の直前）に割り込むテスト用の差し替え口。引数は最終パス。</summary>
+    internal static Action<string>? AfterOutputBackupForTest { get; set; }
+
+    /// <summary>同じ入力が複数回渡されても出力が1つになるように、フルパス（大文字小文字は無視）の重複を除く。</summary>
+    private static string[] DistinctSources(string[] sourcePaths)
+        => [.. sourcePaths.DistinctBy(
+            path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)), StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>
+    /// 既存の出力を置き換えると圧縮する対象を失う組み合わせを、上書き確認の前に失敗にする。
+    /// 出力と重なる場所は走査から外れるため、置き換えた後は書庫にもディスクにも中身が残らない。
+    /// </summary>
+    /// <param name="outputPath">既に存在する最終パス。</param>
+    /// <param name="archivedPaths">この書庫に入る対象。直接指定したファイルは出力と同じパスでも書庫に入るため、置き換えを許す。</param>
+    /// <param name="allSourcePaths">同時に圧縮する全対象。</param>
+    private static void EnsureOutputDoesNotReplaceSources(
+        string outputPath, IReadOnlyList<string> archivedPaths, IReadOnlyList<string> allSourcePaths)
+    {
+        static bool Contains(string parent, string path) =>
+            path.StartsWith(
+                Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase);
+
+        var replacesFolder = Directory.Exists(outputPath);
+        var output = OutputPathIdentity.GetCanonicalPath(outputPath);
+        foreach (var sourcePath in replacesFolder ? allSourcePaths : allSourcePaths.Except(archivedPaths))
+        {
+            var source = OutputPathIdentity.GetCanonicalPath(sourcePath);
+            if (string.Equals(source, output, StringComparison.OrdinalIgnoreCase)
+                || (replacesFolder && (Contains(output, source) || Contains(source, output))))
+            {
+                Logger.Log($"圧縮上書き: 圧縮する対象と重なる出力の置き換えを拒否: {outputPath}", LogLevel.Warning);
+                throw new InvalidOperationException(App.Text("Error.OutputReplacesSource", outputPath));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 出力と同じパスの対象が、除外・選択・読み取り失敗で書庫に入らないなら失敗にする。置き換えると中身が残らないため。
+    /// </summary>
+    /// <param name="outputPath">既に存在する最終パス。</param>
+    /// <param name="sourcePaths">まとめる全対象。</param>
+    /// <param name="resolvedFiles">書庫へ入れると決めた項目。</param>
+    /// <param name="skippedCount">書庫へ入れる途中で読めずに飛ばした件数。どの項目かは区別できないため、1件でもあれば失敗に倒す。</param>
+    private static void EnsureSourceAtOutputIsArchived(
+        string outputPath, string[] sourcePaths, List<(string fullPath, string relativePath)> resolvedFiles, int skippedCount = 0)
+    {
+        var output = OutputPathIdentity.GetCanonicalPath(outputPath);
+        var source = sourcePaths.FirstOrDefault(path => string.Equals(
+            OutputPathIdentity.GetCanonicalPath(path), output, StringComparison.OrdinalIgnoreCase));
+        if (source is null || (skippedCount == 0 && resolvedFiles.Exists(file => string.Equals(
+                Path.GetFullPath(file.fullPath), Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase))))
+            return;
+        Logger.Log($"まとめ圧縮上書き: 書庫に入らない対象の置き換えを拒否: {outputPath}", LogLevel.Warning);
+        throw new InvalidOperationException(App.Text("Error.OutputReplacesSource", outputPath));
+    }
+
     /// <summary>
     /// 圧縮に成功した一時出力を最終パスへ配置する。既存の出力があるときは、成功して初めて破壊する atomic swap にする。
-    /// 既存対象（ファイルまたはフォルダー）をバックアップへ退避してから配置し、失敗したら残骸を消して退避を戻す。
+    /// 既存対象（ファイルまたはフォルダー）をバックアップへ退避してから配置し、失敗したら最終パスが空いている場合に退避を戻す。
     /// 単体圧縮とまとめ圧縮で同じ契約を共有する。
     /// </summary>
     /// <param name="tempPath">圧縮済みの一時出力（<see cref="CompressionOutputRegistry.Plan.TemporaryPath"/>）。</param>
@@ -1343,42 +1176,60 @@ public static class ArchiveProcessor
     /// <param name="targetExists">処理開始時点で最終パスに何かが存在していたか。</param>
     /// <param name="logLabel">ログ文言の種別（「圧縮」または「まとめ圧縮」）。</param>
     /// <exception cref="InvalidOperationException">入れ替えに失敗したとき（ファイルロックとして報告する）。</exception>
+    /// <exception cref="RetainedBackupException">入れ替えに失敗し、元の出力を戻せなかったとき。</exception>
     private static void CommitStagedOutput(
         string tempPath, string outputPath, CompressionOutputRegistry.Plan outputPlan, bool targetExists, string logLabel)
     {
+        static void MoveOutput(string source, string destination) => LockedFileRetryPolicy.Execute(() =>
+        {
+            if (Directory.Exists(source))
+                Directory.Move(source, destination);
+            else
+                File.Move(source, destination);
+        }, source);
+
+        static void DeleteOutput(string path) => LockedFileRetryPolicy.Execute(() =>
+        {
+            if (File.Exists(path))
+            {
+                ArchiveExtractor.RemoveReadOnlyAttributes(path);
+                File.Delete(path);
+            }
+            else if (Directory.Exists(path))
+            {
+                TempCleanup.DeleteDirectorySafely(path);
+            }
+        }, path);
+
         if (!targetExists)
         {
-            File.Move(tempPath, outputPath);
+            MoveOutput(tempPath, outputPath);
             return;
         }
 
-        // codex P2 #3382065860: 既存削除→Move の途中で Move が AV ロック等で失敗すると
-        // 既存が永久に失われる。バックアップ rename を挟んで、Move 失敗時に restore する。
         string? backupPath = null;
+        string? retainedBackup = null;
         try
         {
-            // codex P2 #3384761808: backupPath への代入は move 成功後に行う。
-            // move 自体が失敗 (ACL/AV/衝突) した時点では outputPath にはまだ
-            // 元のファイルが無傷で残っており、ここで backupPath を non-null に
-            // していると下の catch が元ファイルを「部分置換の残骸」とみなして
-            // 削除してしまう (バックアップは存在しないので復元もできない)。
             var backupCandidate = outputPlan.BackupPath;
-            if (Directory.Exists(outputPath))
+            if (Directory.Exists(outputPath) || File.Exists(outputPath))
             {
-                Directory.Move(outputPath, backupCandidate);
+                try
+                {
+                    MoveOutput(outputPath, backupCandidate);
+                }
+                catch when (Path.Exists(backupCandidate))
+                {
+                    backupPath = backupCandidate;
+                    throw;
+                }
                 backupPath = backupCandidate;
             }
-            else if (File.Exists(outputPath))
-            {
-                File.Move(outputPath, backupCandidate);
-                backupPath = backupCandidate;
-            }
-            File.Move(tempPath, outputPath);
-            // 成功: バックアップを削除
+            AfterOutputBackupForTest?.Invoke(outputPath);
+            MoveOutput(tempPath, outputPath);
             try
             {
-                if (File.Exists(backupPath)) File.Delete(backupPath);
-                else if (Directory.Exists(backupPath)) Directory.Delete(backupPath, true);
+                if (backupPath is not null) DeleteOutput(backupPath);
             }
             catch (Exception cleanupEx)
             {
@@ -1389,44 +1240,37 @@ public static class ArchiveProcessor
         catch (Exception ex)
         {
             Logger.Log($"{logLabel} atomic swap 失敗: {tempPath} -> {outputPath} ({ex.Message})", LogLevel.Warning);
-            // バックアップを元に戻す best-effort restore (round 6 adversarial: partial Move 残骸を考慮)。
-            //
-            // Adversarial シナリオ: `File.Move(temp, outputPath)` が途中で例外を投げた場合、
-            // outputPath には残骸 (部分的に作成されたファイル) が残る可能性がある。
-            // 単純に `!File.Exists(outputPath)` で restore をスキップすると、bak だけ残って outputPath は壊れた状態。
-            // 残骸を先に削除してから bak から restore する。
             try
             {
                 if (backupPath is not null)
                 {
-                    // 残骸削除を試みる (best-effort)
-                    try
+                    if (!Path.Exists(outputPath))
                     {
-                        if (File.Exists(outputPath)) File.Delete(outputPath);
-                        else if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
-                    }
-                    catch (Exception partialEx)
-                    {
-                        Logger.Log($"swap 失敗時の残骸削除失敗: {outputPath} ({partialEx.Message})", LogLevel.Warning);
-                    }
-                    // 残骸削除に成功した場合のみ restore (残骸が残ったまま上書き move は失敗するので)
-                    if (!File.Exists(outputPath) && !Directory.Exists(outputPath))
-                    {
-                        if (File.Exists(backupPath)) File.Move(backupPath, outputPath);
-                        else if (Directory.Exists(backupPath)) Directory.Move(backupPath, outputPath);
+                        MoveOutput(backupPath, outputPath);
                     }
                     else
                     {
-                        Logger.Log($"バックアップ復元不能: outputPath に残骸が残存、bak={backupPath} を維持", LogLevel.Error);
+                        retainedBackup = backupPath;
+                        Logger.Log($"バックアップ復元不能: outputPath に別の項目があるため、bak={backupPath} を維持", LogLevel.Error);
                     }
                 }
             }
             catch (Exception restoreEx)
             {
-                Logger.Log($"バックアップ復元失敗: {backupPath} -> {outputPath} ({restoreEx.Message})", LogLevel.Error);
+                if (!Path.Exists(outputPath) || Path.Exists(backupPath))
+                {
+                    retainedBackup = backupPath;
+                    Logger.Log($"バックアップ復元失敗: {backupPath} -> {outputPath} ({restoreEx.Message})", LogLevel.Error);
+                }
+                else
+                {
+                    Logger.Log($"バックアップから復元しました（例外の後に確認）: {backupPath} -> {outputPath} ({restoreEx.Message})", LogLevel.Warning);
+                }
             }
-            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { /* best-effort */ }
-            throw new InvalidOperationException(App.Text("Error.FileLocked", Path.GetFileName(outputPath)), ex);
+            var failure = new InvalidOperationException(App.Text("Error.FileLocked", Path.GetFileName(outputPath)), ex);
+            if (retainedBackup is not null)
+                throw new RetainedBackupException(failure, [retainedBackup]);
+            throw failure;
         }
     }
 
@@ -1447,58 +1291,45 @@ public static class ArchiveProcessor
 
         Logger.Log($"まとめ圧縮開始: {sourcePaths.Length}個の対象を1つのアーカイブに圧縮、形式={format}");
 
-        // 圧縮形式の確認
         if (!ArchiveCompressor.WritableFormats.Contains(format))
         {
             Logger.Log($"サポートされていない圧縮形式です: {format}");
+            if (closeWindowOnCompletion) progressWindow?.CloseSafe();
             await MessageServiceImpl.ShowError(App.Text("Error.UnsupportedCompression", format));
             return false;
         }
 
-        // 出力先ディレクトリを決定（最初のファイルの場所を基準にする）
+        sourcePaths = DistinctSources(sourcePaths);
+
         var baseDir = outputToSameDirectory
-            ? Path.GetDirectoryName(sourcePaths[0]) ?? ""
+            ? ArchiveCompressor.GetSourceDirectory(sourcePaths[0])
             : outputDir;
 
-        // アーカイブ名: 最初のアイテム名を使用
-        var firstPath = sourcePaths[0].TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var archiveName = Path.GetFileNameWithoutExtension(firstPath) is { Length: > 0 } stem
-            ? stem
-            : Path.GetFileName(firstPath);
+        var outputPath = ArchiveCompressor.GetCompressedFileName(sourcePaths[0], format, baseDir);
 
-        var lowerFormat = format.ToLowerInvariant();
-        var outputPath = Path.Combine(baseDir, $"{archiveName}.{lowerFormat}");
-
-        // ProgressWindow のキャンセルと呼び出し元キャンセルを両方尊重するためリンクする
-        // (CodeRabbit #3381138436: 旧実装は progressWindow != null のとき外部 cancellationToken を無視していた)。
         using var linkedCts = progressWindow != null
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, progressWindow.GetCancellationToken())
             : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var actualCancellationToken = linkedCts.Token;
 
-        // catch/finally から見えるよう、temp パスを Task.Run 外スコープで宣言する (codex P1 #3381582647)。
         var outputPlan = CompressionOutputRegistry.Plan.Create(outputPath);
         using var outputRegistration = CompressionOutputRegistry.Register([outputPlan], actualCancellationToken);
-        // 単体・バッチ圧縮と同じ順序で展開との階層排他を取得し、復元完了まで保持する。
         using var destinationGate = await ExtractionDestinationGate.EnterAsync(outputPath, actualCancellationToken);
         using var outputGate = await CrossProcessResourceGate.EnterAsync(outputPath, actualCancellationToken);
-        var targetExists = File.Exists(outputPath);
+        var targetExists = File.Exists(outputPath) || Directory.Exists(outputPath);
         var tempMergedOutputPath = outputPlan.TemporaryPath;
 
         return await Task.Run(async () =>
         {
-            // codex P2 #3381905952: redaction scope を try/catch の外で保持して、catch 内
-            // LogException 実行中も平文 password を mask し続ける。
             PasswordResolutionState? mergedPasswordForCleanup = null;
             try
             {
-                // 設定は処理開始時点でスナップショット化して以降の race を避ける。
                 var settings = SettingsManager.Instance.CreateSnapshot();
 
-                // 上書き対象の存在は事前判定済み (targetExists)。
                 if (targetExists)
                 {
-                    var canOverwrite = await ConflictDialogImpl.CanOverwriteFromBackgroundAsync(sourcePaths, outputPath, progressWindow);
+                    EnsureOutputDoesNotReplaceSources(outputPath, sourcePaths, sourcePaths);
+                    var canOverwrite = await ConflictDialogImpl.CanOverwriteFromBackgroundAsync(sourcePaths, outputPath, progressWindow, actualCancellationToken);
                     if (!canOverwrite)
                     {
                         Logger.Log("ユーザーがまとめ圧縮をキャンセルしました");
@@ -1506,8 +1337,6 @@ public static class ArchiveProcessor
                     }
                 }
 
-                // パスワード解決 (まとめ圧縮: 出力アーカイブ 1 個に対して 1 回プロンプト)。
-                // 既存ファイル削除より前に行う (codex P1 #3381085172)。
                 var mergedPasswordState = await TryResolveCompressionPasswordAsync(
                     settings, Path.GetFileName(outputPath), progressWindow, actualCancellationToken, format);
                 if (mergedPasswordState is null)
@@ -1515,28 +1344,21 @@ public static class ArchiveProcessor
                     Logger.Log("まとめ圧縮: ユーザーがパスワード入力をキャンセルしました");
                     return false;
                 }
-                // 後段の全 log を redaction 保護下に置く (CodeRabbit #3381138424)。
-                // codex P2 #3381905952: try 外スコープに保存 → finally で Dispose、
-                // catch 内 LogException 実行時もマスクが効くようにする。
                 mergedPasswordForCleanup = mergedPasswordState;
 
-                // 既存ファイルは atomic swap 直前まで残す (codex P1 #3381582647)。
+                if (targetExists && PathValidator.IsProtectedDirectory(outputPath))
+                {
+                    Logger.Log($"まとめ圧縮上書き: 保護されたパスへの削除を拒否: {outputPath}", LogLevel.Warning);
+                    throw new InvalidOperationException(App.Text("Error.ProtectedDirectory", outputPath));
+                }
+
                 outputPlan.Prepare();
 
-                // 進捗ラッパは scan より前に用意する (スキャン経過のマーキー表示に使うため)。
-                // DispatchProgress 経由にすることで IsIndeterminate も正しく処理される
-                // (旧実装は UpdateProgress(info.Percentage) 直叩きで、不確定進捗が来ると
-                //  Percentage=-1 がバーに渡ってしまう)。
                 IProgress<ProgressInfo> progress = new Progress<ProgressInfo>(info =>
                     ArchiveProgressHelper.DispatchProgress(progressWindow, info));
 
-                // ファイルリストをスキャン。
-                // 除外パターンは .lhaignore（gitignore 互換）から圧縮実行毎に読み直す。
-                // RespectNestedGitignore=true なら各サブツリーで優先候補から選んだ除外ルールファイルも
-                // layered matcher として合成する。
                 var lhaignoreLines = LhaignoreFile.ReadLines();
                 var ignoreMatcher = GitignoreMatcher.Compile(lhaignoreLines);
-                // 走査で列挙できなかったフォルダー数。圧縮側のアクセス不能スキップ数へ合算して通知に使う。
                 var scanFailures = new ArchiveCompressor.ScanFailureCounter();
                 progress.Report(new ProgressInfo(App.Text("Progress.ScanningFiles", 0)));
                 var scannedFiles = await ArchiveCompressor.ScanSourceFiles(
@@ -1549,8 +1371,8 @@ public static class ArchiveProcessor
                     sourceIgnoreFileNames: settings.SourceIgnoreFileNames,
                     progress: progress,
                     scanFailures: scanFailures);
+                ThrowIfNothingWasReadable(scannedFiles, scanFailures);
 
-                // 衝突検出
                 var conflicts = ArchiveCompressor.DetectConflicts(scannedFiles);
                 List<(string fullPath, string relativePath)> resolvedFiles;
 
@@ -1558,29 +1380,31 @@ public static class ArchiveProcessor
                 {
                     Logger.Log($"ファイル名の衝突を検出: {conflicts.Count}グループ");
 
-                    // 競合ダイアログを表示
-                    var (result, selectedFiles) = await ConflictDialogImpl.ShowFromBackgroundAsync(conflicts, progressWindow, isTwoPane: false);
+                    var (result, selectedFiles) = await ConflictDialogImpl.ShowFromBackgroundAsync(
+                        conflicts, progressWindow, isTwoPane: false, actualCancellationToken);
                     if (result == Models.FileConflictResult.Cancel)
                     {
                         Logger.Log("ユーザーが競合解決をキャンセルしました");
                         return false;
                     }
 
-                    // 衝突しなかったファイル + ダイアログで選択されたファイルをマージ
-                    var conflictingPaths = new HashSet<string>(
-                        conflicts.SelectMany(g => g.Entries.Select(e => e.FullPath)),
-                        StringComparer.OrdinalIgnoreCase);
-                    resolvedFiles = scannedFiles
-                        .Where(f => !conflictingPaths.Contains(f.fullPath))
-                        .Concat(selectedFiles)
-                        .ToList();
+                    resolvedFiles = ConflictNameResolver.MergeCompressionSelection(scannedFiles, conflicts, selectedFiles);
                 }
                 else
                 {
                     resolvedFiles = scannedFiles;
                 }
 
-                // 圧縮前のディスク容量チェック
+                if (resolvedFiles.Count == 0)
+                {
+                    Logger.Log("まとめ圧縮: 解決済みファイルが0件のためスキップ");
+                    await NotifyNothingToCompressAsync(closeWindowOnCompletion ? progressWindow : null);
+                    return false;
+                }
+                if (targetExists)
+                    EnsureSourceAtOutputIsArchived(outputPath, sourcePaths, resolvedFiles);
+                resolvedFiles = ConflictNameResolver.NumberFilesNamedLikeFolders(resolvedFiles);
+
                 var estimatedMergeSize = DiskSpaceChecker.GetTotalFileSize(
                     resolvedFiles
                         .Where(f => !f.relativePath.EndsWith("/", StringComparison.Ordinal))
@@ -1593,31 +1417,22 @@ public static class ArchiveProcessor
                         throw new OperationCanceledException(App.Text("Error.DiskSpaceCancelled"));
                 }
 
-                // 解決済みリストが空の場合はスキップ（全ファイルが未選択）
-                if (resolvedFiles.Count == 0)
-                {
-                    Logger.Log("まとめ圧縮: 解決済みファイルが0件のためスキップ");
-                    await NotifyNothingToCompressAsync(closeWindowOnCompletion ? progressWindow : null);
-                    return false;
-                }
-
-                // 解決済みリストで圧縮 (一時パスに書く)
                 var parsedFormat = ArchiveCompressor.ParseFormat(format);
-                // 走査で列挙できなかったフォルダーも、アーカイブに入らなかった「アクセス不能スキップ」として合算する。
-                var inaccessibleSkipped = await ArchiveCompressor.CompressFilesCoreAsync(
+                var skippedCount = await ArchiveCompressor.CompressFilesCoreAsync(
                     sourcePaths, tempMergedOutputPath, parsedFormat, progress, actualCancellationToken,
                     resolvedFiles, settingsOverride: settings,
-                    password: mergedPasswordState.Password, encryptFileNames: mergedPasswordState.EncryptFileNames)
-                    + scanFailures.Count;
+                    password: mergedPasswordState.Password, encryptFileNames: mergedPasswordState.EncryptFileNames);
+                var inaccessibleSkipped = skippedCount + scanFailures.Count;
+                if (targetExists)
+                    EnsureSourceAtOutputIsArchived(outputPath, sourcePaths, resolvedFiles, skippedCount);
 
-                // atomic swap (codex P1 #3381582647 / P2 #3382065860)
                 CommitStagedOutput(tempMergedOutputPath, outputPath, outputPlan, targetExists, "まとめ圧縮");
                 Logger.Log($"まとめ圧縮完了: {outputPath}（{resolvedFiles.Count}個のファイル）");
 
-                // パスワード保護圧縮のアクセス不能スキップ警告 (codex P2 #3386876544)。
-                // 詳細は CompressItemAsync の同処理コメント参照。
                 if (mergedPasswordState.Password is not null && inaccessibleSkipped > 0)
                 {
+                    if (closeWindowOnCompletion)
+                        progressWindow?.CloseSafe();
                     await UiDispatcherImpl.InvokeAsync(() =>
                         MessageServiceImpl.ShowError(
                             App.Text("Notify.PartialSkipWithPassword", inaccessibleSkipped),
@@ -1629,25 +1444,31 @@ public static class ArchiveProcessor
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Logger.LogException("まとめ圧縮でエラーが発生", ex);
-                try { if (targetExists && !string.Equals(tempMergedOutputPath, outputPath, StringComparison.OrdinalIgnoreCase) && File.Exists(tempMergedOutputPath)) File.Delete(tempMergedOutputPath); } catch { /* best-effort */ }
-                // 進捗ウィンドウを先に閉じてから await でダイアログ表示完了を待つ
                 if (closeWindowOnCompletion)
                 {
                     progressWindow?.CloseSafe();
                 }
                 await UiDispatcherImpl.InvokeAsync(() =>
-                    MessageServiceImpl.ShowError(FormatCompressionErrorMessage(ex, outputPath)));
+                    ShowFailureAsync(ex, FormatCompressionErrorMessage(ex, outputPath)));
                 return false;
             }
             finally
             {
                 if (closeWindowOnCompletion)
                     progressWindow?.CloseSafe();
-                // catch 内 LogException 完了後に redaction を解除する (codex P2 #3381905952)
                 mergedPasswordForCleanup?.Dispose();
                 outputPlan.Cleanup();
             }
         }, actualCancellationToken);
+    }
+
+    /// <summary>走査で1件も得られず、読めない対象があったなら失敗として知らせる。</summary>
+    /// <exception cref="InvalidOperationException">走査結果が0件で、1件以上の対象を読めなかったとき。</exception>
+    private static void ThrowIfNothingWasReadable(
+        List<(string fullPath, string relativePath)> scannedFiles, ArchiveCompressor.ScanFailureCounter scanFailures)
+    {
+        if (scannedFiles.Count == 0 && scanFailures.Count > 0)
+            throw new InvalidOperationException(App.Text("Error.AllSourcesInaccessible"));
     }
 
     /// <summary>
@@ -1662,9 +1483,17 @@ public static class ArchiveProcessor
             MessageServiceImpl.ShowInfo(App.Text("Notify.NothingToCompress")));
     }
 
+    /// <summary>失敗を表示する。退避先を含むときは、全体取消でも閉じない案内にする。</summary>
+    private static Task ShowFailureAsync(Exception ex, string message, string? title = null)
+        => ex is RetainedBackupException
+            ? MessageService.ShowRetainedLocationsAsync(() => MessageServiceImpl.ShowError(message, title))
+            : MessageServiceImpl.ShowError(message, title);
+
     /// <summary>圧縮時の例外を、利用者が対処できる分類と詳細へ整形する。</summary>
     internal static string FormatCompressionErrorMessage(Exception ex, string outputPath)
     {
+        if (ex is RetainedBackupException retained)
+            return retained.AppendLocations(FormatCompressionErrorMessage(retained.InnerException!, outputPath));
         if (ex is not LzhArchiveNativeException lzhException)
             return App.Text("Error.DuringCompression", ex.Message);
 

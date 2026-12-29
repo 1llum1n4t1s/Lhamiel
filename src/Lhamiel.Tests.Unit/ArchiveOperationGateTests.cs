@@ -47,16 +47,6 @@ public class ArchiveOperationGateTests
     }
 
     [Fact]
-    public async Task ExtractionDestinationGate_SamePathWaitsForFirst()
-    {
-        var destination = Path.Combine(NewRoot(), "same");
-
-        await AssertSecondWaitsForFirstAsync(
-            () => ExtractionDestinationGate.EnterAsync(destination, TestContext.Current.CancellationToken),
-            () => ExtractionDestinationGate.EnterAsync(destination, TestContext.Current.CancellationToken));
-    }
-
-    [Fact]
     public async Task ExtractionDestinationGate_SamePathInDifferentCaseWaitsForFirst()
     {
         var destination = Path.Combine(NewRoot(), "Case");

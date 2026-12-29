@@ -16,20 +16,18 @@ internal static partial class ShellLinkNative
     private const int COINIT_APARTMENTTHREADED = 2;
     private const uint STGM_READWRITE = 2;
 
-    // IShellLinkW vtable offsets (COM spec)
+    private const int VTable_GetPath = 3;
     private const int VTable_SetPath = 20;
     private const int VTable_SetDescription = 7;
     private const int VTable_SetWorkingDirectory = 9;
     private const int VTable_GetArguments = 10;
     private const int VTable_SetArguments = 11;
+    private const int VTable_GetIconLocation = 16;
     private const int VTable_SetIconLocation = 17;
-    // IUnknown vtable offsets (COM spec)
     private const int VTable_QueryInterface = 0;
     private const int VTable_Release = 2;
-    // IPersistFile vtable offsets (COM spec)
     private const int VTable_IPersistFile_Save = 6;
     private const int VTable_IPersistFile_Load = 5;
-    // IPropertyStore vtable offsets: IUnknown(0-2), GetCount(3), GetAt(4), GetValue(5), SetValue(6), Commit(7)
     private const int VTable_IPropertyStore_GetValue = 5;
     private const int VTable_IPropertyStore_SetValue = 6;
     private const int VTable_IPropertyStore_Commit = 7;
@@ -50,7 +48,6 @@ internal static partial class ShellLinkNative
         public readonly uint PropertyId = propertyId;
     }
 
-    // Lhamiel は x64 / ARM64 のみ。64-bit PROPVARIANT は 24 bytes、値 union は offset 8。
     [StructLayout(LayoutKind.Explicit, Size = 24)]
     private struct PropVariant
     {
@@ -203,7 +200,6 @@ internal static partial class ShellLinkNative
                 try
                 {
                     var persistVtable = Marshal.ReadIntPtr(pPersistFile);
-                    // IPersistFile: IUnknown(0,1,2), GetClassID(3), IsDirty(4), Load(5), Save(6)
                     var savePtr = Marshal.ReadIntPtr(persistVtable, 6 * IntPtr.Size);
                     var save = Marshal.GetDelegateForFunctionPointer<SaveDelegate>(savePtr);
                     if (save(pPersistFile, shortcutPath, 1) != S_OK)
@@ -238,25 +234,70 @@ internal static partial class ShellLinkNative
     }
 
     /// <summary>テストと診断用に、ショートカットへ保存された固定引数を取得する。</summary>
-    internal static string? GetArguments(string shortcutPath) => ReadShortcutString(shortcutPath, targetPath: false);
+    internal static string? GetArguments(string shortcutPath)
+    {
+        string? arguments = null;
+        _ = TryReadShortcut(shortcutPath, link =>
+        {
+            var buffer = new StringBuilder(32768);
+            var getArguments = GetShellLinkMethod<GetArgumentsDelegate>(link, VTable_GetArguments);
+            arguments = getArguments(link, buffer, buffer.Capacity) == S_OK ? buffer.ToString() : null;
+        });
+        return arguments;
+    }
 
-    internal static string? GetTargetPath(string shortcutPath) => ReadShortcutString(shortcutPath, targetPath: true);
+    internal static string? GetTargetPath(string shortcutPath)
+        => TryGetTargetAndIcon(shortcutPath, out var targetPath, out _) ? targetPath : null;
+
+    /// <summary>
+    /// ショートカットのリンク先とアイコンファイルを読む。
+    /// ファイルとして読めなければ false、読めたうえで値が無ければ true と null を返す。
+    /// </summary>
+    internal static bool TryGetTargetAndIcon(string shortcutPath, out string? targetPath, out string? iconPath)
+    {
+        string? target = null;
+        string? icon = null;
+        var read = TryReadShortcut(shortcutPath, link =>
+        {
+            var buffer = new StringBuilder(32768);
+            var getPath = GetShellLinkMethod<GetPathDelegate>(link, VTable_GetPath);
+            target = getPath(link, buffer, buffer.Capacity, 0, 4) == S_OK ? buffer.ToString() : null;
+
+            buffer.Clear();
+            var getIconLocation = GetShellLinkMethod<GetIconLocationDelegate>(link, VTable_GetIconLocation);
+            icon = getIconLocation(link, buffer, buffer.Capacity, out var index) == S_OK && index == 0
+                ? buffer.ToString()
+                : null;
+        });
+        targetPath = target;
+        iconPath = icon;
+        return read;
+    }
+
+    private static T GetShellLinkMethod<T>(nint shellLink, int vtableIndex) where T : Delegate
+        => Marshal.GetDelegateForFunctionPointer<T>(
+            Marshal.ReadIntPtr(Marshal.ReadIntPtr(shellLink), vtableIndex * IntPtr.Size));
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetIconLocationDelegate(nint thisPtr, [MarshalAs(UnmanagedType.LPWStr)] StringBuilder iconPath,
+        int capacity, out int iconIndex);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetPathDelegate(nint thisPtr, [MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,
         int capacity, nint findData, uint flags);
 
-    private static string? ReadShortcutString(string shortcutPath, bool targetPath)
+    /// <summary>ショートカットを読み込んで <paramref name="read"/> に IShellLinkW を渡す。読み込めなければ false。</summary>
+    private static bool TryReadShortcut(string shortcutPath, Action<nint> read)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || !File.Exists(shortcutPath))
-            return null;
+            return false;
 
         var hr = CoInitializeEx(0, COINIT_APARTMENTTHREADED);
         try
         {
             if (CoCreateInstance(CLSID_ShellLink, 0, CLSCTX_INPROC_SERVER, IID_IShellLinkW, out var pShellLink) != S_OK
                 || pShellLink == 0)
-                return null;
+                return false;
 
             try
             {
@@ -264,7 +305,7 @@ internal static partial class ShellLinkNative
                 var queryInterface = Marshal.GetDelegateForFunctionPointer<QueryInterfaceDelegate>(
                     Marshal.ReadIntPtr(shellVtable, VTable_QueryInterface * IntPtr.Size));
                 if (queryInterface(pShellLink, IID_IPersistFile, out var pPersistFile) != S_OK || pPersistFile == 0)
-                    return null;
+                    return false;
 
                 try
                 {
@@ -272,18 +313,10 @@ internal static partial class ShellLinkNative
                     var load = Marshal.GetDelegateForFunctionPointer<LoadDelegate>(
                         Marshal.ReadIntPtr(persistVtable, VTable_IPersistFile_Load * IntPtr.Size));
                     if (load(pPersistFile, shortcutPath, 0) != S_OK)
-                        return null;
+                        return false;
 
-                    var buffer = new StringBuilder(32768);
-                    if (targetPath)
-                    {
-                        var getPath = Marshal.GetDelegateForFunctionPointer<GetPathDelegate>(
-                            Marshal.ReadIntPtr(shellVtable, 3 * IntPtr.Size));
-                        return getPath(pShellLink, buffer, buffer.Capacity, 0, 4) == S_OK ? buffer.ToString() : null;
-                    }
-                    var getArguments = Marshal.GetDelegateForFunctionPointer<GetArgumentsDelegate>(
-                        Marshal.ReadIntPtr(shellVtable, VTable_GetArguments * IntPtr.Size));
-                    return getArguments(pShellLink, buffer, buffer.Capacity) == S_OK ? buffer.ToString() : null;
+                    read(pShellLink);
+                    return true;
                 }
                 finally
                 {

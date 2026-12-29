@@ -4,17 +4,15 @@
     <ResourceInclude Source="avares://Lhamiel/Resources/Locales/en_US.axaml"/>
   </ResourceDictionary.MergedDictionaries>
 
-  <!-- Window Titles -->
   <x:String x:Key="Text.Error.DirectoryLinkCompressionOutput" xml:space="preserve">Путь вывода архива является ссылкой на папку, поэтому его нельзя перезаписать: {0}</x:String>
+  <x:String x:Key="Text.Error.OutputReplacesSource" xml:space="preserve">Путь вывода совпадает со сжимаемыми элементами, поэтому его нельзя перезаписать. Выберите другое место: {0}</x:String>
   <x:String x:Key="Text.Progress.TargetCount" xml:space="preserve">{0} объектов</x:String>
   <x:String x:Key="Text.Progress.CancelAll" xml:space="preserve">Отменить всё</x:String>
   <x:String x:Key="Text.Progress.Title" xml:space="preserve">Обработка...</x:String>
 
-  <!-- Drop Zone -->
   <x:String x:Key="Text.DropZone.Message" xml:space="preserve">Перетащите файлы сюда для сжатия или распаковки</x:String>
   <x:String x:Key="Text.DropZone.Footer" xml:space="preserve">Перетащите файлы в это окно для сжатия или распаковки</x:String>
 
-  <!-- Settings Tabs -->
   <x:String x:Key="Text.Settings.Tab.General" xml:space="preserve">Общие</x:String>
   <x:String x:Key="Text.Settings.Tab.Extraction" xml:space="preserve">Распаковка</x:String>
   <x:String x:Key="Text.Settings.Tab.Compression" xml:space="preserve">Сжатие</x:String>
@@ -27,7 +25,6 @@
   <x:String x:Key="Text.Sidebar.Association" xml:space="preserve">Ассоциации</x:String>
   <x:String x:Key="Text.Sidebar.Version" xml:space="preserve">Версия</x:String>
 
-  <!-- General Settings -->
   <x:String x:Key="Text.Settings.Theme.Header" xml:space="preserve">Тема</x:String>
   <x:String x:Key="Text.Settings.Theme.Tooltip" xml:space="preserve">Переключить тему приложения</x:String>
   <x:String x:Key="Text.Settings.Theme.System" xml:space="preserve">Системная (следовать за ОС)</x:String>
@@ -50,7 +47,6 @@
   <x:String x:Key="Text.Settings.ContextMenu.EnableCompression" xml:space="preserve">Показывать «Сжать с Lhamiel»</x:String>
   <x:String x:Key="Text.Settings.Language.Header" xml:space="preserve">Язык</x:String>
 
-  <!-- Output Settings (shared) -->
   <x:String x:Key="Text.Settings.Output.Header" xml:space="preserve">Каталог назначения</x:String>
   <x:String x:Key="Text.Settings.Output.SameDirectory" xml:space="preserve">Сохранять в тот же каталог, что и исходный файл</x:String>
   <x:String x:Key="Text.Settings.Output.SpecifyDirectory" xml:space="preserve">Указать каталог</x:String>
@@ -58,12 +54,10 @@
   <x:String x:Key="Text.Settings.Output.BrowseExtraction" xml:space="preserve">Выберите папку для распаковки</x:String>
   <x:String x:Key="Text.Settings.Output.BrowseCompression" xml:space="preserve">Выберите папку для сжатия</x:String>
 
-  <!-- Extraction Settings -->
   <x:String x:Key="Text.Settings.Extraction.OpenFolder" xml:space="preserve">Открыть папку назначения после распаковки</x:String>
   <x:String x:Key="Text.Settings.Extraction.OptionHeader" xml:space="preserve">Параметры извлечения</x:String>
   <x:String x:Key="Text.Settings.Extraction.CreateFolder" xml:space="preserve">Создавать папку с именем архива</x:String>
 
-  <!-- Compression Settings -->
   <x:String x:Key="Text.Settings.Compression.OpenFolder" xml:space="preserve">Открыть папку назначения после сжатия</x:String>
   <x:String x:Key="Text.Settings.Compression.OptionHeader" xml:space="preserve">Параметры сжатия</x:String>
   <x:String x:Key="Text.Settings.Compression.MergeOption" xml:space="preserve">Сжать несколько файлов в один архив</x:String>
@@ -97,7 +91,6 @@
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Invalid" xml:space="preserve">Введите простое имя файла в каждой строке. Пути, подстановочные знаки и зарезервированные имена запрещены.</x:String>
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Notice" xml:space="preserve">Этот список имён является глобальной настройкой Lhamiel. Он задаёт файлы для поиска, а не сами правила исключения.</x:String>
 
-  <!-- Compression Level Names -->
   <x:String x:Key="Text.CompressionLevel.None" xml:space="preserve">Без сжатия</x:String>
   <x:String x:Key="Text.CompressionLevel.Fastest" xml:space="preserve">Самый быстрый</x:String>
   <x:String x:Key="Text.CompressionLevel.Fast" xml:space="preserve">Быстрый</x:String>
@@ -105,7 +98,6 @@
   <x:String x:Key="Text.CompressionLevel.Maximum" xml:space="preserve">Максимальный</x:String>
   <x:String x:Key="Text.CompressionLevel.Ultra" xml:space="preserve">Ультра</x:String>
 
-  <!-- Association Settings -->
   <x:String x:Key="Text.Settings.Association.SelectAll" xml:space="preserve">Выбрать всё</x:String>
   <x:String x:Key="Text.Settings.Association.DeselectAll" xml:space="preserve">Снять выделение</x:String>
   <x:String x:Key="Text.Settings.Association.IconHeader" xml:space="preserve">Значок файла</x:String>
@@ -116,7 +108,6 @@
   <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">Папка в кубике льда</x:String>
   <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">Розовая кожаная папка</x:String>
 
-  <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">Инструмент сжатия &amp; распаковки архивов</x:String>
   <x:String x:Key="Text.Version.Label" xml:space="preserve">Версия</x:String>
   <x:String x:Key="Text.Version.SevenZipLabel" xml:space="preserve">7-Zip</x:String>
@@ -151,13 +142,11 @@
   <x:String x:Key="Text.Support.CodeSent" xml:space="preserve">Код подтверждения отправлен на вашу электронную почту.</x:String>
   <x:String x:Key="Text.Support.ServerUnreachable" xml:space="preserve">Не удалось связаться со службой поддержки. Повторите попытку позже.</x:String>
 
-  <!-- Buttons -->
   <x:String x:Key="Text.Button.Cancel" xml:space="preserve">Отмена</x:String>
   <x:String x:Key="Text.Button.OK" xml:space="preserve">ОК</x:String>
   <x:String x:Key="Text.Button.Yes" xml:space="preserve">Да</x:String>
   <x:String x:Key="Text.Button.No" xml:space="preserve">Нет</x:String>
 
-  <!-- Progress Window -->
   <x:String x:Key="Text.Progress.Processing" xml:space="preserve">Обработка</x:String>
   <x:String x:Key="Text.Progress.Cancelled" xml:space="preserve">Отменено.</x:String>
   <x:String x:Key="Text.Progress.PreparingFiles" xml:space="preserve">Подготовка файлов...</x:String>
@@ -170,15 +159,11 @@
   <x:String x:Key="Text.Progress.Finalizing" xml:space="preserve">Завершение...</x:String>
   <x:String x:Key="Text.Progress.CheckingDiskSpace" xml:space="preserve">Проверка свободного места...</x:String>
 
-  <!-- Overwrite Dialog -->
-
-  <!-- Dialog Titles (MessageService) -->
   <x:String x:Key="Text.Dialog.Error" xml:space="preserve">Ошибка</x:String>
   <x:String x:Key="Text.Dialog.Info" xml:space="preserve">Информация</x:String>
   <x:String x:Key="Text.Dialog.Completed" xml:space="preserve">Завершено</x:String>
   <x:String x:Key="Text.Dialog.Details" xml:space="preserve">Подробности: </x:String>
 
-  <!-- Error Messages -->
   <x:String x:Key="Text.Error.FileNotFound" xml:space="preserve">Указанный файл не найден.\n{0}</x:String>
   <x:String x:Key="Text.Error.FolderNotFound" xml:space="preserve">Указанный файл или папка не найдены.\n{0}</x:String>
   <x:String x:Key="Text.Error.IpcForwardFailed">Не удалось связаться с запущенным экземпляром Lhamiel. Возможно, выполняется обновление. Запрос не был обработан; повторите попытку через некоторое время.</x:String>
@@ -195,12 +180,10 @@
   <x:String x:Key="Text.Error.DeselectAll" xml:space="preserve">Произошла ошибка при снятии выделения.</x:String>
   <x:String x:Key="Text.Error.ExtractionTitle" xml:space="preserve">Ошибка распаковки</x:String>
 
-  <!-- Shortcut Messages -->
   <x:String x:Key="Text.Shortcut.Created" xml:space="preserve">Ярлык создан на рабочем столе.</x:String>
   <x:String x:Key="Text.Shortcut.Failed" xml:space="preserve">Не удалось создать ярлык.</x:String>
   <x:String x:Key="Text.Shortcut.Error" xml:space="preserve">Произошла ошибка при создании ярлыка.</x:String>
 
-  <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ Произошла ошибка при проверке обновлений.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Время ожидания проверки обновлений истекло.</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Обновление загружено. Применение...</x:String>
@@ -210,10 +193,10 @@
   <x:String x:Key="Text.Update.RepoNotConfigured" xml:space="preserve">Репозиторий обновлений не настроен.</x:String>
   <x:String x:Key="Text.Update.DevSkip" xml:space="preserve">Невозможно проверить обновления в среде разработки.</x:String>
 
-  <!-- Self Update Dialog (VelopackUpdateDialog.Avalonia) -->
   <x:String x:Key="Text.Close" xml:space="preserve">Закрыть</x:String>
   <x:String x:Key="Text.SelfUpdate.Title" xml:space="preserve">Обновление ПО</x:String>
   <x:String x:Key="Text.SelfUpdate.Available" xml:space="preserve">Доступна новая версия программного обеспечения: </x:String>
+  <x:String x:Key="Text.SelfUpdate.WaitingForOperations" xml:space="preserve">Ожидание завершения сжатия или распаковки перед установкой: </x:String>
   <x:String x:Key="Text.SelfUpdate.Checking" xml:space="preserve">Проверка обновлений…</x:String>
   <x:String x:Key="Text.SelfUpdate.Error" xml:space="preserve">Не удалось проверить наличие обновлений!</x:String>
   <x:String x:Key="Text.SelfUpdate.DownloadAndInstall" xml:space="preserve">Скачать и установить</x:String>
@@ -224,7 +207,6 @@
   <x:String x:Key="Text.Settings.Version.SkippedVersion" xml:space="preserve">Пропуск уведомлений об обновлении для {0}</x:String>
   <x:String x:Key="Text.Settings.Version.ClearSkippedVersion" xml:space="preserve">Отменить пропуск</x:String>
 
-  <!-- Error Handler -->
   <x:String x:Key="Text.ErrorHandler.FileNotFound" xml:space="preserve">Файл архива не найден</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundDetail" xml:space="preserve">Указанный файл не существует: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundAction" xml:space="preserve">Проверьте путь к файлу и убедитесь, что файл существует.</x:String>
@@ -259,13 +241,10 @@
   <x:String x:Key="Text.ErrorHandler.LastModified" xml:space="preserve">Последнее изменение: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileInfoFailed" xml:space="preserve">Не удалось получить информацию о файле</x:String>
 
-  <!-- Partial Extraction -->
-
   <x:String x:Key="Text.Conflict.ColumnLeft" xml:space="preserve">Текущее расположение {0}</x:String>
   <x:String x:Key="Text.Conflict.ColumnRight" xml:space="preserve">Место назначения {0}</x:String>
 
 
-  <!-- Disk Space Dialog -->
   <x:String x:Key="Text.DiskSpace.Title" xml:space="preserve">Недостаточно места на диске</x:String>
   <x:String x:Key="Text.DiskSpace.Required" xml:space="preserve">Требуется:</x:String>
   <x:String x:Key="Text.DiskSpace.Available" xml:space="preserve">Доступно:</x:String>
@@ -275,10 +254,8 @@
   <x:String x:Key="Text.DiskSpace.Retry" xml:space="preserve">Повторить</x:String>
   <x:String x:Key="Text.DiskSpace.Cancel" xml:space="preserve">Отмена</x:String>
 
-  <!-- Progress Notice -->
   <x:String x:Key="Text.Progress.ConflictNotice" xml:space="preserve">При наличии дублирующихся файлов после извлечения появится диалог подтверждения</x:String>
 
-  <!-- File Conflict Dialog -->
   <x:String x:Key="Text.Conflict.Header" xml:space="preserve">{0} конфликтов файлов</x:String>
   <x:String x:Key="Text.Conflict.Description.Compress" xml:space="preserve">Выберите файлы для включения в архив. При выборе нескольких к именам будут добавлены номера.</x:String>
   <x:String x:Key="Text.Conflict.Description.Extract" xml:space="preserve">Какие файлы вы хотите сохранить?</x:String>
@@ -286,6 +263,7 @@
   <x:String x:Key="Text.Conflict.Continue" xml:space="preserve">Продолжить</x:String>
   <x:String x:Key="Text.Conflict.Cancel" xml:space="preserve">Отмена</x:String>
   <x:String x:Key="Text.Conflict.OverwriteAll" xml:space="preserve">Заменить все</x:String>
+  <x:String x:Key="Text.Conflict.KeepAll" xml:space="preserve">Оставить все</x:String>
   <x:String x:Key="Text.Overwrite.ConfirmTitle" xml:space="preserve">Подтверждение замены</x:String>
   <x:String x:Key="Text.Overwrite.Header" xml:space="preserve">Файл с таким именем уже существует</x:String>
   <x:String x:Key="Text.Overwrite.Description" xml:space="preserve">При замене существующий файл будет заменён новым архивом.</x:String>
@@ -300,16 +278,15 @@
   <x:String x:Key="Text.Overwrite.SourceMore" xml:space="preserve">Ещё {0}</x:String>
   <x:String x:Key="Text.Overwrite.Overwrite" xml:space="preserve">Заменить</x:String>
 
-  <!-- Info display -->
   <x:String x:Key="Text.Info.Unknown" xml:space="preserve">Неизвестно</x:String>
   <x:String x:Key="Text.Info.LicenseLoadFailed" xml:space="preserve">Не удалось загрузить информацию о лицензии.</x:String>
 
-  <!-- Error messages (exceptions) -->
   <x:String x:Key="Text.Error.DiskSpaceCancelled" xml:space="preserve">Отменено из-за недостатка места на диске.</x:String>
   <x:String x:Key="Text.Error.UserCancelledExtraction" xml:space="preserve">Пользователь отменил извлечение.</x:String>
   <x:String x:Key="Text.Error.ArchiveNotFound" xml:space="preserve">Файл архива не найден: {0}</x:String>
   <x:String x:Key="Text.Error.PreparationFailed" xml:space="preserve">Ошибка при подготовке места назначения. Файл может быть занят или у вас нет прав на удаление.</x:String>
-  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">Не удалось переместить содержимое в место назначения. Исходное содержимое остаётся в резервном расположении.</x:String>
+  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">Не удалось переместить содержимое в место назначения.</x:String>
+  <x:String x:Key="Text.Error.OriginalKeptAt" xml:space="preserve">Исходное содержимое сохранено здесь:</x:String>
   <x:String x:Key="Text.Error.NoFilesToCompress" xml:space="preserve">Не указаны файлы для сжатия.</x:String>
   <x:String x:Key="Text.Error.PathNotFound" xml:space="preserve">Указанный путь не найден: {0}</x:String>
   <x:String x:Key="Text.Error.SaveSettingsFailed" xml:space="preserve">Не удалось сохранить настройки: {0}</x:String>
@@ -318,24 +295,20 @@
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel не удалось прочитать settings.json, и он запущен с настройками по умолчанию. Изменения в этом сеансе не будут сохранены. Сохранённый пароль сжатия и защита паролем также не были прочитаны, поэтому архивы могут создаваться без защиты паролем. Проверьте, не открыт ли settings.json в другом Lhamiel или приложении, и перезапустите Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Поскольку settings.json не удалось прочитать, это изменение (контекстное меню, сопоставления файлов, значки или ярлыки) применить нельзя. Перезапустите приложение.</x:String>
 
-  <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">Проверка пути не пройдена: {0}</x:String>
   <x:String x:Key="Text.Error.ProtectedDirectory" xml:space="preserve">'{0}' защищён системой и не может быть перезаписан. Выберите другое расположение.</x:String>
   <x:String x:Key="Text.Compressor.Processing" xml:space="preserve">Сжатие...</x:String>
   <x:String x:Key="Text.Error.ZipSlipDetected" xml:space="preserve">Архив содержит небезопасную запись, указывающую за пределы каталога извлечения: {0}</x:String>
 
-  <!-- Password Dialog -->
   <x:String x:Key="Text.Password.Title" xml:space="preserve">Требуется пароль</x:String>
   <x:String x:Key="Text.Password.Message" xml:space="preserve">Этот архив защищён паролем. Введите пароль для извлечения.</x:String>
   <x:String x:Key="Text.Password.Placeholder" xml:space="preserve">Пароль</x:String>
   <x:String x:Key="Text.Password.WrongPasswordRetry" xml:space="preserve">Предыдущий пароль неверный. Пожалуйста, попробуйте снова.</x:String>
 
-  <!-- Encryption-related error -->
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPassword" xml:space="preserve">Требуется пароль или пароль неверный</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordDetail" xml:space="preserve">Этот архив защищён паролем. Пароль не был предоставлен или не совпадает: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordAction" xml:space="preserve">Повторите извлечение и введите правильный пароль.</x:String>
 
-  <!-- Защита паролем (v1.0.181+) -->
   <x:String x:Key="Text.Settings.Compression.PasswordHeader" xml:space="preserve">Защита паролем</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePassword" xml:space="preserve">Защитить паролем</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePasswordDescription" xml:space="preserve">Шифрует ZIP с помощью AES-256 (WinZip AE-2), 7z — с помощью AES-256.</x:String>

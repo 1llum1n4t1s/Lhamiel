@@ -18,17 +18,38 @@ internal static class CompressionWorkerLauncher
         if (Cancellation.IsValueCreated) Cancellation.Value.Dispose();
     }
 
+    /// <summary>末尾の区切り文字は出力先とルート名の解決を狂わせるため取り除く（ドライブルートは保つ）。</summary>
+    internal static string NormalizeSourcePath(string path) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    private static int _activeRuns;
+
+    /// <summary>このプロセスが依頼した圧縮・展開が続いているか（次の worker を起動する前の合間も含む）。</summary>
+    internal static bool IsRunning => Volatile.Read(ref _activeRuns) > 0;
+
+    private static RunScope BeginRun()
+    {
+        Interlocked.Increment(ref _activeRuns);
+        return new RunScope();
+    }
+
+    private sealed class RunScope : IDisposable
+    {
+        public void Dispose() => Interlocked.Decrement(ref _activeRuns);
+    }
+
     internal static async Task<ArchiveWorkerResult> RunAsync(string[] sourcePaths, string format, Settings settings, bool processAsBatch = false)
     {
         if (sourcePaths.Length == 0)
             return default;
+        using var run = BeginRun();
+        await UpdateApplyGate.WaitUntilOpenAsync(CancellationToken.None);
 
         var request = new CompressionWorkerRequest
         {
-            SourcePaths = sourcePaths.Select(Path.GetFullPath).ToArray(),
+            SourcePaths = sourcePaths.Select(NormalizeSourcePath).ToArray(),
             CompressionFormat = format,
             Settings = settings.Snapshot(),
-            // 永続設定の JsonIgnore フィールドも操作単位では保持する。
             EncryptFileNames = settings.EncryptFileNames,
             ProcessAsBatch = processAsBatch,
         };
@@ -39,7 +60,9 @@ internal static class CompressionWorkerLauncher
         string[] sourcePaths, Settings settings, CancellationToken cancellationToken = default, IProgress<int>? progress = null)
     {
         if (sourcePaths.Length == 0) return default;
+        using var run = BeginRun();
         var snapshot = settings.Snapshot();
+        await UpdateApplyGate.WaitUntilOpenAsync(cancellationToken);
         var eventName = $"Local\\Lhamiel.ExtractionCancel-{Guid.NewGuid():N}";
         using var cancellationEvent = new EventWaitHandle(false, EventResetMode.ManualReset, eventName);
         using var registration = cancellationToken.Register(() => cancellationEvent.Set());
@@ -55,7 +78,7 @@ internal static class CompressionWorkerLauncher
                 cancellationToken.ThrowIfCancellationRequested();
                 var outcome = await RunRequestAsync(new CompressionWorkerRequest
                 {
-                    SourcePaths = [Path.GetFullPath(path)],
+                    SourcePaths = [NormalizeSourcePath(path)],
                     CompressionFormat = "default",
                     Settings = snapshot.Snapshot(),
                     EncryptFileNames = snapshot.EncryptFileNames,
@@ -73,15 +96,24 @@ internal static class CompressionWorkerLauncher
             }
             finally { if (acquired) slots.Release(); }
         }).ToArray();
-        // キャンセル時も起動済みの全 worker が終了するまでイベントを保持する。
         var outcomes = await Task.WhenAll(tasks);
+        return CompleteExtraction(outcomes, cancellationToken);
+    }
+
+    /// <summary>
+    /// 全体取消は OCE、個別取消は集計結果として返す。
+    /// 失敗した worker があれば、全体取消でも失敗を残すため集計結果を返す（案内は worker が表示する）。
+    /// </summary>
+    internal static ArchiveWorkerResult CompleteExtraction(
+        IReadOnlyCollection<ArchiveWorkerOutcome> outcomes, CancellationToken cancellationToken)
+    {
         var result = new ArchiveWorkerResult(
             outcomes.Count(outcome => outcome == ArchiveWorkerOutcome.Succeeded),
             outcomes.Count(outcome => outcome == ArchiveWorkerOutcome.Failed),
             outcomes.Count(outcome => outcome == ArchiveWorkerOutcome.Cancelled));
         Logger.Log($"展開 worker 終了: 成功={result.SucceededCount}, 失敗={result.FailedCount}, 取消={result.CancelledCount}, 全体取消={cancellationToken.IsCancellationRequested}");
-        // 全体取消だけは既存の OCE 契約を保ち、個別取消は集計結果として返す。
-        cancellationToken.ThrowIfCancellationRequested();
+        if (result.FailedCount == 0)
+            cancellationToken.ThrowIfCancellationRequested();
         return result;
     }
 
@@ -113,13 +145,11 @@ internal static class CompressionWorkerLauncher
             using var worker = Process.Start(startInfo)
                 ?? throw new InvalidOperationException("Compression worker could not be started.");
             Logger.Log($"別プロセスで{(request.IsExtraction ? "展開" : "圧縮")}処理を開始しました。PID: {worker.Id}, sourcePath={request.SourcePaths[0]}");
-            // 起動元の CLI は全要求の完了まで生存する。UI は await 中も次の受付が可能。
             await worker.WaitForExitAsync();
             return ArchiveWorkerResult.FromExitCode(worker.ExitCode);
         }
         finally
         {
-            // 通常は子が DeleteOnClose で消費する。起動失敗・初期化失敗時だけ回収する。
             if (File.Exists(path))
             {
                 try { File.Delete(path); }
@@ -136,7 +166,6 @@ internal static class CompressionWorkerLauncher
 
         var args = Environment.GetCommandLineArgs();
         var index = Array.IndexOf(args, RequestArgument);
-        // 旧版が起動する private worker 引数との互換性。通常の起動元は新しい要求だけを使う。
         if (index < 0)
             return null;
         if (index + 1 >= args.Length || Array.LastIndexOf(args, RequestArgument) != index)
@@ -189,8 +218,6 @@ internal static class CompressionWorkerLauncher
         public ExternalCancellation(string? name)
         {
             if (name is null) return;
-            // 起動直後に親のメイン画面を閉じても、受付済みの独立展開は続ける。
-            // 親が生存して全体取消を待っている間はイベントも保持される。
             if (!EventWaitHandle.TryOpenExisting(name, out _event)) return;
             _wait = ThreadPool.RegisterWaitForSingleObject(_event, (_, _) =>
             {

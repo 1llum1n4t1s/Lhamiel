@@ -4,17 +4,15 @@
     <ResourceInclude Source="avares://Lhamiel/Resources/Locales/en_US.axaml"/>
   </ResourceDictionary.MergedDictionaries>
 
-  <!-- Window Titles -->
   <x:String x:Key="Text.Error.DirectoryLinkCompressionOutput" xml:space="preserve">壓縮輸出位置是指向資料夾的連結，無法覆寫: {0}</x:String>
+  <x:String x:Key="Text.Error.OutputReplacesSource" xml:space="preserve">輸出位置與要壓縮的項目重疊，無法覆寫。請選擇其他輸出位置: {0}</x:String>
   <x:String x:Key="Text.Progress.TargetCount" xml:space="preserve">{0} 個項目</x:String>
   <x:String x:Key="Text.Progress.CancelAll" xml:space="preserve">全部取消</x:String>
   <x:String x:Key="Text.Progress.Title" xml:space="preserve">處理中...</x:String>
 
-  <!-- Drop Zone -->
   <x:String x:Key="Text.DropZone.Message" xml:space="preserve">將檔案拖曳至此以壓縮或解壓縮</x:String>
   <x:String x:Key="Text.DropZone.Footer" xml:space="preserve">將檔案拖放到此視窗以進行壓縮或解壓縮</x:String>
 
-  <!-- Settings Tabs -->
   <x:String x:Key="Text.Settings.Tab.General" xml:space="preserve">一般</x:String>
   <x:String x:Key="Text.Settings.Tab.Extraction" xml:space="preserve">解壓縮</x:String>
   <x:String x:Key="Text.Settings.Tab.Compression" xml:space="preserve">壓縮</x:String>
@@ -27,7 +25,6 @@
   <x:String x:Key="Text.Sidebar.Association" xml:space="preserve">關聯</x:String>
   <x:String x:Key="Text.Sidebar.Version" xml:space="preserve">版本</x:String>
 
-  <!-- General Settings -->
   <x:String x:Key="Text.Settings.Theme.Header" xml:space="preserve">佈景主題</x:String>
   <x:String x:Key="Text.Settings.Theme.Tooltip" xml:space="preserve">切換應用程式佈景主題</x:String>
   <x:String x:Key="Text.Settings.Theme.System" xml:space="preserve">系統（跟隨作業系統）</x:String>
@@ -50,7 +47,6 @@
   <x:String x:Key="Text.Settings.ContextMenu.EnableCompression" xml:space="preserve">顯示「使用 Lhamiel 壓縮」</x:String>
   <x:String x:Key="Text.Settings.Language.Header" xml:space="preserve">語言</x:String>
 
-  <!-- Output Settings (shared) -->
   <x:String x:Key="Text.Settings.Output.Header" xml:space="preserve">輸出目錄</x:String>
   <x:String x:Key="Text.Settings.Output.SameDirectory" xml:space="preserve">輸出至與來源檔案相同的目錄</x:String>
   <x:String x:Key="Text.Settings.Output.SpecifyDirectory" xml:space="preserve">指定目錄</x:String>
@@ -58,12 +54,10 @@
   <x:String x:Key="Text.Settings.Output.BrowseExtraction" xml:space="preserve">選擇解壓縮資料夾</x:String>
   <x:String x:Key="Text.Settings.Output.BrowseCompression" xml:space="preserve">選擇壓縮資料夾</x:String>
 
-  <!-- Extraction Settings -->
   <x:String x:Key="Text.Settings.Extraction.OpenFolder" xml:space="preserve">解壓縮後開啟目的資料夾</x:String>
   <x:String x:Key="Text.Settings.Extraction.OptionHeader" xml:space="preserve">解壓選項</x:String>
   <x:String x:Key="Text.Settings.Extraction.CreateFolder" xml:space="preserve">以壓縮檔名稱建立資料夾</x:String>
 
-  <!-- Compression Settings -->
   <x:String x:Key="Text.Settings.Compression.OpenFolder" xml:space="preserve">壓縮後開啟目的資料夾</x:String>
   <x:String x:Key="Text.Settings.Compression.OptionHeader" xml:space="preserve">壓縮選項</x:String>
   <x:String x:Key="Text.Settings.Compression.MergeOption" xml:space="preserve">將多個檔案壓縮成單一壓縮檔</x:String>
@@ -97,7 +91,6 @@
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Invalid" xml:space="preserve">請每行輸入一個單純檔案名稱。不允許使用路徑、萬用字元或保留名稱。</x:String>
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Notice" xml:space="preserve">此檔案名稱清單是 Lhamiel 的全域設定。它指定要尋找的檔案，而不是排除規則本身。</x:String>
 
-  <!-- Compression Level Names -->
   <x:String x:Key="Text.CompressionLevel.None" xml:space="preserve">不壓縮</x:String>
   <x:String x:Key="Text.CompressionLevel.Fastest" xml:space="preserve">最快速</x:String>
   <x:String x:Key="Text.CompressionLevel.Fast" xml:space="preserve">快速</x:String>
@@ -105,7 +98,6 @@
   <x:String x:Key="Text.CompressionLevel.Maximum" xml:space="preserve">最高</x:String>
   <x:String x:Key="Text.CompressionLevel.Ultra" xml:space="preserve">極致</x:String>
 
-  <!-- Association Settings -->
   <x:String x:Key="Text.Settings.Association.SelectAll" xml:space="preserve">全選</x:String>
   <x:String x:Key="Text.Settings.Association.DeselectAll" xml:space="preserve">取消全選</x:String>
   <x:String x:Key="Text.Settings.Association.IconHeader" xml:space="preserve">檔案圖示</x:String>
@@ -116,7 +108,6 @@
   <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">冰塊資料夾</x:String>
   <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">粉色皮革資料夾</x:String>
 
-  <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">壓縮檔壓縮與解壓縮工具</x:String>
   <x:String x:Key="Text.Version.Label" xml:space="preserve">版本</x:String>
   <x:String x:Key="Text.Version.SevenZipLabel" xml:space="preserve">7-Zip</x:String>
@@ -151,13 +142,11 @@
   <x:String x:Key="Text.Support.CodeSent" xml:space="preserve">驗證碼已傳送到您的電子郵件。</x:String>
   <x:String x:Key="Text.Support.ServerUnreachable" xml:space="preserve">無法連線支援服務。請稍後再試。</x:String>
 
-  <!-- Buttons -->
   <x:String x:Key="Text.Button.Cancel" xml:space="preserve">取消</x:String>
   <x:String x:Key="Text.Button.OK" xml:space="preserve">確定</x:String>
   <x:String x:Key="Text.Button.Yes" xml:space="preserve">是</x:String>
   <x:String x:Key="Text.Button.No" xml:space="preserve">否</x:String>
 
-  <!-- Progress Window -->
   <x:String x:Key="Text.Progress.Processing" xml:space="preserve">處理中</x:String>
   <x:String x:Key="Text.Progress.Cancelled" xml:space="preserve">已取消。</x:String>
   <x:String x:Key="Text.Progress.PreparingFiles" xml:space="preserve">正在準備檔案...</x:String>
@@ -170,15 +159,11 @@
   <x:String x:Key="Text.Progress.Finalizing" xml:space="preserve">正在完成...</x:String>
   <x:String x:Key="Text.Progress.CheckingDiskSpace" xml:space="preserve">正在檢查可用空間...</x:String>
 
-  <!-- Overwrite Dialog -->
-
-  <!-- Dialog Titles (MessageService) -->
   <x:String x:Key="Text.Dialog.Error" xml:space="preserve">錯誤</x:String>
   <x:String x:Key="Text.Dialog.Info" xml:space="preserve">資訊</x:String>
   <x:String x:Key="Text.Dialog.Completed" xml:space="preserve">完成</x:String>
   <x:String x:Key="Text.Dialog.Details" xml:space="preserve">詳細資訊：</x:String>
 
-  <!-- Error Messages -->
   <x:String x:Key="Text.Error.FileNotFound" xml:space="preserve">找不到指定的檔案。\n{0}</x:String>
   <x:String x:Key="Text.Error.FolderNotFound" xml:space="preserve">找不到指定的檔案或資料夾。\n{0}</x:String>
   <x:String x:Key="Text.Error.IpcForwardFailed">無法與正在執行的 Lhamiel 執行個體通訊。應用程式可能正在更新。您的操作尚未處理，請稍後再試。</x:String>
@@ -195,12 +180,10 @@
   <x:String x:Key="Text.Error.DeselectAll" xml:space="preserve">取消全選時發生錯誤。</x:String>
   <x:String x:Key="Text.Error.ExtractionTitle" xml:space="preserve">解壓縮錯誤</x:String>
 
-  <!-- Shortcut Messages -->
   <x:String x:Key="Text.Shortcut.Created" xml:space="preserve">已在桌面建立捷徑。</x:String>
   <x:String x:Key="Text.Shortcut.Failed" xml:space="preserve">建立捷徑失敗。</x:String>
   <x:String x:Key="Text.Shortcut.Error" xml:space="preserve">建立捷徑時發生錯誤。</x:String>
 
-  <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ 檢查更新時發生錯誤。</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">檢查更新逾時。</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">更新已下載，正在套用...</x:String>
@@ -210,10 +193,10 @@
   <x:String x:Key="Text.Update.RepoNotConfigured" xml:space="preserve">未設定更新儲存庫。</x:String>
   <x:String x:Key="Text.Update.DevSkip" xml:space="preserve">無法在開發環境中檢查更新。</x:String>
 
-  <!-- Self Update Dialog (VelopackUpdateDialog.Avalonia) -->
   <x:String x:Key="Text.Close" xml:space="preserve">關閉</x:String>
   <x:String x:Key="Text.SelfUpdate.Title" xml:space="preserve">軟體更新</x:String>
   <x:String x:Key="Text.SelfUpdate.Available" xml:space="preserve">軟體有版本更新: </x:String>
+  <x:String x:Key="Text.SelfUpdate.WaitingForOperations" xml:space="preserve">等待壓縮或解壓縮完成後再安裝更新: </x:String>
   <x:String x:Key="Text.SelfUpdate.Checking" xml:space="preserve">正在檢查更新…</x:String>
   <x:String x:Key="Text.SelfUpdate.Error" xml:space="preserve">取得最新版本資訊失敗!</x:String>
   <x:String x:Key="Text.SelfUpdate.DownloadAndInstall" xml:space="preserve">下載並安裝</x:String>
@@ -224,7 +207,6 @@
   <x:String x:Key="Text.Settings.Version.SkippedVersion" xml:space="preserve">正在略過 {0} 的更新通知</x:String>
   <x:String x:Key="Text.Settings.Version.ClearSkippedVersion" xml:space="preserve">取消略過</x:String>
 
-  <!-- Error Handler -->
   <x:String x:Key="Text.ErrorHandler.FileNotFound" xml:space="preserve">找不到壓縮檔</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundDetail" xml:space="preserve">指定的檔案不存在：{0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundAction" xml:space="preserve">請確認檔案路徑，並確保檔案存在。</x:String>
@@ -259,13 +241,10 @@
   <x:String x:Key="Text.ErrorHandler.LastModified" xml:space="preserve">最後修改時間：{0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileInfoFailed" xml:space="preserve">無法取得檔案資訊</x:String>
 
-  <!-- Partial Extraction -->
-
   <x:String x:Key="Text.Conflict.ColumnLeft" xml:space="preserve">目前位置 {0}</x:String>
   <x:String x:Key="Text.Conflict.ColumnRight" xml:space="preserve">目標位置 {0}</x:String>
 
 
-  <!-- Disk Space Dialog -->
   <x:String x:Key="Text.DiskSpace.Title" xml:space="preserve">磁碟空間不足</x:String>
   <x:String x:Key="Text.DiskSpace.Required" xml:space="preserve">所需空間：</x:String>
   <x:String x:Key="Text.DiskSpace.Available" xml:space="preserve">可用空間：</x:String>
@@ -275,10 +254,8 @@
   <x:String x:Key="Text.DiskSpace.Retry" xml:space="preserve">重試</x:String>
   <x:String x:Key="Text.DiskSpace.Cancel" xml:space="preserve">取消</x:String>
 
-  <!-- Progress Notice -->
   <x:String x:Key="Text.Progress.ConflictNotice" xml:space="preserve">如果存在重複檔案，解壓後將顯示確認對話方塊</x:String>
 
-  <!-- File Conflict Dialog -->
   <x:String x:Key="Text.Conflict.Header" xml:space="preserve">{0} 個檔案衝突</x:String>
   <x:String x:Key="Text.Conflict.Description.Compress" xml:space="preserve">選擇要包含在壓縮檔中的檔案。如果選擇多個，將在檔名中加入編號。</x:String>
   <x:String x:Key="Text.Conflict.Description.Extract" xml:space="preserve">您想保留哪些檔案？</x:String>
@@ -286,6 +263,7 @@
   <x:String x:Key="Text.Conflict.Continue" xml:space="preserve">繼續</x:String>
   <x:String x:Key="Text.Conflict.Cancel" xml:space="preserve">取消</x:String>
   <x:String x:Key="Text.Conflict.OverwriteAll" xml:space="preserve">全部覆寫</x:String>
+  <x:String x:Key="Text.Conflict.KeepAll" xml:space="preserve">全部保留</x:String>
   <x:String x:Key="Text.Overwrite.ConfirmTitle" xml:space="preserve">確認覆寫</x:String>
   <x:String x:Key="Text.Overwrite.Header" xml:space="preserve">已有同名檔案</x:String>
   <x:String x:Key="Text.Overwrite.Description" xml:space="preserve">覆寫後，現有檔案將被新的壓縮檔取代。</x:String>
@@ -300,16 +278,15 @@
   <x:String x:Key="Text.Overwrite.SourceMore" xml:space="preserve">另有 {0} 項</x:String>
   <x:String x:Key="Text.Overwrite.Overwrite" xml:space="preserve">覆寫</x:String>
 
-  <!-- Info display -->
   <x:String x:Key="Text.Info.Unknown" xml:space="preserve">未知</x:String>
   <x:String x:Key="Text.Info.LicenseLoadFailed" xml:space="preserve">無法載入授權資訊。</x:String>
 
-  <!-- Error messages (exceptions) -->
   <x:String x:Key="Text.Error.DiskSpaceCancelled" xml:space="preserve">因磁碟空間不足而取消。</x:String>
   <x:String x:Key="Text.Error.UserCancelledExtraction" xml:space="preserve">使用者取消了解壓。</x:String>
   <x:String x:Key="Text.Error.ArchiveNotFound" xml:space="preserve">找不到壓縮檔：{0}</x:String>
   <x:String x:Key="Text.Error.PreparationFailed" xml:space="preserve">準備目標位置時發生錯誤。檔案可能正在使用中或您沒有刪除權限。</x:String>
-  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">無法將內容移動到目標位置。原始內容仍保留在備份位置。</x:String>
+  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">無法將內容移動到目標位置。</x:String>
+  <x:String x:Key="Text.Error.OriginalKeptAt" xml:space="preserve">原始內容仍保留在以下位置:</x:String>
   <x:String x:Key="Text.Error.NoFilesToCompress" xml:space="preserve">未指定要壓縮的檔案。</x:String>
   <x:String x:Key="Text.Error.PathNotFound" xml:space="preserve">找不到指定的路徑：{0}</x:String>
   <x:String x:Key="Text.Error.SaveSettingsFailed" xml:space="preserve">儲存設定失敗：{0}</x:String>
@@ -318,24 +295,20 @@
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel 無法讀取 settings.json，已使用預設設定啟動。本次執行期間的變更不會被儲存。已儲存的壓縮密碼與密碼保護設定也未能讀取，因此建立的壓縮檔可能沒有密碼保護。請檢查是否有其他 Lhamiel 或應用程式正在開啟 settings.json，然後重新啟動 Lhamiel。</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">由於無法讀取 settings.json，此變更（右鍵選單、檔案關聯、圖示或捷徑）無法套用。請重新啟動應用程式。</x:String>
 
-  <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">路徑驗證失敗：{0}</x:String>
   <x:String x:Key="Text.Error.ProtectedDirectory" xml:space="preserve">'{0}' 受到系統保護，無法覆寫。請選擇其他位置。</x:String>
   <x:String x:Key="Text.Compressor.Processing" xml:space="preserve">正在壓縮...</x:String>
   <x:String x:Key="Text.Error.ZipSlipDetected" xml:space="preserve">壓縮檔包含指向解壓目標之外的不安全項目：{0}</x:String>
 
-  <!-- Password Dialog -->
   <x:String x:Key="Text.Password.Title" xml:space="preserve">需要密碼</x:String>
   <x:String x:Key="Text.Password.Message" xml:space="preserve">此壓縮檔案受密碼保護。請輸入密碼以解壓縮。</x:String>
   <x:String x:Key="Text.Password.Placeholder" xml:space="preserve">密碼</x:String>
   <x:String x:Key="Text.Password.WrongPasswordRetry" xml:space="preserve">先前輸入的密碼不正確，請重試。</x:String>
 
-  <!-- Encryption-related error -->
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPassword" xml:space="preserve">需要密碼或密碼不正確</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordDetail" xml:space="preserve">此壓縮檔案受密碼保護。未提供密碼或密碼不相符: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordAction" xml:space="preserve">請重新解壓縮並輸入正確的密碼。</x:String>
 
-  <!-- 密碼保護 (v1.0.181+) -->
   <x:String x:Key="Text.Settings.Compression.PasswordHeader" xml:space="preserve">密碼保護</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePassword" xml:space="preserve">使用密碼保護</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePasswordDescription" xml:space="preserve">ZIP 以 AES-256 (WinZip AE-2) 加密,7z 以 AES-256 加密。</x:String>

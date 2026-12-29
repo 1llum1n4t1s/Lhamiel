@@ -16,7 +16,6 @@ internal static class AppIconManager
     internal const string CrystalIconFileName = "app_crystal.ico";
     internal const string LegacyIconFileName = "app_legacy.ico";
     internal const string PrismIconFileName = "app_prism.ico";
-    // app_icon.png と app_icon_classic.png は同一画像。共通リソースを使い二重埋め込みを避ける。
     internal const string ClassicPreviewResourceUri = "avares://Lhamiel/icon/app_icon.png";
     internal const string CrystalPreviewResourceUri = "avares://Lhamiel/icon/app_icon_crystal.png";
     internal const string LegacyPreviewResourceUri = "avares://Lhamiel/icon/app_icon_legacy.png";
@@ -49,7 +48,6 @@ internal static class AppIconManager
         if (File.Exists(selectedPath))
             return selectedPath;
 
-        // 古いインストールからの更新直後など、追加バリアントがまだ無い場合は既定アイコンへ戻す。
         return Path.Combine(baseDirectory, "app.ico");
     }
 

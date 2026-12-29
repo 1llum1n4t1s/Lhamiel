@@ -24,8 +24,6 @@ public sealed class ShellSelectionFileTests : IDisposable
 
     private void WriteList(string content) => File.WriteAllBytes(ListPath, Encoding.Unicode.GetBytes(content));
 
-    // ── Read: 成功 ──
-
     [Fact]
     public void Read_APathList_ReturnsPathsInOrderAndConsumesFile()
     {
@@ -48,8 +46,6 @@ public sealed class ShellSelectionFileTests : IDisposable
         Assert.Equal(expected, paths);
         Assert.False(File.Exists(ListPath));
     }
-
-    // ── Read: 拒否 ──
 
     [Theory]
     [InlineData("../anything")]

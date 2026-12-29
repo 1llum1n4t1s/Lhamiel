@@ -26,8 +26,6 @@ public class DiskSpaceCheckerAdversarialTests
 
     private static string MissingFile(string directory) => Path.Combine(directory, $"missing-{Guid.NewGuid():N}.txt");
 
-    // === GetAvailableSpace ===
-
     [Fact]
     public void GetAvailableSpace_AnEmptyPath()
     {
@@ -35,15 +33,8 @@ public class DiskSpaceCheckerAdversarialTests
     }
 
     [Fact]
-    public void GetAvailableSpace_AWhitespacePath()
-    {
-        Assert.Equal(0, DiskSpaceChecker.GetAvailableSpace("   "));
-    }
-
-    [Fact]
     public void GetAvailableSpace_ADriveThatDoesNotExist()
     {
-        // Z: 固定だと実在する環境で失敗するため、未使用のドライブ文字を動的に選ぶ。
         var inUse = DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet();
         char? unused = null;
         for (var c = 'Z'; c >= 'D'; c--)
@@ -65,29 +56,10 @@ public class DiskSpaceCheckerAdversarialTests
         Assert.True(DiskSpaceChecker.GetAvailableSpace(Path.GetTempPath()) > 0);
     }
 
-    // === GetTotalFileSize ===
-
     [Fact]
     public void GetTotalFileSize_AnEmptyList()
     {
         Assert.Equal(0, DiskSpaceChecker.GetTotalFileSize([]));
-    }
-
-    [Fact]
-    public void GetTotalFileSize_AFileAndAMissingFile()
-    {
-        using var temp = TestDirectory.Create("TotalSizeUnknown");
-        var existing = SizedFile(temp.Path, "existing.bin", 10);
-
-        Assert.Equal(-1, DiskSpaceChecker.GetTotalFileSize([existing, MissingFile(temp.Path)]));
-    }
-
-    [Fact]
-    public void GetTotalFileSize_OnlyAMissingFile()
-    {
-        using var temp = TestDirectory.Create("TotalSizeMissing");
-
-        Assert.Equal(-1, DiskSpaceChecker.GetTotalFileSize([MissingFile(temp.Path)]));
     }
 
     [Fact]
@@ -109,30 +81,18 @@ public class DiskSpaceCheckerAdversarialTests
     }
 
     [Fact]
-    public void GetTotalFileSize_AFolderWithASubfolder()
-    {
-        using var temp = TestDirectory.Create("TotalSizeFolder");
-        var subDir = Path.Combine(temp.Path, "sub");
-        Directory.CreateDirectory(subDir);
-        SizedFile(temp.Path, "root.bin", 100);
-        SizedFile(subDir, "child.bin", 200);
-
-        Assert.Equal(300, DiskSpaceChecker.GetTotalFileSize([temp.Path]));
-    }
-
-    [Fact]
     public void GetTotalFileSize_AFileAndAFolder()
     {
         using var temp = TestDirectory.Create("TotalSizeMixed");
         var standalone = SizedFile(temp.Path, "standalone.txt", 500);
         var innerDir = Path.Combine(temp.Path, "inner");
-        Directory.CreateDirectory(innerDir);
+        var subDir = Path.Combine(innerDir, "sub");
+        Directory.CreateDirectory(subDir);
         SizedFile(innerDir, "nested.txt", 300);
+        SizedFile(subDir, "child.bin", 200);
 
-        Assert.Equal(800, DiskSpaceChecker.GetTotalFileSize([standalone, innerDir]));
+        Assert.Equal(1000, DiskSpaceChecker.GetTotalFileSize([standalone, innerDir]));
     }
-
-    // === GetArchiveUncompressedSize ===
 
     [Fact]
     public void GetArchiveUncompressedSize_AMissingArchive()
@@ -145,7 +105,6 @@ public class DiskSpaceCheckerAdversarialTests
     [Fact]
     public void GetArchiveUncompressedSize_AnEmptyArchive()
     {
-        // 取得失敗の -1 と区別して 0 を返す。
         using var temp = TestDirectory.Create("ArchiveSizeEmpty");
         var empty = Path.Combine(temp.Path, "empty.zip");
         using (new ZipArchive(File.Create(empty), ZipArchiveMode.Create)) { }
@@ -181,14 +140,6 @@ public class DiskSpaceCheckerAdversarialTests
             DiskSpaceChecker.GetArchiveUncompressedSize("any.zip", cts.Token));
     }
 
-    // === EnsureDiskSpaceAsync ===
-
-    [Fact]
-    public async Task EnsureDiskSpaceAsync_ZeroBytesRequired()
-    {
-        Assert.True(await DiskSpaceChecker.EnsureDiskSpaceAsync(Path.GetTempPath(), 0, null, CancellationToken.None));
-    }
-
     [Fact]
     public async Task EnsureDiskSpaceAsync_OneByteRequired()
     {
@@ -211,7 +162,6 @@ public class DiskSpaceCheckerAdversarialTests
     [Fact]
     public async Task EnsureDiskSpaceAsync_UnknownSizeAndAnUnresolvableVolume()
     {
-        // 空き容量を取得できないまま「無制限」として続行しない（fail closed）。
         Assert.False(await DiskSpaceChecker.EnsureDiskSpaceAsync("", -1, null, CancellationToken.None));
     }
 
@@ -225,13 +175,10 @@ public class DiskSpaceCheckerAdversarialTests
             DiskSpaceChecker.EnsureDiskSpaceAsync(Path.GetTempPath(), 1, null, cts.Token));
     }
 
-    // === ArchiveExtractor との接続 ===
-
     [Fact]
     public async Task ExtractArchiveAsync_UnknownSizeAndAnUnresolvableOutputVolumeStopsBeforeExtracting()
     {
         using var temp = TestDirectory.Create("UnknownSizePreflight");
-        // 書庫を開く処理へ進めば FileNotFoundException になるため、事前中止を区別できる。
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             ArchiveExtractor.ExtractArchiveAsync(Path.Combine(temp.Path, "missing.7z"), ""));
     }

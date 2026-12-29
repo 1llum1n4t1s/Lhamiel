@@ -123,9 +123,22 @@ public static class ArchiveErrorHandler
             ProblematicFilePath = archivePath
         };
 
-        // 例外の種類に基づいてエラー情報を分析
         switch (ex)
         {
+            case RetainedBackupException retained:
+                if (retained.InnerException is OperationCanceledException)
+                {
+                    errorInfo.Message = App.Text("Progress.Cancelled");
+                    errorInfo.IsRecoverable = true;
+                }
+                else
+                {
+                    errorInfo = AnalyzeError(retained.InnerException!, archivePath, outputPath);
+                    errorInfo.OriginalException = retained;
+                }
+                errorInfo.Details = retained.AppendLocations(errorInfo.Details);
+                break;
+
             case FileNotFoundException:
                 errorInfo.ErrorType = ArchiveErrorType.FileNotFound;
                 errorInfo.Message = App.Text("ErrorHandler.FileNotFound");
@@ -142,25 +155,14 @@ public static class ArchiveErrorHandler
                 errorInfo.IsRecoverable = true;
                 break;
 
-            // EncryptionException は IOException を継承しているため、必ず IOException ケースより前で処理する。
-            // Cube.FileSystem.SevenZip は「パスワード無し/誤入力」時にこの例外を投げるが、既定の
-            // IOException message "I/O error occurred." が表示され本当の原因が隠れてしまうため、専用の案内に置き換える。
             case EncryptionException:
                 ApplyEncrypted(errorInfo, archivePath);
                 break;
 
-            // 7z.dll 由来の HRESULT ベース例外。SevenZipException と EncryptionException は
-            // どちらも IOException の直接の派生（互いに兄弟であり、EncryptionException は
-            // SevenZipException の派生ではない）なので、両者とも IOException ケースより前に置く。
-            // 旧実装は SevenZipException を一律 CorruptedFile としていたが、SevenZipCode には
-            // 非対応形式 (UnsupportedMethod) やパスワード誤り (WrongPassword) も含まれるため、
-            // Code と内部例外 (ディスク満杯 / デバイス切断 / 使用中) で細分類して誤表示を防ぐ。
             case SevenZipException sevenZipEx:
                 AnalyzeSevenZipException(sevenZipEx, errorInfo, archivePath, outputPath);
                 break;
 
-            // UnLhaRe API level 4+ が返す安定した分類を使う。メッセージ文字列の解析や、
-            // I/O エラーを根拠なくディスク不足へ決め打ちしない。
             case LzhArchiveNativeException lzhEx:
                 AnalyzeLzhArchiveException(lzhEx, errorInfo, archivePath);
                 break;
@@ -180,7 +182,7 @@ public static class ArchiveErrorHandler
                 break;
 
             case InvalidOperationException:
-                if (IsCorruptedFileError(ex))
+                if (ex is not UnsafeArchiveEntryException && IsCorruptedFileError(ex))
                 {
                     ApplyCorrupted(errorInfo, ex, archivePath);
                 }
@@ -221,7 +223,6 @@ public static class ArchiveErrorHandler
             case LzhArchiveErrorKind.Format:
             case LzhArchiveErrorKind.InvalidPath:
             case LzhArchiveErrorKind.Exists:
-                // 展開は空の一時ディレクトリへ行うため、Exists は重複名など書庫側の矛盾を示す。
                 ApplyCorrupted(errorInfo, ex, archivePath);
                 break;
 
@@ -254,8 +255,6 @@ public static class ArchiveErrorHandler
                 break;
 
             default:
-                // Cancelled は通常 .NET wrapper が OperationCanceledException へ変換する。
-                // Unknown / BufferTooSmall / Internal は利用者入力から原因を断定できない。
                 errorInfo.ErrorType = ArchiveErrorType.Unknown;
                 errorInfo.Message = App.Text("ErrorHandler.Unexpected");
                 errorInfo.Details = ex.Message;
@@ -314,7 +313,6 @@ public static class ArchiveErrorHandler
                 break;
 
             default:
-                // Cancelled は通常 .NET wrapper が OperationCanceledException へ変換する。
                 errorInfo.ErrorType = ArchiveErrorType.Unknown;
                 errorInfo.Message = App.Text("ErrorHandler.Unexpected");
                 errorInfo.RecommendedAction = App.Text("ErrorHandler.UnexpectedAction");
@@ -333,8 +331,6 @@ public static class ArchiveErrorHandler
     /// </summary>
     private static void AnalyzeSevenZipException(SevenZipException ex, ArchiveErrorInfo errorInfo, string archivePath, string outputPath)
     {
-        // ① SevenZipException(code, inner) で本当の原因 (ディスク満杯 / デバイス切断 / 使用中) が
-        //    ラップされているケースを救済する。自前の例外型 (SevenZip/Encryption) は除外する。
         if (ex.InnerException is IOException inner and not (SevenZipException or EncryptionException))
         {
             if (IsDiskSpaceError(inner)) { ApplyDiskSpace(errorInfo, outputPath); return; }
@@ -342,7 +338,6 @@ public static class ArchiveErrorHandler
             if (IsFileInUseError(inner)) { ApplyFileInUse(errorInfo, archivePath); return; }
         }
 
-        // ② SevenZipCode で分類。WrongPassword / UnsupportedMethod を破損から切り分ける。
         switch (ex.Code)
         {
             case SevenZipCode.WrongPassword:
@@ -354,8 +349,6 @@ public static class ArchiveErrorHandler
                 break;
 
             default:
-                // DataError / CrcError / HeadersError / IsNotArc / UnexpectedEnd / DataAfterEnd /
-                // Unavailable / UnknownError → アーカイブ破損として扱う。
                 ApplyCorrupted(errorInfo, ex, archivePath);
                 break;
         }
@@ -424,8 +417,6 @@ public static class ArchiveErrorHandler
         errorInfo.IsRecoverable = true;
     }
 
-    // Windows HResult 定数は Util/WindowsHResults.cs に集約 (RTK レビュー #B2-002 対応)。
-
     /// <summary>
     /// ディスク容量エラーかどうかを判定（HResultベースでOSロケール非依存）
     /// </summary>
@@ -453,16 +444,14 @@ public static class ArchiveErrorHandler
     /// </summary>
     private static bool IsDeviceDisconnectedError(IOException ex)
     {
-        // ① HResult ベースで判定 (OS ロケール非依存)
         if (WindowsHResults.IsDeviceDisconnected(ex.HResult))
             return true;
 
-        // ② メッセージキーワード走査 (OS ロケール依存のフォールバック)
         var message = ex.Message?.ToLowerInvariant() ?? string.Empty;
         return message.Contains("device is not ready")
             || message.Contains("not responding")
             || message.Contains("device does not exist")
-            || message.Contains("the network name")        // "The network name cannot be found" 等
+            || message.Contains("the network name")
             || message.Contains("network name is no longer available")
             || message.Contains("デバイスの準備ができていません")
             || message.Contains("デバイスが応答")
@@ -482,11 +471,9 @@ public static class ArchiveErrorHandler
     /// </summary>
     private static bool IsCorruptedFileError(Exception ex)
     {
-        // ① HResult ベース判定（OSロケール非依存で正確）
         if (IsCorruptedHResult(ex.HResult))
             return true;
 
-        // ② フォールバック: メッセージキーワード走査
         var message = ex.Message.ToLowerInvariant();
 
         if (message.Contains("corrupt") ||

@@ -4,17 +4,15 @@
     <ResourceInclude Source="avares://Lhamiel/Resources/Locales/en_US.axaml"/>
   </ResourceDictionary.MergedDictionaries>
 
-  <!-- Window Titles -->
   <x:String x:Key="Text.Error.DirectoryLinkCompressionOutput" xml:space="preserve">El destino de compresión es un enlace a una carpeta y no se puede sobrescribir: {0}</x:String>
+  <x:String x:Key="Text.Error.OutputReplacesSource" xml:space="preserve">La salida coincide con los elementos que se van a comprimir y no se puede sobrescribir. Elija otro destino: {0}</x:String>
   <x:String x:Key="Text.Progress.TargetCount" xml:space="preserve">{0} elementos</x:String>
   <x:String x:Key="Text.Progress.CancelAll" xml:space="preserve">Cancelar todo</x:String>
   <x:String x:Key="Text.Progress.Title" xml:space="preserve">Procesando...</x:String>
 
-  <!-- Drop Zone -->
   <x:String x:Key="Text.DropZone.Message" xml:space="preserve">Suelte archivos aquí para comprimir o extraer</x:String>
   <x:String x:Key="Text.DropZone.Footer" xml:space="preserve">Arrastre y suelte archivos en esta ventana para comprimir o extraer</x:String>
 
-  <!-- Settings Tabs -->
   <x:String x:Key="Text.Settings.Tab.General" xml:space="preserve">General</x:String>
   <x:String x:Key="Text.Settings.Tab.Extraction" xml:space="preserve">Extracción</x:String>
   <x:String x:Key="Text.Settings.Tab.Compression" xml:space="preserve">Compresión</x:String>
@@ -27,7 +25,6 @@
   <x:String x:Key="Text.Sidebar.Association" xml:space="preserve">Asociaciones</x:String>
   <x:String x:Key="Text.Sidebar.Version" xml:space="preserve">Versión</x:String>
 
-  <!-- General Settings -->
   <x:String x:Key="Text.Settings.Theme.Header" xml:space="preserve">Tema</x:String>
   <x:String x:Key="Text.Settings.Theme.Tooltip" xml:space="preserve">Cambiar el tema de la aplicación</x:String>
   <x:String x:Key="Text.Settings.Theme.System" xml:space="preserve">Sistema (seguir el SO)</x:String>
@@ -50,7 +47,6 @@
   <x:String x:Key="Text.Settings.ContextMenu.EnableCompression" xml:space="preserve">Mostrar «Comprimir con Lhamiel»</x:String>
   <x:String x:Key="Text.Settings.Language.Header" xml:space="preserve">Idioma</x:String>
 
-  <!-- Output Settings (shared) -->
   <x:String x:Key="Text.Settings.Output.Header" xml:space="preserve">Directorio de salida</x:String>
   <x:String x:Key="Text.Settings.Output.SameDirectory" xml:space="preserve">Guardar en el mismo directorio que el archivo de origen</x:String>
   <x:String x:Key="Text.Settings.Output.SpecifyDirectory" xml:space="preserve">Especificar un directorio</x:String>
@@ -58,12 +54,10 @@
   <x:String x:Key="Text.Settings.Output.BrowseExtraction" xml:space="preserve">Seleccionar carpeta de extracción</x:String>
   <x:String x:Key="Text.Settings.Output.BrowseCompression" xml:space="preserve">Seleccionar carpeta de compresión</x:String>
 
-  <!-- Extraction Settings -->
   <x:String x:Key="Text.Settings.Extraction.OpenFolder" xml:space="preserve">Abrir la carpeta de destino después de la extracción</x:String>
   <x:String x:Key="Text.Settings.Extraction.OptionHeader" xml:space="preserve">Opciones de extraccion</x:String>
   <x:String x:Key="Text.Settings.Extraction.CreateFolder" xml:space="preserve">Crear carpeta con nombre del archivo</x:String>
 
-  <!-- Compression Settings -->
   <x:String x:Key="Text.Settings.Compression.OpenFolder" xml:space="preserve">Abrir la carpeta de destino después de la compresión</x:String>
   <x:String x:Key="Text.Settings.Compression.OptionHeader" xml:space="preserve">Opciones de compresión</x:String>
   <x:String x:Key="Text.Settings.Compression.MergeOption" xml:space="preserve">Comprimir varios archivos en un solo archivo comprimido</x:String>
@@ -97,7 +91,6 @@
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Invalid" xml:space="preserve">Escriba un nombre de archivo simple por línea. No se permiten rutas, comodines ni nombres reservados.</x:String>
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Notice" xml:space="preserve">Esta lista de nombres es una configuración global de Lhamiel. Indica qué archivos buscar, no las reglas de exclusión.</x:String>
 
-  <!-- Compression Level Names -->
   <x:String x:Key="Text.CompressionLevel.None" xml:space="preserve">Sin compresión</x:String>
   <x:String x:Key="Text.CompressionLevel.Fastest" xml:space="preserve">Más rápido</x:String>
   <x:String x:Key="Text.CompressionLevel.Fast" xml:space="preserve">Rápido</x:String>
@@ -105,7 +98,6 @@
   <x:String x:Key="Text.CompressionLevel.Maximum" xml:space="preserve">Máximo</x:String>
   <x:String x:Key="Text.CompressionLevel.Ultra" xml:space="preserve">Ultra</x:String>
 
-  <!-- Association Settings -->
   <x:String x:Key="Text.Settings.Association.SelectAll" xml:space="preserve">Seleccionar todo</x:String>
   <x:String x:Key="Text.Settings.Association.DeselectAll" xml:space="preserve">Deseleccionar todo</x:String>
   <x:String x:Key="Text.Settings.Association.IconHeader" xml:space="preserve">Icono de archivo</x:String>
@@ -116,7 +108,6 @@
   <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">Carpeta en cubito de hielo</x:String>
   <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">Carpeta de cuero rosa</x:String>
 
-  <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">Herramienta de compresión y extracción de archivos</x:String>
   <x:String x:Key="Text.Version.Label" xml:space="preserve">Versión</x:String>
   <x:String x:Key="Text.Version.SevenZipLabel" xml:space="preserve">7-Zip</x:String>
@@ -151,13 +142,11 @@
   <x:String x:Key="Text.Support.CodeSent" xml:space="preserve">Se envió un código de verificación a su correo.</x:String>
   <x:String x:Key="Text.Support.ServerUnreachable" xml:space="preserve">No se pudo conectar con el servicio de soporte. Inténtelo más tarde.</x:String>
 
-  <!-- Buttons -->
   <x:String x:Key="Text.Button.Cancel" xml:space="preserve">Cancelar</x:String>
   <x:String x:Key="Text.Button.OK" xml:space="preserve">Aceptar</x:String>
   <x:String x:Key="Text.Button.Yes" xml:space="preserve">Sí</x:String>
   <x:String x:Key="Text.Button.No" xml:space="preserve">No</x:String>
 
-  <!-- Progress Window -->
   <x:String x:Key="Text.Progress.Processing" xml:space="preserve">Procesando</x:String>
   <x:String x:Key="Text.Progress.Cancelled" xml:space="preserve">Cancelado.</x:String>
   <x:String x:Key="Text.Progress.PreparingFiles" xml:space="preserve">Preparando archivos...</x:String>
@@ -170,15 +159,11 @@
   <x:String x:Key="Text.Progress.Finalizing" xml:space="preserve">Finalizando...</x:String>
   <x:String x:Key="Text.Progress.CheckingDiskSpace" xml:space="preserve">Comprobando espacio libre...</x:String>
 
-  <!-- Overwrite Dialog -->
-
-  <!-- Dialog Titles (MessageService) -->
   <x:String x:Key="Text.Dialog.Error" xml:space="preserve">Error</x:String>
   <x:String x:Key="Text.Dialog.Info" xml:space="preserve">Información</x:String>
   <x:String x:Key="Text.Dialog.Completed" xml:space="preserve">Completado</x:String>
   <x:String x:Key="Text.Dialog.Details" xml:space="preserve">Detalles: </x:String>
 
-  <!-- Error Messages -->
   <x:String x:Key="Text.Error.FileNotFound" xml:space="preserve">No se encontró el archivo especificado.\n{0}</x:String>
   <x:String x:Key="Text.Error.FolderNotFound" xml:space="preserve">No se encontró el archivo o carpeta especificado.\n{0}</x:String>
   <x:String x:Key="Text.Error.IpcForwardFailed">No se pudo comunicar con la instancia de Lhamiel en ejecución. Es posible que se esté actualizando. La solicitud no se procesó; inténtelo de nuevo en unos momentos.</x:String>
@@ -195,12 +180,10 @@
   <x:String x:Key="Text.Error.DeselectAll" xml:space="preserve">Se produjo un error al deseleccionar todo.</x:String>
   <x:String x:Key="Text.Error.ExtractionTitle" xml:space="preserve">Error de extracción</x:String>
 
-  <!-- Shortcut Messages -->
   <x:String x:Key="Text.Shortcut.Created" xml:space="preserve">Se ha creado un acceso directo en el escritorio.</x:String>
   <x:String x:Key="Text.Shortcut.Failed" xml:space="preserve">No se pudo crear el acceso directo.</x:String>
   <x:String x:Key="Text.Shortcut.Error" xml:space="preserve">Se produjo un error al crear el acceso directo.</x:String>
 
-  <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ Se produjo un error al buscar actualizaciones.</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">Se agotó el tiempo de espera de la búsqueda de actualizaciones.</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">Actualización descargada. Aplicando...</x:String>
@@ -210,10 +193,10 @@
   <x:String x:Key="Text.Update.RepoNotConfigured" xml:space="preserve">El repositorio de actualizaciones no está configurado.</x:String>
   <x:String x:Key="Text.Update.DevSkip" xml:space="preserve">No se pueden buscar actualizaciones en el entorno de desarrollo.</x:String>
 
-  <!-- Self Update Dialog (VelopackUpdateDialog.Avalonia) -->
   <x:String x:Key="Text.Close" xml:space="preserve">Cerrar</x:String>
   <x:String x:Key="Text.SelfUpdate.Title" xml:space="preserve">Actualización de Software</x:String>
   <x:String x:Key="Text.SelfUpdate.Available" xml:space="preserve">Nueva versión de este software disponible: </x:String>
+  <x:String x:Key="Text.SelfUpdate.WaitingForOperations" xml:space="preserve">Esperando a que termine la compresión o extracción antes de instalar: </x:String>
   <x:String x:Key="Text.SelfUpdate.Checking" xml:space="preserve">Buscando actualizaciones…</x:String>
   <x:String x:Key="Text.SelfUpdate.Error" xml:space="preserve">¡Error al buscar actualizaciones!</x:String>
   <x:String x:Key="Text.SelfUpdate.DownloadAndInstall" xml:space="preserve">Descargar e instalar</x:String>
@@ -224,7 +207,6 @@
   <x:String x:Key="Text.Settings.Version.SkippedVersion" xml:space="preserve">Omitiendo notificaciones de actualización para {0}</x:String>
   <x:String x:Key="Text.Settings.Version.ClearSkippedVersion" xml:space="preserve">Cancelar omisión</x:String>
 
-  <!-- Error Handler -->
   <x:String x:Key="Text.ErrorHandler.FileNotFound" xml:space="preserve">Archivo comprimido no encontrado</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundDetail" xml:space="preserve">El archivo especificado no existe: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundAction" xml:space="preserve">Verifique la ruta del archivo y asegúrese de que existe.</x:String>
@@ -259,13 +241,10 @@
   <x:String x:Key="Text.ErrorHandler.LastModified" xml:space="preserve">Última modificación: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileInfoFailed" xml:space="preserve">No se pudo obtener la información del archivo</x:String>
 
-  <!-- Partial Extraction -->
-
   <x:String x:Key="Text.Conflict.ColumnLeft" xml:space="preserve">Ubicación actual {0}</x:String>
   <x:String x:Key="Text.Conflict.ColumnRight" xml:space="preserve">Destino {0}</x:String>
 
 
-  <!-- Disk Space Dialog -->
   <x:String x:Key="Text.DiskSpace.Title" xml:space="preserve">Espacio en disco insuficiente</x:String>
   <x:String x:Key="Text.DiskSpace.Required" xml:space="preserve">Espacio necesario:</x:String>
   <x:String x:Key="Text.DiskSpace.Available" xml:space="preserve">Espacio disponible:</x:String>
@@ -275,10 +254,8 @@
   <x:String x:Key="Text.DiskSpace.Retry" xml:space="preserve">Reintentar</x:String>
   <x:String x:Key="Text.DiskSpace.Cancel" xml:space="preserve">Cancelar</x:String>
 
-  <!-- Progress Notice -->
   <x:String x:Key="Text.Progress.ConflictNotice" xml:space="preserve">Si hay archivos duplicados, se mostrará un diálogo de confirmación después de la extracción</x:String>
 
-  <!-- File Conflict Dialog -->
   <x:String x:Key="Text.Conflict.Header" xml:space="preserve">{0} conflictos de archivos</x:String>
   <x:String x:Key="Text.Conflict.Description.Compress" xml:space="preserve">Seleccione qué archivos incluir en el archivo comprimido. Si se seleccionan varios, se añadirán números a los nombres.</x:String>
   <x:String x:Key="Text.Conflict.Description.Extract" xml:space="preserve">¿Qué archivos desea conservar?</x:String>
@@ -286,6 +263,7 @@
   <x:String x:Key="Text.Conflict.Continue" xml:space="preserve">Continuar</x:String>
   <x:String x:Key="Text.Conflict.Cancel" xml:space="preserve">Cancelar</x:String>
   <x:String x:Key="Text.Conflict.OverwriteAll" xml:space="preserve">Sobrescribir todo</x:String>
+  <x:String x:Key="Text.Conflict.KeepAll" xml:space="preserve">Conservar todos</x:String>
   <x:String x:Key="Text.Overwrite.ConfirmTitle" xml:space="preserve">Confirmar sobrescritura</x:String>
   <x:String x:Key="Text.Overwrite.Header" xml:space="preserve">Ya existe un archivo con el mismo nombre</x:String>
   <x:String x:Key="Text.Overwrite.Description" xml:space="preserve">Al sobrescribir, el archivo existente se reemplazará por el nuevo archivo comprimido.</x:String>
@@ -300,16 +278,15 @@
   <x:String x:Key="Text.Overwrite.SourceMore" xml:space="preserve">{0} más</x:String>
   <x:String x:Key="Text.Overwrite.Overwrite" xml:space="preserve">Sobrescribir</x:String>
 
-  <!-- Info display -->
   <x:String x:Key="Text.Info.Unknown" xml:space="preserve">Desconocido</x:String>
   <x:String x:Key="Text.Info.LicenseLoadFailed" xml:space="preserve">No se pudo cargar la información de licencia.</x:String>
 
-  <!-- Error messages (exceptions) -->
   <x:String x:Key="Text.Error.DiskSpaceCancelled" xml:space="preserve">Cancelado por espacio en disco insuficiente.</x:String>
   <x:String x:Key="Text.Error.UserCancelledExtraction" xml:space="preserve">El usuario canceló la extracción.</x:String>
   <x:String x:Key="Text.Error.ArchiveNotFound" xml:space="preserve">Archivo comprimido no encontrado: {0}</x:String>
   <x:String x:Key="Text.Error.PreparationFailed" xml:space="preserve">Ocurrió un error al preparar el destino. El archivo puede estar en uso o no tiene permisos de eliminación.</x:String>
-  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">No se pudieron mover los contenidos al destino. Los contenidos originales permanecen en la ubicación de respaldo.</x:String>
+  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">No se pudieron mover los contenidos al destino.</x:String>
+  <x:String x:Key="Text.Error.OriginalKeptAt" xml:space="preserve">Los contenidos originales se conservan en:</x:String>
   <x:String x:Key="Text.Error.NoFilesToCompress" xml:space="preserve">No se especificaron archivos para comprimir.</x:String>
   <x:String x:Key="Text.Error.PathNotFound" xml:space="preserve">La ruta especificada no fue encontrada: {0}</x:String>
   <x:String x:Key="Text.Error.SaveSettingsFailed" xml:space="preserve">Error al guardar la configuración: {0}</x:String>
@@ -318,24 +295,20 @@
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">Lhamiel no pudo leer settings.json y se inició con la configuración predeterminada. Los cambios de esta sesión no se guardarán. Tampoco se pudieron leer la contraseña de compresión guardada ni la protección con contraseña, por lo que los archivos podrían crearse sin protección con contraseña. Compruebe si otro Lhamiel u otra aplicación tiene abierto settings.json y reinicie Lhamiel.</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">Como no se pudo leer settings.json, este cambio (menú contextual, asociaciones de archivos, iconos o accesos directos) no se puede aplicar. Reinicie la aplicación.</x:String>
 
-  <!-- Path validation messages -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">La validación de la ruta falló: {0}</x:String>
   <x:String x:Key="Text.Error.ProtectedDirectory" xml:space="preserve">'{0}' está protegido por el sistema y no se puede sobrescribir. Elija una ubicación diferente.</x:String>
   <x:String x:Key="Text.Compressor.Processing" xml:space="preserve">Comprimiendo...</x:String>
   <x:String x:Key="Text.Error.ZipSlipDetected" xml:space="preserve">El archivo contiene una entrada insegura que apunta fuera del destino de extracción: {0}</x:String>
 
-  <!-- Password Dialog -->
   <x:String x:Key="Text.Password.Title" xml:space="preserve">Contraseña requerida</x:String>
   <x:String x:Key="Text.Password.Message" xml:space="preserve">Este archivo está protegido con contraseña. Ingrese la contraseña para extraerlo.</x:String>
   <x:String x:Key="Text.Password.Placeholder" xml:space="preserve">Contraseña</x:String>
   <x:String x:Key="Text.Password.WrongPasswordRetry" xml:space="preserve">La contraseña anterior era incorrecta. Inténtelo de nuevo.</x:String>
 
-  <!-- Encryption-related error -->
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPassword" xml:space="preserve">Contraseña requerida o incorrecta</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordDetail" xml:space="preserve">Este archivo está protegido con contraseña. No se proporcionó contraseña o no coincide: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordAction" xml:space="preserve">Reintente la extracción e ingrese la contraseña correcta.</x:String>
 
-  <!-- Protección con contraseña (v1.0.181+) -->
   <x:String x:Key="Text.Settings.Compression.PasswordHeader" xml:space="preserve">Protección con contraseña</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePassword" xml:space="preserve">Proteger con contraseña</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePasswordDescription" xml:space="preserve">Cifra ZIP con AES-256 (WinZip AE-2) y 7z con AES-256.</x:String>

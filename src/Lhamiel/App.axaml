@@ -8,12 +8,6 @@
                 <ResourceInclude Source="/Resources/Themes.axaml" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!--
-              Locale Resources。
-              ResourceInclude として登録しておくことで Native AOT / compiled XAML でも
-              辞書がビルド成果物に含まれる。ApplyLocale 側で選択ロケールだけを
-              MergedDictionaries に入れるため、全言語のキーは同時には有効化しない。
-            -->
             <ResourceInclude x:Key="en_US" Source="/Resources/Locales/en_US.axaml" />
             <ResourceInclude x:Key="ja_JP" Source="/Resources/Locales/ja_JP.axaml" />
             <ResourceInclude x:Key="zh_CN" Source="/Resources/Locales/zh_CN.axaml" />
@@ -37,16 +31,10 @@
     <Application.Styles>
         <FluentTheme />
 
-        <!--  ═══════════════════════════════════════════════════════════  -->
-        <!--  macOS Tahoe 風グローバルスタイル  -->
-        <!--  ═══════════════════════════════════════════════════════════  -->
-
-        <!--  全ウィンドウ共通フォント：CJK フォールバック付き  -->
         <Style Selector="Window">
             <Setter Property="FontFamily" Value="Yu Gothic UI, Segoe UI, Microsoft YaHei, Malgun Gothic, Noto Sans CJK, sans-serif" />
         </Style>
 
-        <!--  サイドバー：Tahoe 風カスタムテンプレート  -->
         <Style Selector="TabControl.sidebar">
             <Setter Property="TabStripPlacement" Value="Left" />
             <Setter Property="Padding" Value="0" />
@@ -54,7 +42,6 @@
             <Setter Property="Template">
                 <ControlTemplate TargetType="TabControl">
                     <Grid ColumnDefinitions="180,*">
-                        <!--  浮遊サイドバーパネル（下マージンは BoxShadow のフェード領域: ウィンドウ下端 16px と合わせて影の伸び ~28px を収める）  -->
                         <Border
                             Grid.Column="0"
                             Margin="0,0,12,12"
@@ -72,7 +59,6 @@
                                 </ItemsPresenter.ItemsPanel>
                             </ItemsPresenter>
                         </Border>
-                        <!--  コンテンツエリア  -->
                         <ContentPresenter
                             Name="PART_SelectedContentHost"
                             Grid.Column="1"
@@ -86,7 +72,6 @@
             </Setter>
         </Style>
 
-        <!--  サイドバー タブ項目：デフォルト  -->
         <Style Selector="TabControl.sidebar &gt; TabItem">
             <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="Medium" />
@@ -94,18 +79,15 @@
             <Setter Property="Margin" Value="0,1" />
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <!--  ヘッダーの Grid（アイコン + ラベル）に全幅を渡し、ラベル列の省略記号を効かせる  -->
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Foreground" Value="{DynamicResource Brush.FG1}" />
             <Setter Property="Background" Value="Transparent" />
         </Style>
 
-        <!--  サイドバー タブ項目：テキスト省略（長い翻訳の安全策）  -->
         <Style Selector="TabControl.sidebar &gt; TabItem /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
 
-        <!--  サイドバー タブ項目：角丸ベース（FluentTheme のボーダーインジケータを無効化）  -->
         <Style Selector="TabControl.sidebar &gt; TabItem /template/ Border#PART_LayoutRoot">
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Background" Value="Transparent" />
@@ -113,17 +95,14 @@
             <Setter Property="Padding" Value="10,6" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
         </Style>
-        <!--  FluentTheme の選択インジケータパイプを非表示  -->
         <Style Selector="TabControl.sidebar &gt; TabItem /template/ Border#PART_SelectedPipe">
             <Setter Property="IsVisible" Value="False" />
         </Style>
 
-        <!--  サイドバー タブ項目：ホバー — 薄いハイライト  -->
         <Style Selector="TabControl.sidebar &gt; TabItem:pointerover /template/ Border#PART_LayoutRoot">
             <Setter Property="Background" Value="{DynamicResource Brush.SidebarHover}" />
         </Style>
 
-        <!--  サイドバー タブ項目：選択中 — 背景ハイライト  -->
         <Style Selector="TabControl.sidebar &gt; TabItem:selected">
             <Setter Property="Foreground" Value="{DynamicResource Brush.FG1}" />
             <Setter Property="Padding" Value="0" />
@@ -137,7 +116,6 @@
             <Setter Property="CornerRadius" Value="6" />
         </Style>
 
-        <!--  ボタン：Tahoe の大きな角丸 + 十分なパディング  -->
         <Style Selector="Button">
             <Setter Property="CornerRadius" Value="10" />
             <Setter Property="Padding" Value="16,8" />
@@ -145,22 +123,18 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
 
-        <!--  ComboBox：Tahoe 風の角丸  -->
         <Style Selector="ComboBox">
             <Setter Property="CornerRadius" Value="10" />
         </Style>
 
-        <!--  TextBox：Tahoe 風の角丸  -->
         <Style Selector="TextBox">
             <Setter Property="CornerRadius" Value="10" />
         </Style>
 
-        <!--  CheckBox：角丸を強調  -->
         <Style Selector="CheckBox /template/ Border#NormalRectangle">
             <Setter Property="CornerRadius" Value="6" />
         </Style>
 
-        <!--  HeaderedContentControl：Tahoe 風ガラスパネル  -->
         <Style Selector="HeaderedContentControl">
             <Setter Property="Template">
                 <ControlTemplate>

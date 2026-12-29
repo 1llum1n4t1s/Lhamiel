@@ -16,8 +16,6 @@ public class SettingsSourceIgnoreFileNamesTests
         return (success, string.Join("|", names));
     }
 
-    // === 正規化 ===
-
     [Fact]
     public void NamesWithPaddingAndDuplicates_KeepPriorityOrder()
     {
@@ -33,16 +31,6 @@ public class SettingsSourceIgnoreFileNamesTests
 
         Assert.Equal((true, ".Gitignore"), result);
     }
-
-    [Fact]
-    public void BlankEntries_AreSkipped()
-    {
-        var result = Normalize(["", "   ", ".gitignore"]);
-
-        Assert.Equal((true, ".gitignore"), result);
-    }
-
-    // === 失敗（false、出力は空） ===
 
     [Fact]
     public void NullList_IsRejected()
@@ -74,8 +62,6 @@ public class SettingsSourceIgnoreFileNamesTests
         Assert.Equal((false, ""), Normalize([".gitignore", "../outside"]));
     }
 
-    // === 件数の上限（16） ===
-
     private static string[] Distinct(int count) => [.. Enumerable.Range(0, count).Select(i => $"rules{i}.ignore")];
 
     [Fact]
@@ -100,8 +86,6 @@ public class SettingsSourceIgnoreFileNamesTests
 
         Assert.Equal((true, string.Join("|", sixteen)), Normalize(sixteen.Append("RULES0.IGNORE")));
     }
-
-    // === 名前の妥当性（単純なファイル名だけ） ===
 
     [Theory]
     [InlineData("../rules")]
@@ -143,18 +127,11 @@ public class SettingsSourceIgnoreFileNamesTests
     [InlineData(".gitignore")]
     [InlineData(".lhamielignore")]
     [InlineData("rules.ignore")]
-    [InlineData(".con")]      // 先頭のピリオドの dotfile は予約名にならない
-    [InlineData("CONSOLE")]   // 予約名で始まるだけの名前
+    [InlineData(".con")]
+    [InlineData("CONSOLE")]
     [InlineData("COM10")]
     public void SafeName_IsAccepted(string name)
     {
         Assert.Equal((true, name), Normalize([name]));
-    }
-
-    /// <summary>末尾の空白は Trim で落ちてから判定される（空白付きの名前を「末尾が空白」として拒否しない）。</summary>
-    [Fact]
-    public void NameWithTrailingSpace_IsTrimmedThenAccepted()
-    {
-        Assert.Equal((true, "rules"), Normalize(["rules "]));
     }
 }

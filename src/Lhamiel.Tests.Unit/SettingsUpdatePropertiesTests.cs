@@ -20,8 +20,6 @@ public class SettingsUpdatePropertiesTests
         return settings;
     }
 
-    // === IgnoreUpdateTag ===
-
     [Fact]
     public void IgnoreUpdateTag_SurroundingWhitespace_IsTrimmed()
     {
@@ -42,8 +40,8 @@ public class SettingsUpdatePropertiesTests
 
     /// <summary>長さの境界。256 は保持、257 から破棄される off-by-one 検出。</summary>
     [Theory]
-    [InlineData(256, true)]   // ぎりぎり保持
-    [InlineData(257, false)]  // 一文字超過で破棄
+    [InlineData(256, true)]
+    [InlineData(257, false)]
     public void IgnoreUpdateTag_BoundaryLength_KeepsOrClears(int length, bool shouldKeep)
     {
         var tag = new string('v', length);
@@ -61,8 +59,6 @@ public class SettingsUpdatePropertiesTests
     {
         Assert.Equal(expected, Sanitized(s => s.IgnoreUpdateTag = input).IgnoreUpdateTag);
     }
-
-    // === UpdateChannel ===
 
     /// <summary>未知値は release へ。大文字小文字違いは canonical な小文字へ。</summary>
     [Theory]
@@ -91,8 +87,6 @@ public class SettingsUpdatePropertiesTests
             CultureInfo.CurrentCulture = originalCulture;
         }
     }
-
-    // === UpdateBaseUrl（[JsonIgnore] + getter-only でハードコード固定） ===
 
     /// <summary>JSON 経由で書き換えられない（悪意ある攻撃者ホストへの誘導の防御）。</summary>
     [Fact]

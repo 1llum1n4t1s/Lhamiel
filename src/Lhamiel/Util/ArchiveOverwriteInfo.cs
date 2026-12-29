@@ -44,7 +44,7 @@ internal static class ArchiveOverwriteInfo
                     cancellationToken.ThrowIfCancellationRequested();
                     if (entry is DirectoryInfo sub)
                     {
-                        if (!sub.Attributes.HasFlag(FileAttributes.ReparsePoint)) pending.Push(sub);
+                        if (!ArchiveCompressor.IsExcludedReparseEntry(sub.FullName, sub.Attributes, File.GetAttributes)) pending.Push(sub);
                     }
                     else if (entry is FileInfo file)
                     {
@@ -54,7 +54,6 @@ internal static class ArchiveOverwriteInfo
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // アクセス不可・消失したフォルダーは飛ばす。
             }
         }
 
@@ -71,7 +70,6 @@ internal static class ArchiveOverwriteInfo
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 列挙中に消えた・読めないファイルは飛ばす。
         }
     }
 

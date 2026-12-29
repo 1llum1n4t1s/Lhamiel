@@ -11,15 +11,10 @@ namespace Lhamiel.Tests.Unit;
 /// </summary>
 public sealed class LoggerRetentionTests
 {
-    // カットオフ日の 10/25 は保持され、10/24 以前が期限切れになる。
     private static readonly DateTime Cutoff = new(2026, 10, 25);
 
     private static bool ShouldDelete(string fileName, string prefix = "Lhamiel") =>
         Logger.ShouldDeleteLogFile(fileName, prefix, Cutoff);
-
-    // ==============================
-    // ShouldDeleteLogFile: 削除する
-    // ==============================
 
     [Theory]
     [InlineData("Lhamiel_20261024.log")]
@@ -43,10 +38,6 @@ public sealed class LoggerRetentionTests
     public void AnExpiredLogWithAnUnderscoreInThePrefix_IsDeleted(string fileName) =>
         Assert.True(ShouldDelete(fileName, "My_App"));
 
-    // ==============================
-    // ShouldDeleteLogFile: 保持する（境界日・未来）
-    // ==============================
-
     [Theory]
     [InlineData("Lhamiel_20261025.log")]
     [InlineData("Lhamiel_20261025_001.log")]
@@ -61,10 +52,6 @@ public sealed class LoggerRetentionTests
     [InlineData("Lhamiel_compression_5678_20261026.log")]
     public void ALogAfterTheCutoffDay_IsKept(string fileName) =>
         Assert.False(ShouldDelete(fileName));
-
-    // ==============================
-    // ShouldDeleteLogFile: 保持する（緊急ログ・未知の命名）
-    // ==============================
 
     [Theory]
     [InlineData("Lhamiel_emergency.log")]
@@ -127,10 +114,6 @@ public sealed class LoggerRetentionTests
     [Fact]
     public void AnExpiredLogOfAnotherPrefix_IsKept() =>
         Assert.False(ShouldDelete("Lhamiel_20261024.log", "My_App"));
-
-    // ==============================
-    // CleanupOldLogFiles: 実ファイルの削除
-    // ==============================
 
     private static readonly DateTime Today = DateTime.Now.Date;
 
@@ -243,10 +226,6 @@ public sealed class LoggerRetentionTests
 
         Assert.Null(exception);
     }
-
-    // ==============================
-    // CleanupStaleFile
-    // ==============================
 
     [Fact]
     public void CleanupStaleFile_AnExistingFile_IsDeleted()

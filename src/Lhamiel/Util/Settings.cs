@@ -130,7 +130,7 @@ public class Settings
     public bool AddCompressToContextMenu { get; set; }
 
     /// <summary>
-    /// ユーザーが「このバージョンをスキップ」を選択した Velopack リリースタグ名（例: "v1.0.166"）。
+    /// 以前の版の更新画面で「このバージョンをスキップ」を選択した Velopack リリースタグ名（例: "v1.0.166"）。
     /// 自動更新チェック (manually=false) でこのタグ名と一致するリリースが見つかった場合はダイアログを開かない。
     /// 手動チェック (manually=true) は無視タグを無視して常に最新を表示する。
     /// 空文字列は「無視タグ未設定」を示す。
@@ -179,19 +179,9 @@ public class Settings
     [JsonPropertyName("ExcludedFilePatterns")]
     internal List<string>? ExcludedFilePatternsLegacy
     {
-        // CodeRabbit 指摘対応 (Outside diff): getter を _legacyExcludedFilePatterns を返すように変更。
-        // 旧来は常に null を返していたが、それだと .lhaignore 移行失敗で legacyExcludedFilePatterns を
-        // 温存しても次回 Save() でその値が消える問題があった。getter から実値を返すことで、
-        // 移行失敗ケースでも保険として settings.json に残り続け、復旧時に再利用できる。
-        // 移行成功時は Load() 内で _legacyExcludedFilePatterns = null に明示クリアされるため、
-        // 通常パスでは null を返して "ExcludedFilePatterns" を JSON に出力しない振る舞いも維持される。
         get => _legacyExcludedFilePatterns;
         set
         {
-            // 旧 settings.json の `ExcludedFilePatterns` 配列を移行用にキャッシュする。
-            // 空配列 `[]` も「ユーザーが意図的に除外なしにした」状態として尊重し、
-            // デフォルトパターンで上書きしないように null と区別して保持する。
-            // 当プロパティの setter は JsonSerializer/JsonDocument 経路の両方から呼ばれる。
             if (value is not null)
                 _legacyExcludedFilePatterns = value;
         }
@@ -275,12 +265,12 @@ public class Settings
     /// <summary>
     /// ZIP圧縮レベルの設定
     /// </summary>
-    public int ZipCompressionLevel { get; set; } = 5; // Normal
+    public int ZipCompressionLevel { get; set; } = 5;
 
     /// <summary>
     /// 7z圧縮レベルの設定
     /// </summary>
-    public int SevenZipCompressionLevel { get; set; } = 5; // Normal
+    public int SevenZipCompressionLevel { get; set; } = 5;
 
     /// <summary>
     /// LZH 圧縮方式の設定。<c>LH0</c> は無圧縮、<c>LH5</c> / <c>LH6</c> / <c>LH7</c> は
@@ -322,10 +312,6 @@ public class Settings
     /// この候補一覧自体は全圧縮に共通するグローバル設定。
     /// </summary>
     public string[] SourceIgnoreFileNames { get; set; } = CreateDefaultSourceIgnoreFileNames();
-
-    // ──────────────────────────────────────────────────────────
-    // パスワード保護（v1.0.181+）
-    // ──────────────────────────────────────────────────────────
 
     /// <summary>
     /// 圧縮アーカイブをパスワードで保護するかどうか。
@@ -382,12 +368,7 @@ public class Settings
     public Settings Snapshot()
     {
         var copy = (Settings)MemberwiseClone();
-        // 参照型コレクションは明示的に深コピー（新しく追加した場合は下に追記すること）
         copy.SourceIgnoreFileNames = [.. SourceIgnoreFileNames];
-        // 除外パターンは .lhaignore ファイルが真の源なので Settings 上に状態は持たない。
-        // EncryptedCompressionPassword (byte[]?) は wholesale-replace 規約のため参照共有で安全
-        //   （Array.Clear 等で in-place 破壊しない、必ず別の byte[] を代入する。CompressionPasswordSession
-        //   経由の運用でこれが保証される）。
         return copy;
     }
 
@@ -457,7 +438,6 @@ public class Settings
     internal static SettingsLoadResult LoadWithStatusFrom(string settingsPath, string legacySettingsPath, string lhaignorePath)
     {
         var result = LoadFromPath(settingsPath, legacySettingsPath);
-        // 読めなかったときの設定は既定値なので、それを根拠に .lhaignore（外部ファイル）を作成・移行しない。
         if (result.Status != SettingsLoadStatus.Unreadable)
             InitializeLhaignore(result.Settings, lhaignorePath);
         return result;
@@ -497,10 +477,8 @@ public class Settings
                 Directory.CreateDirectory(directory);
             }
 
-            // File.Exists は属性の取得失敗でも false を返すため、不存在と読取り不能を区別して調べる。
             var probe = ProbeSettingsFile(settingsPath);
 
-            // 移行処理：新しい場所に設定ファイルがなく、古い場所にある場合は移動する
             if (probe.Error is null && !probe.Exists)
             {
                 var legacyProbe = ProbeSettingsFile(legacySettingsPath);
@@ -508,12 +486,9 @@ public class Settings
                     return UnreadableResult(legacyProbe.Error);
                 if (legacyProbe.Exists)
                 {
-                    // 旧設定を引き継げないまま既定値を新規作成すると、旧設定が以後読まれず失われる。引き継げなければ読込不能にする。
                     var adoptError = (LoadFileHooksForTests.Value?.AdoptLegacy ?? AdoptLegacySettingsFile)(
                         legacySettingsPath, settingsPath);
                     probe = ProbeSettingsFile(settingsPath);
-                    // 失敗しても、別プロセスが先に新位置を作っていれば読込みへ進む。旧ファイルが消えていて新位置も無いときは
-                    // 引き継ぐ物が無いので、従来どおり既定値を作る。それ以外の失敗は旧設定を失わないよう読込不能にする。
                     if (adoptError is not null && !probe.Exists)
                     {
                         var legacyRecheck = ProbeSettingsFile(legacySettingsPath);
@@ -540,7 +515,6 @@ public class Settings
             var defaultSettings = new Settings();
             try
             {
-                // 新規作成は上書きしない。別プロセスが先に作っていたら、その内容を1回だけ読み直して採用する。
                 var defaultJson = JsonSerializer.Serialize(defaultSettings, AppJsonContext.Default.Settings);
                 var created = LoadFileHooksForTests.Value?.CreateNew is { } createNew
                     ? createNew(settingsPath, defaultJson)
@@ -556,7 +530,6 @@ public class Settings
             }
             catch (Exception ex)
             {
-                // 存在しないファイルへの書込み失敗なので、既存設定は失われない。起動は既定値で継続する。
                 Debug.WriteLine($"設定ファイルの新規作成に失敗しました: {ex.Message}");
             }
             return new SettingsLoadResult(defaultSettings, SettingsLoadStatus.Created);
@@ -607,14 +580,12 @@ public class Settings
 
         try { File.Delete(legacySettingsPath); }
         catch (Exception ex) { Debug.WriteLine($"旧設定ファイルを削除できませんでした（新位置を優先するため影響なし）: {ex.Message}"); }
-        // Logger.Log を使うと再帰の恐れがあるため、デバッグ出力のみ
         Debug.WriteLine($"設定ファイルを移行しました: {legacySettingsPath} -> {settingsPath}");
         return null;
     }
 
     private static SettingsLoadResult UnreadableResult(Exception error)
     {
-        // ここも再帰回避のため Logger.Log は控える
         Debug.WriteLine($"設定ファイルの読み込みに失敗しました: {error.Message}");
         return new SettingsLoadResult(new Settings(), SettingsLoadStatus.Unreadable, error);
     }
@@ -650,13 +621,10 @@ public class Settings
         }
         catch (JsonException ex)
         {
-            // 二段階デコード: JsonSerializer が失敗しても、JsonDocument で個別プロパティを
-            // 救済できる可能性がある（1 プロパティの型不整合で全滅を防ぐ）。
             settings = TryRecoverFromJsonDocument(json);
 
             if (settings == null)
             {
-                // JsonDocument でも回収不能 → 破損ファイル退避して全デフォルト化
                 status = SettingsLoadStatus.CorruptReset;
                 var statusMsg = QuarantineCorruptSettingsFile(settingsPath, DateTime.Now, ex.Message);
                 Debug.WriteLine($"設定ファイルの解析に失敗しました（デフォルトに戻します）: {ex.Message}");
@@ -667,7 +635,7 @@ public class Settings
                         $"settings.json の解析に失敗したためデフォルトに戻しました。{statusMsg}。理由: {ex.Message}",
                         LogLevel.Warning);
                 }
-                catch { /* Logger 未初期化のケース */ }
+                catch { }
             }
             else
             {
@@ -677,7 +645,7 @@ public class Settings
                         $"settings.json の一部プロパティに不整合がありましたが、有効なプロパティは回収しました。理由: {ex.Message}",
                         LogLevel.Warning);
                 }
-                catch { /* Logger 未初期化のケース */ }
+                catch { }
             }
         }
 
@@ -689,12 +657,10 @@ public class Settings
             {
                 try
                 {
-                    // 旧キーを新しい2キーへ置き換え、ヘッドレス起動だけでも移行を完了させる。
                     settings.SaveTo(settingsPath);
                 }
                 catch (Exception migrationSaveException)
                 {
-                    // 値はメモリ上で移行済みなので起動は継続し、次回の通常保存で再試行する。
                     Debug.WriteLine($"右クリックメニュー設定の移行保存に失敗しました: {migrationSaveException.Message}");
                 }
             }
@@ -728,8 +694,6 @@ public class Settings
 
     private static string? QuarantineByCopyAndDelete(string settingsPath, string backupPath, string originalMessage)
     {
-        // Delete で内容を失う前に、コピーでの退避を試みる（Move はロック中でも読み取りは
-        // できる場合がある: OneDrive 同期中・ウイルス対策の検査中など）。失敗しても続行する。
         var copiedToBackup = false;
         try
         {
@@ -753,8 +717,6 @@ public class Settings
         }
         try
         {
-            // 最終フォールバックの空 JSON 上書きも atomic 書込で部分破損を防ぐ。
-            // RTK レビュー #B1-008 対応。
             WriteAtomically(settingsPath, "{}");
             return copiedToBackup
                 ? $"破損ファイルは {backupPath} にコピーで退避し、元ファイルを空 JSON で上書きしました"
@@ -763,8 +725,6 @@ public class Settings
         catch (Exception writeEx)
         {
             Debug.WriteLine($"破損 settings.json の空 JSON 上書きに失敗: {writeEx.Message}");
-            // RTK レビュー #F-012 対応: 3 段フォールバック全失敗ケースで、Logger も
-            // 未初期化な可能性が高いため、emergency.log に直接書く最終フォールバック。
             Logger.WriteEmergencyLog(
                 $"settings.json の退避・削除・空 JSON 上書きが全て失敗。次回起動時も同じエラーが再発します。元エラー: {originalMessage}",
                 writeEx);
@@ -845,22 +805,20 @@ public class Settings
     /// </remarks>
     internal void SanitizeAfterLoad()
     {
-        // UpdateChannel の allow-list 化: 未知の値を渡されても Velopack に無効な channel を渡さない。
-        // case-insensitive で受理しつつ、下流（Velopack CLI 引数や URL パス）が
-        // case-sensitive 比較を行う可能性があるため canonical な小文字に正規化する。
-        // SupportedThemes / SupportedCompressionFormats と同じ Array.Find パターンに統一。
+        Locale = Array.Find(App.SupportedLocales,
+                     l => string.Equals(l, Locale, StringComparison.OrdinalIgnoreCase))
+                 ?? "";
+
+        if (!Enum.IsDefined(DirectoryStructureMode))
+            DirectoryStructureMode = DirectoryStructureMode.IncludeRoot;
+
         UpdateChannel = Array.Find(SupportedUpdateChannels,
                             c => string.Equals(c, UpdateChannel, StringComparison.OrdinalIgnoreCase))
                         ?? "release";
 
-        // Theme の allow-list 化 + canonical ケース正規化。
-        // App.axaml.cs の GetThemeVariant は "Light"/"Dark"/"System" の固定文字列で switch するため、
-        // "DARK" 等の入力が下流でサイレントにフォールバックしないよう SupportedThemes 側のケースに揃える。
         Theme = Array.Find(SupportedThemes, t => string.Equals(t, Theme, StringComparison.OrdinalIgnoreCase))
                 ?? "System";
 
-        // CompressionFormat も同様に canonical ケース正規化。
-        // LHA は LZH の一般的な別名として受理し、作成形式は canonical な LZH に統一する。
         CompressionFormat = string.Equals(CompressionFormat, "LHA", StringComparison.OrdinalIgnoreCase)
             ? "LZH"
             : Array.Find(SupportedCompressionFormats, f => string.Equals(f, CompressionFormat, StringComparison.OrdinalIgnoreCase))
@@ -869,87 +827,49 @@ public class Settings
         FileIconVariant = NormalizeFileIconVariant(FileIconVariant);
         AppIconVariant = NormalizeAppIconVariant(AppIconVariant);
 
-        // 圧縮元内で探す除外ルールファイル名は単純ファイル名だけを許可する。
-        // settings.json の手書き編集・破損でパスやワイルドカードが入った場合は、既存動作と
-        // 互換な既定候補 `.gitignore` へ戻す。
         if (!TryNormalizeSourceIgnoreFileNames(SourceIgnoreFileNames, out var sourceIgnoreFileNames))
             sourceIgnoreFileNames = CreateDefaultSourceIgnoreFileNames();
         SourceIgnoreFileNames = sourceIgnoreFileNames;
 
-        // IgnoreUpdateTag は VelopackUpdateDialog の VersionIgnored イベント経由でユーザーが
-        // 「このバージョンをスキップ」を押した GitHub Release タグ名が保存される。
-        // settings.json 直接編集や JSON null (System.Text.Json が non-nullable string に null を代入する経路)、
-        // 攻撃者によるタグ名巨大化への自衛として、null → "" 正規化 + 長さ・制御文字 allow-list を適用する。
-        // Velopack のタグ正規化（"v" prefix と空白の自動正規化）と整合するよう、Trim のみ追加で 'v' prefix は触らない。
         IgnoreUpdateTag ??= "";
         if (IgnoreUpdateTag.Length > 0)
         {
-            // 長さ 256 文字超 or 制御文字（\0〜\x1F）を含むタグは異常値として破棄
             if (IgnoreUpdateTag.Length > 256 || IgnoreUpdateTag.AsSpan().IndexOfAnyInRange('\0', '\x1F') >= 0)
                 IgnoreUpdateTag = "";
             else
                 IgnoreUpdateTag = IgnoreUpdateTag.Trim();
         }
 
-        // 出力先ディレクトリのパス妥当性チェック（存在確認 + 保護ディレクトリ除外）
-        // 不正値はデスクトップにフォールバック
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
         if (!IsUsableOutputDirectory(ExtractionOutputDirectory))
             ExtractionOutputDirectory = desktop;
         if (!IsUsableOutputDirectory(CompressionOutputDirectory))
             CompressionOutputDirectory = desktop;
 
-        // ログ容量・保持日数の Clamp（settings.json 改竄による異常値で TB 級ログ生成や
-        // 未来日付化による全削除を防ぐ防御。1 MB〜200 MB、0〜365 日 に制限）。
-        // RTK レビュー #F-005 対応。
         LogMaxSizeMB = Math.Clamp(LogMaxSizeMB, 1, 200);
         LogRetentionDays = Math.Clamp(LogRetentionDays, 0, 365);
 
-        // 圧縮レベルの allow-list 化。有効値は {0,1,3,5,7,9}（UI 提示値）のみだが、
-        // ZipCompressionLevel/SevenZipCompressionLevel はプレーンな int なので settings.json
-        // 改竄/旧ビルド/手書きで範囲外値 (999 / -1 / 2 等) が入りうる。VM 経路は
-        // OnZipCompressionLevelChanged の自己修復で矯正されるが、VM を通さない CLI/シェル
-        // 関連付け圧縮経路 (App.ProcessCompression → ArchiveCompressor) には防御が無く、
-        // ArchiveCompressor の (CompressionLevel)int 直キャストで未定義 enum 値が native
-        // 7z.dll に渡り不透明な圧縮エラーになる。Log 容量 Clamp と同じ load 時防御として、
-        // 最近傍の有効値にスナップする。
         ZipCompressionLevel = SnapToValidCompressionLevel(ZipCompressionLevel);
         SevenZipCompressionLevel = SnapToValidCompressionLevel(SevenZipCompressionLevel);
         LzhCompressionMethod = NormalizeLzhCompressionMethod(LzhCompressionMethod);
 
-        // PasswordMode の allow-list 化（未知値は PromptEachTime に矯正）。
         PasswordMode = Array.Find(SupportedPasswordModes,
                           m => string.Equals(m, PasswordMode, StringComparison.OrdinalIgnoreCase))
                       ?? "PromptEachTime";
 
-        // EncryptedCompressionPassword の長さ Clamp（異常巨大化を防御）。
-        // DPAPI ciphertext は通常 256〜512 bytes 程度。1024 chars 上限 plaintext + DPAPI metadata でも 2KB に収まる。
-        // 4096 を超えるサイズは明らかに改竄や破損。null 化して UI 側で再設定を要求する。
         if (EncryptedCompressionPassword is { Length: > 4096 })
         {
             try { Logger.Log($"EncryptedCompressionPassword が異常な長さ ({EncryptedCompressionPassword.Length} bytes) のため破棄しました。", LogLevel.Warning); }
-            catch { /* Logger 未初期化のケース */ }
+            catch { }
             EncryptedCompressionPassword = null;
         }
 
-        // 「TAR + 保護 ON」という矛盾状態を矯正する (codex P2 #3384524013)。
-        // TAR はパスワード保護非対応で、この状態が永続層にあるとシェル/CLI 圧縮が
-        // TryResolveCompressionPasswordAsync の fail-loud guard で必ず失敗する。
-        // 通常は ApplySettingsToManager 側の coerce で書き込まれないが、
-        // 旧ビルドが書いた settings.json や手書き編集への防御として load 時にも矯正する。
-        // PasswordMode / EncryptedCompressionPassword は ZIP/7z 用の選好として保持する。
         if (IsPasswordProtectionEnabled
             && CompressionFormat is not ("ZIP" or "7z"))
         {
             IsPasswordProtectionEnabled = false;
         }
 
-        // 「Remember + ciphertext なし」は中間状態として保持する。
-        // ユーザが「保存して再利用」を選んだ直後にアプリを閉じた場合や、
-        // ChangeSavedPassword から削除した直後でモード自体は Remember のままにしたい
-        // という意図をくむ。TryResolveCompressionPasswordAsync 側で null ciphertext を
-        // 「初回プロンプト → 保存」として正しく扱うため、ここで PromptEachTime に
-        // 巻き戻すと Remember 選好が失われる (CodeRabbit/codex #3381313190)。
     }
 
     /// <summary>
@@ -979,11 +899,6 @@ public class Settings
     /// </summary>
     internal static int SnapToValidCompressionLevel(int level)
     {
-        // (long) キャストして距離計算する: level が int.MinValue のとき
-        // `level - 0` の int 結果は int.MinValue で、Math.Abs(int.MinValue) は
-        // OverflowException を投げる。改竄された settings.json を Load() の catch
-        // が SanitizeAfterLoad の途中で吐き出して、せっかくの load 時防御が
-        // バイパスされて (CompressionLevel)int.MinValue が native 7z.dll に届いてしまう。
         var nearest = ValidCompressionLevels[0];
         var bestDistance = Math.Abs((long)level - nearest);
         foreach (var valid in ValidCompressionLevels)
@@ -1003,22 +918,8 @@ public class Settings
         if (string.IsNullOrWhiteSpace(path)) return false;
         try
         {
-            // 構文妥当性チェック: 不正文字や malformed なパスは Path.GetFullPath が例外を投げる。
-            // 注意: ここで Directory.Exists は呼ばない。
-            //   ユーザーが NAS / USB / リムーバブルメディアを出力先に設定しているケースで、
-            //   起動時にドライブが未接続だと Directory.Exists が false を返し、SanitizeAfterLoad が
-            //   サイレントに Desktop へ書き換える経路があった。その後 AutoSave 経由で settings.json も
-            //   更新されると、ドライブを再接続しても元の設定が失われる「永続化破壊」を引き起こす。
-            //   実際にディスクに書き込む段階（ArchiveExtractor / ArchiveCompressor）で
-            //   Directory.CreateDirectory + 失敗時のフォールバック UI を出す経路があるため、
-            //   起動時の sanitize では構文と保護判定のみに限定する。
             _ = Path.GetFullPath(path);
 
-            // 注意: IsProtectedDirectory ではなく IsSystemCriticalDirectory を使う。
-            // 前者は Desktop / Documents / Downloads などの一般的な出力先までブロックし、
-            // ユーザーが選択した出力先設定を起動毎に Desktop へ書き換えてしまう
-            // （出力先設定の永続化破壊）。実害が確実な OS 構造（Windows / Program Files /
-            // System32 / ドライブルート / プロファイル根）のみを拒否する。
             if (PathValidator.IsSystemCriticalDirectory(path)) return false;
         }
         catch { return false; }
@@ -1083,9 +984,6 @@ public class Settings
             return false;
         }
 
-        // Windows の予約デバイス名は拡張子の有無にかかわらず無効になる。
-        // Path.GetFileNameWithoutExtension("CON.rules.txt") は "CON.rules" となるため、
-        // 最初のピリオドより前を照合する（先頭がピリオドの通常の dotfile は許可）。
         var firstDot = name.IndexOf('.');
         var deviceStem = firstDot >= 0 ? name[..firstDot] : name;
         return deviceStem.Length == 0 || !ReservedSourceIgnoreFileNames.Contains(deviceStem);
@@ -1113,7 +1011,6 @@ public class Settings
         }
         catch (Exception ex)
         {
-            // 利用者向けの接頭辞（Error.SaveSettingsFailed）は表示する側が1回だけ付ける。ここでは原因だけを運ぶ。
             throw new InvalidOperationException(ex.Message, ex);
         }
     }
@@ -1171,14 +1068,11 @@ public class Settings
             if (TryGetString(root, nameof(AppIconVariant), out var aiv)) { s.AppIconVariant = aiv!; recoveredCount++; }
             if (TryGetString(root, nameof(ExtractionOutputDirectory), out var eod)) { s.ExtractionOutputDirectory = eod!; recoveredCount++; }
             if (TryGetString(root, nameof(CompressionOutputDirectory), out var cod)) { s.CompressionOutputDirectory = cod!; recoveredCount++; }
-            // UpdateBaseUrl は [JsonIgnore] ハードコード固定のため回収不要
             if (TryGetString(root, nameof(UpdateChannel), out var uc)) { s.UpdateChannel = uc!; recoveredCount++; }
             if (TryGetString(root, nameof(IgnoreUpdateTag), out var iut)) { s.IgnoreUpdateTag = iut!; recoveredCount++; }
             if (TryGetBool(root, nameof(Check4UpdatesOnStartup), out var c4uos)) { s.Check4UpdatesOnStartup = c4uos; recoveredCount++; }
             if (TryGetBool(root, nameof(AddExtractToContextMenu), out var aetcm)) { s.AddExtractToContextMenu = aetcm; recoveredCount++; }
             if (TryGetBool(root, nameof(AddCompressToContextMenu), out var actcm)) { s.AddCompressToContextMenu = actcm; recoveredCount++; }
-            // 旧キーは MigrateLegacyContextMenuSettings が新2設定へ移す。回収件数には含め、
-            // 他プロパティの型不整合があっても旧ユーザーの ON/OFF を失わないようにする。
             if (TryGetBool(root, "AddToContextMenu", out _)) { recoveredCount++; }
 
             if (TryGetBool(root, nameof(ExtractionOutputToSameDirectory), out var eotsd)) { s.ExtractionOutputToSameDirectory = eotsd; recoveredCount++; }
@@ -1210,9 +1104,6 @@ public class Settings
                 recoveredCount++;
             }
 
-            // パスワード保護関連の救出（v1.0.181+）。
-            // 他プロパティの型不整合で stage-2 に落ちても DPAPI ciphertext が消えないよう、
-            // ここで明示的に拾い上げる（critique security blocker #1 対応）。
             if (TryGetBool(root, nameof(IsPasswordProtectionEnabled), out var ipe)) { s.IsPasswordProtectionEnabled = ipe; recoveredCount++; }
             if (TryGetString(root, nameof(PasswordMode), out var pmStr)) { s.PasswordMode = pmStr!; recoveredCount++; }
             if (root.TryGetProperty(nameof(EncryptedCompressionPassword), out var ecpEl) && ecpEl.ValueKind == JsonValueKind.String)
@@ -1222,14 +1113,10 @@ public class Settings
                     s.EncryptedCompressionPassword = ecpEl.GetBytesFromBase64();
                     recoveredCount++;
                 }
-                catch (FormatException) { /* Base64 破損 → null のまま（UI 側で再設定要求） */ }
-                catch (InvalidOperationException) { /* ValueKind 不一致（理論上ここには来ない） */ }
+                catch (FormatException) { }
+                catch (InvalidOperationException) { }
             }
 
-            // レガシー ExcludedFilePatterns 配列があれば .lhaignore 移行用にキャッシュする。
-            // - 真の空配列 `[]`: ユーザーの「意図的に除外なし」を尊重して空のまま保持する
-            // - 全要素が型不正（例: `[123, true]`）で文字列を 1 件も回収できなかった: 破損とみなし、
-            //   デフォルトパターン（CreateDefaultContent）に温存させる
             if (root.TryGetProperty("ExcludedFilePatterns", out var efpEl) && efpEl.ValueKind == JsonValueKind.Array)
             {
                 try
@@ -1242,15 +1129,13 @@ public class Settings
                         if (item.ValueKind == JsonValueKind.String)
                             list.Add(item.GetString()!);
                     }
-                    // 「要素はあったが 1 件も文字列が無かった」ケースは破損扱いで未回収にする。
-                    // 真の空配列 (hadElements=false) は意図的設定として保持する。
                     if (!hadElements || list.Count > 0)
                     {
                         s._legacyExcludedFilePatterns = list;
                         recoveredCount++;
                     }
                 }
-                catch { /* 配列回収失敗 → デフォルト維持 */ }
+                catch { }
             }
 
             Debug.WriteLine($"JsonDocument による個別プロパティ回収: {recoveredCount} 件");

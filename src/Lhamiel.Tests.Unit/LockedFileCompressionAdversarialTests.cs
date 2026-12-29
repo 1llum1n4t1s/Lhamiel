@@ -40,20 +40,18 @@ public class LockedFileCompressionAdversarialTests
         var snapshot = SnapshotLhamielTempDirs();
         using var temp = TestDirectory.Create("LockedFileAdversarialTest");
         var content = new byte[1024 * 1024];
-        new Random(42).NextBytes(content);  // シード固定で再現可能
+        new Random(42).NextBytes(content);
         var srcFile = Path.Combine(temp.Path, "large_locked.bin");
         File.WriteAllBytes(srcFile, content);
         var archivePath = Path.Combine(temp.Path, "out.zip");
         var extractDir = Path.Combine(temp.Path, "extracted");
-        Directory.CreateDirectory(extractDir);
 
-        // ファイルを排他ロック中に圧縮
         await using (var lockStream = new FileStream(srcFile, FileMode.Open, FileAccess.Write, FileShare.Read))
         {
             await CompressAsync([srcFile], archivePath, TestContext.Current.CancellationToken);
         }
 
-        await ArchiveExtractor.ExtractArchive(archivePath, extractDir, null, null, false, TestContext.Current.CancellationToken);
+        await ArchiveExtractor.ExtractArchive(archivePath, extractDir, null, null, TestContext.Current.CancellationToken);
         var extractedFile = Assert.Single(Directory.GetFiles(extractDir, "*.bin", SearchOption.AllDirectories));
         Assert.Equal(content, File.ReadAllBytes(extractedFile));
         AssertNoNewLhamielTempDirs(snapshot);
@@ -70,15 +68,13 @@ public class LockedFileCompressionAdversarialTests
         var archivePath = Path.Combine(temp.Path, "out.zip");
         using var writeCts = new CancellationTokenSource();
         using var fileOpenedSignal = new SemaphoreSlim(0, 1);
-#pragma warning disable xUnit1051 // writeTask は writeCts で独立管理するため TestContext.CT は不使用
+#pragma warning disable xUnit1051
         var writeTask = Task.Run(async () =>
         {
             try
             {
-                // FileShare.ReadWrite: 他プロセスの読み書きを許可しつつファイルを占有（NLog の典型的なパターン）。
-                // ただし 7z.dll の FileShare.Read オープンとは非互換なため、ロック検出の対象になる。
                 await using var fs = new FileStream(srcFile, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
-                fileOpenedSignal.Release(); // ファイルが開かれたことを通知
+                fileOpenedSignal.Release();
                 while (!writeCts.Token.IsCancellationRequested)
                 {
                     fs.Seek(0, SeekOrigin.End);
@@ -92,14 +88,12 @@ public class LockedFileCompressionAdversarialTests
 #pragma warning restore xUnit1051
         try
         {
-            // write タスクがファイルを開くまで待機してから圧縮（競合を防ぐ）
             await fileOpenedSignal.WaitAsync(TestContext.Current.CancellationToken);
 
             await CompressAsync([srcFile], archivePath, TestContext.Current.CancellationToken);
         }
         finally
         {
-            // 書き込みスレッドを止めてファイルハンドルを解放してから後始末（TestDirectory の削除を成功させる）。
             writeCts.Cancel();
             await writeTask;
         }
@@ -119,7 +113,7 @@ public class LockedFileCompressionAdversarialTests
         var archivePath = Path.Combine(temp.Path, "out.zip");
         await using var lockStream = new FileStream(srcFile, FileMode.Open, FileAccess.Write, FileShare.Read);
         using var cts = new CancellationTokenSource();
-        cts.Cancel();  // 事前キャンセル
+        cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => CompressAsync([srcFile], archivePath, cts.Token));

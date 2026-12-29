@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
 namespace Lhamiel.Util;
 
@@ -123,7 +124,6 @@ public class FileAssociation
             shellKey?.SetValue("", command);
             Logger.Log($"[関連付け設定] シェルコマンド: {command}", LogLevel.Debug);
 
-            // 選択中のファイル関連付けアイコンを設定（利用不可なら既存バリアント → app.ico の順でフォールバック）
             var fileIconToUse = ResolveFileIconPath(fileIconVariant);
             if (File.Exists(fileIconToUse))
             {
@@ -161,13 +161,6 @@ public class FileAssociation
             Logger.Log($"[関連付け解除] 開始: {extension}", LogLevel.Debug);
             DisassociateFileType(Registry.CurrentUser, ClassesRootPath, extension);
 
-            // 共有 OpenWith キー `Software\Classes\Applications\<exe>` はここでは削除しない (#9)。
-            // このキーは拡張子に依存せず exe 名だけでキーされ、Windows シェルの「プログラムから開く」が
-            // 全ファイル種に対して使う共有登録（ユーザーが手動で『プログラムから開く > Lhamiel』した
-            // 履歴）であり、AssociateFileType も作成しない。1 拡張子の解除ごとに無条件削除すると、
-            // 他の関連付け済み拡張子やシェルレベルの「Lhamiel で開く」まで巻き添えに消してしまう。
-            // 個別拡張子の解除では per-extension キー (上の userKeyPath / appKeyPath) のみを削除する。
-
             Logger.Log($"[関連付け解除] 完了: {extension}", LogLevel.Debug);
             return true;
         }
@@ -188,8 +181,14 @@ public class FileAssociation
         try
         {
             Logger.Log("[関連付け一括解除] 開始", LogLevel.Debug);
-            DisassociateFileTypes(Registry.CurrentUser, ClassesRootPath, SupportedTypes);
-            NotifyExplorer();
+            try
+            {
+                DisassociateFileTypes(Registry.CurrentUser, ClassesRootPath, SupportedTypes);
+            }
+            finally
+            {
+                NotifyExplorer();
+            }
             Logger.Log("[関連付け一括解除] 完了", LogLevel.Debug);
             return true;
         }
@@ -205,8 +204,30 @@ public class FileAssociation
         string classesRootPath,
         IEnumerable<string> extensions)
     {
-        foreach (var extension in extensions)
-            DisassociateFileType(root, classesRootPath, extension);
+        RunAllSteps(extensions.Select<string, Action>(
+            extension => () => DisassociateFileType(root, classesRootPath, extension)));
+    }
+
+    /// <summary>解除処理は1件の失敗で残りをやめず、すべて試した後に失敗（複数なら <see cref="AggregateException"/>）を投げる。</summary>
+    internal static void RunAllSteps(IEnumerable<Action> steps)
+    {
+        List<Exception> failures = [];
+        foreach (var step in steps)
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception ex)
+            {
+                failures.Add(ex);
+            }
+        }
+
+        if (failures.Count == 1)
+            ExceptionDispatchInfo.Throw(failures[0]);
+        if (failures.Count > 1)
+            throw new AggregateException(failures);
     }
 
     internal static void DisassociateFileType(
@@ -220,18 +241,17 @@ public class FileAssociation
         var appId = $"Lhamiel{extension}";
         var extensionKeyPath = $@"{classesRootPath}\{extension}";
 
-        // 拡張子キーは他アプリも共有するため、Lhamiel が現在所有する既定値だけを外す。
-        // 別アプリへ変更済みなら、その関連付けと OpenWith 情報をそのまま維持する。
-        using (var extensionKey = root.OpenSubKey(extensionKeyPath, writable: true))
-        {
-            if (extensionKey is not null &&
-                string.Equals(extensionKey.GetValue("") as string, appId, StringComparison.OrdinalIgnoreCase))
-                extensionKey.DeleteValue("", throwOnMissingValue: false);
-        }
-
-        // ProgID は Lhamiel 固有なので、子キーを含めて安全に削除できる。
-        var appKeyPath = $@"{classesRootPath}\{appId}";
-        root.DeleteSubKeyTree(appKeyPath, throwOnMissingSubKey: false);
+        RunAllSteps(
+        [
+            () =>
+            {
+                using var extensionKey = root.OpenSubKey(extensionKeyPath, writable: true);
+                if (extensionKey is not null &&
+                    string.Equals(extensionKey.GetValue("") as string, appId, StringComparison.OrdinalIgnoreCase))
+                    extensionKey.DeleteValue("", throwOnMissingValue: false);
+            },
+            () => root.DeleteSubKeyTree($@"{classesRootPath}\{appId}", throwOnMissingSubKey: false),
+        ]);
     }
 
     /// <summary>

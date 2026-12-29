@@ -82,8 +82,6 @@ public partial class PasswordDialog : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        // タイトルバー・Alt+F4・外部キャンセルでも入力欄を消去する。
-        // OK の結果は呼び出し側が取得して ClearPassword するまで維持する。
         ClearPasswordInputs();
         base.OnClosed(e);
     }
@@ -102,20 +100,15 @@ public partial class PasswordDialog : Window
         Mode = mode;
         InitializeComponent();
 
-        // モードに応じて要素の表示切替（locale 動的切替は短寿命モーダルなので追従不要）。
         var isCompressNew = Mode == PasswordDialogMode.CompressNew;
         ExtractMessage.IsVisible = !isCompressNew;
         CompressNewMessage.IsVisible = isCompressNew;
         ConfirmBox.IsVisible = isCompressNew;
 
-        // ウィンドウタイトルもモードで切り替え。DynamicResource を XAML で動的差し替えするより
-        // App.Text() の現在値を 1 回読むほうが簡素（短寿命モーダルで locale 切替に追従不要のため）。
-        // App.Text() は "Text." prefix を自動付加するので、引数からは prefix を抜く (CodeRabbit #3381138460)。
         Title = App.Text(isCompressNew ? "Password.SetTitle" : "Password.Title");
 
         DataContext = this;
 
-        // アクリル代替背景 → 共通枠 → アイコンの順で初期化する（順序は DialogChrome.InitializeDialog が固定）。
         DialogChrome.InitializeDialog(this);
 
         Opened += (_, _) => PasswordBox.Focus();
@@ -127,7 +120,6 @@ public partial class PasswordDialog : Window
 
         if (Mode == PasswordDialogMode.CompressNew)
         {
-            // 空入力拒否（CompressNew モードのみ。Extract はライブラリ仕様により空文字列も valid な「パスワードなし」入力）。
             if (string.IsNullOrEmpty(pwd))
             {
                 ShowSingleWarning(EmptyWarning);
@@ -135,7 +127,6 @@ public partial class PasswordDialog : Window
                 return;
             }
 
-            // 最小文字数 (理由は MinCompressPasswordLength の doc コメント参照)。
             if (pwd.Length < MinCompressPasswordLength)
             {
                 ShowSingleWarning(TooShortWarning);
@@ -143,7 +134,6 @@ public partial class PasswordDialog : Window
                 return;
             }
 
-            // 一致確認。primary は保持して confirm 側だけクリア（ユーザーの再入力負担を減らす）。
             var confirm = ConfirmBox.Text ?? string.Empty;
             if (!string.Equals(pwd, confirm, System.StringComparison.Ordinal))
             {
@@ -155,7 +145,6 @@ public partial class PasswordDialog : Window
         }
 
         Password = pwd;
-        // 入力欄の内部参照を切り、ダイアログ閉じた後にコントロール側に平文が残り続けるのを防ぐ。
         ClearPasswordInputs();
         Close(true);
     }
@@ -178,7 +167,6 @@ public partial class PasswordDialog : Window
     {
         if (e.Key == Key.Enter)
         {
-            // CompressNew では Enter で ConfirmBox にフォーカスを移し、ConfirmBox の Enter で submit する。
             if (Mode == PasswordDialogMode.CompressNew && ConfirmBox.IsVisible)
             {
                 ConfirmBox.Focus();
@@ -198,8 +186,6 @@ public partial class PasswordDialog : Window
             e.Handled = true;
         }
     }
-
-    // ── Static helpers ──
 
     /// <summary>
     /// バックグラウンドスレッドからパスワード入力ダイアログを表示する（Extract モード）。
@@ -232,16 +218,10 @@ public partial class PasswordDialog : Window
     {
         return await Dispatcher.UIThread.InvokeAsync(async () =>
         {
-            // 早期キャンセル: ShowDialog 開始前に既に CT がキャンセル済みの場合、
-            // Register コールバックが「dialog.IsVisible = false（まだ表示前）」のため Close をスキップ
-            // → ShowDialog でダイアログが表示 → 永続的に閉じられず UI フリーズ、
-            // という Race パスを塞ぐため、最初に IsCancellationRequested を見て即抜ける。
             if (cancellationToken.IsCancellationRequested) return null;
 
             var dialog = new PasswordDialog(archiveName, isRetry, mode);
 
-            // 展開キャンセル（DiskSpaceChecker / ユーザー Stop / タイムアウト等）が発生した場合に
-            // パスワード入力ダイアログが画面に残り続けないよう、CT 発火で UI スレッドへ Post して Close する。
             using var ctReg = cancellationToken.Register(() =>
             {
                 Dispatcher.UIThread.Post(() =>
@@ -250,10 +230,6 @@ public partial class PasswordDialog : Window
                 });
             });
 
-            // Register 直後にもう一度確認: Register が同期コールバックを発火する仕様により、
-            // 上の Register 中に CT が発火した場合の Close Post は走るが、
-            // dialog がまだ表示前なら IsVisible=false で空振りする。
-            // ShowDialog を呼ぶ前にここで再度ガード。
             if (cancellationToken.IsCancellationRequested) return null;
 
             bool ok;
@@ -269,11 +245,7 @@ public partial class PasswordDialog : Window
                 ok = await tcs.Task;
             }
             if (!ok) return null;
-            // パスワード関連のログは Debug レベルに固定し、リリースビルドでは
-            // アーカイブ名・再試行回数・モード・試行タイミングのいずれもログファイルに残さない。
             Logger.Log($"パスワード入力ダイアログ完了: mode={mode} retry={isRetry}", LogLevel.Debug);
-            // ダイアログオブジェクトが GC されるまでパスワード参照を保持し続けないよう、
-            // 取得直後に dialog 側参照をクリアする（呼び出し側の戻り値文字列とは別参照）。
             var result = dialog.Password;
             dialog.ClearPassword();
             return result;

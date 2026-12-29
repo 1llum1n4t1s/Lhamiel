@@ -1,9 +1,5 @@
 name: テスト
 
-# 回帰テスト（locked restore + Release テスト + カバレッジ）。呼び出し元:
-# - dotnet-build.yml: main への push と PR
-# - release.yml: 署名・R2 配信より前に必ず通し、失敗したら配信しない
-# concurrency は呼び出し側の group と衝突して待ち合わせになるため、ここには置かない。
 on:
   workflow_call:
 
@@ -47,11 +43,7 @@ jobs:
         # actions/setup-dotnet@v6.1.0
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          # ビルドに使う SDK はリポジトリ直下の global.json で固定し、ローカルと CI の暗黙 ILCompiler 版を揃える。
           global-json-file: global.json
-
-      # 7z.dll は 1llum1n4t1s.Sevenzip NuGet パッケージに同梱済み。
-      # dotnet test が実行時に NuGet キャッシュから解決する。
 
       - name: NuGet パッケージキャッシュを復元
         id: nuget-cache
@@ -64,9 +56,6 @@ jobs:
             ${{ runner.os }}-nuget-test-${{ github.job }}-
             ${{ runner.os }}-nuget-
 
-      # 追跡対象 packages.lock.json は Kagayoi.Support をパッケージ参照する構成の正本。
-      # CI は兄弟リポジトリを持たないが、ローカルと同じ復元グラフを明示して lockfile との不一致を失敗にする。
-      # RID 付き publish（build.yml）は ARM64 で lock の RID セクションを書き換えるため locked-mode を掛けない。
       - name: 依存関係を復元（lockfile 固定）
         run: dotnet restore Lhamiel.slnx -p:KagayoiSupportClientUsePackage=true --locked-mode
 

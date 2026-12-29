@@ -8,7 +8,6 @@ using Avalonia.VisualTree;
 using Lhamiel;
 using Lhamiel.Util;
 
-// 失敗条件: ディレクトリリンクを置換する、リンク先が変わる、説明せず成功0で終了する、ダイアログが残る。
 internal static class Probe
 {
     [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "AppDataDirectory")]

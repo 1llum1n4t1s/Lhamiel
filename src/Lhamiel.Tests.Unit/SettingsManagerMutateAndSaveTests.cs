@@ -98,25 +98,20 @@ public class SettingsManagerMutateAndSaveTests
         finally
         {
             try { manager.MutateAndSave(s => s.IgnoreUpdateTag = originalTag); }
-            catch (Exception) { /* 元へ戻せなくても隔離フォルダーごと終了時に片付く */ }
+            catch (Exception) { }
         }
     }
 
-    /// <summary>100 並列スレッドが MutateAndSave を呼んでも、全員が例外なく完走する。</summary>
+    /// <summary>
+    /// 100 並列スレッドが MutateAndSave を呼んでも全員が例外なく完走し、保存の瞬間のタグが各呼び出しの書いた値と
+    /// 1 対 1 で一致する（変更と保存の間に他の変更が割り込まない＝更新の取りこぼしがない）。
+    /// </summary>
     [Fact(Timeout = 30000)]
-    public async Task ConcurrentMutateAndSave_AllCallsComplete()
+    public async Task ConcurrentMutateAndSave_AllCallsCompleteAndEachSaveSeesItsOwnMutation()
     {
         var run = await RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal((0, Threads), (run.Failures.Count, run.Written.Count));
-    }
-
-    /// <summary>保存の瞬間のタグが、各呼び出しの書いた値と 1 対 1 で一致する（変更と保存の間に他の変更が割り込まない＝更新の取りこぼしがない）。</summary>
-    [Fact(Timeout = 30000)]
-    public async Task ConcurrentMutateAndSave_EachSaveSeesItsOwnMutation()
-    {
-        var run = await RunAsync(TestContext.Current.CancellationToken);
-
         Assert.Equal(run.Written.Order(), run.Save.TagsAtSave.Order());
     }
 }

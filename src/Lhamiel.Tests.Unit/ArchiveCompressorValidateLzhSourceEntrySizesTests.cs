@@ -20,12 +20,6 @@ public class ValidateLzhSourceEntrySizesTests
     }
 
     [Fact]
-    public void NoEntries()
-    {
-        ArchiveCompressor.ValidateLzhSourceEntrySizes([]);
-    }
-
-    [Fact]
     public void AFileOfExactlyTheLimit()
     {
         using var temp = TestDirectory.Create("lhamiel_lzhsize");

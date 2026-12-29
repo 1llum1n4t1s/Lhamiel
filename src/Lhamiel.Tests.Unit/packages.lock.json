@@ -37,8 +37,8 @@
       },
       "1llum1n4t1s.Sevenzip": {
         "type": "Transitive",
-        "resolved": "1.0.98",
-        "contentHash": "+wttmyieG0ruI9XiB9UfWegzlageFZhAf9ly9QUZUnOIZb9+yeLs/GHc3oN1m6wsJR3wjMekTKUAJ2jfaidIlA=="
+        "resolved": "1.0.99",
+        "contentHash": "jCDXeFc+qHKHM7T8nxSUyLJEHU999cy8rlHf53eHl83silza89gJXYU9tD1FkeqnNuvNOUeXZWBKY8O6ABo1+Q=="
       },
       "Avalonia": {
         "type": "Transitive",
@@ -310,10 +310,10 @@
       },
       "VelopackUpdateDialog.Avalonia": {
         "type": "Transitive",
-        "resolved": "1.0.28",
-        "contentHash": "Gie/nocqTgbZf+18SPEYQg0NOH8yKsWLyiXk4ozZCGzSvP8fn+Goz5DMUtrfUUk1oRLHyIjvU1rvb++H49lVig==",
+        "resolved": "1.0.29",
+        "contentHash": "0vHvBM9fpcTn/j7RF6UbrpsCb5bzxDL9Ie2B2qZjecAvP52mnNP5B5LfS96NyqQDOUmyMxDrEMnl0Ajdj/lO0g==",
         "dependencies": {
-          "Avalonia": "12.2.1",
+          "Avalonia": "12.2.2",
           "CommunityToolkit.Mvvm": "8.4.2",
           "Velopack": "1.2.161"
         }
@@ -375,7 +375,7 @@
       "lhamiel": {
         "type": "Project",
         "dependencies": {
-          "1llum1n4t1s.Sevenzip": "[1.0.98, )",
+          "1llum1n4t1s.Sevenzip": "[1.0.99, )",
           "Avalonia": "[12.2.2, )",
           "Avalonia.Desktop": "[12.2.2, )",
           "Avalonia.Fonts.Inter": "[12.2.2, )",
@@ -385,7 +385,7 @@
           "Kagayoi.UnLhaRe": "[1.0.4, )",
           "SuperLightLogger": "[1.0.24, )",
           "System.Security.Cryptography.ProtectedData": "[11.0.1, )",
-          "VelopackUpdateDialog.Avalonia": "[1.0.28, )"
+          "VelopackUpdateDialog.Avalonia": "[1.0.29, )"
         }
       }
     }

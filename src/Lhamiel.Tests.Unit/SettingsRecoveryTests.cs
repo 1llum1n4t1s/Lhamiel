@@ -16,8 +16,6 @@ public class SettingsRecoveryTests
         => Settings.TryRecoverFromJsonDocument(json)
            ?? throw new InvalidOperationException($"回収できませんでした: {json}");
 
-    // === 回収できない文書（null） ===
-
     [Theory]
     [InlineData("{ not json", TestDisplayName = "broken syntax")]
     [InlineData("", TestDisplayName = "empty text")]
@@ -33,8 +31,6 @@ public class SettingsRecoveryTests
     {
         Assert.Null(Settings.TryRecoverFromJsonDocument(json));
     }
-
-    // === 全プロパティの回収 ===
 
     /// <summary>JsonSerializer が読む全キーが、型どおりに回収される。キーを足したのに回収が漏れると、ここが落ちる。</summary>
     [Fact]
@@ -103,8 +99,6 @@ public class SettingsRecoveryTests
         Assert.Equal(Describe(expected), Describe(Recover(json)));
     }
 
-    // === 型不整合の 1 プロパティだけを飛ばし、残りは回収する ===
-
     /// <summary>どの JSON にも <c>"Locale": "x"</c> を添える（回収できる値が 1 件も無いと文書ごと null になるため）。</summary>
     [Theory]
     [InlineData("""{"Locale":"x","Theme":123}""", "Theme", "System", TestDisplayName = "string property holding a number")]
@@ -134,8 +128,6 @@ public class SettingsRecoveryTests
         Assert.Equal("lh6", recovered.LzhCompressionMethod);
     }
 
-    // === 列挙型（名前は大文字小文字を区別せず、数値は定義済みのものだけ） ===
-
     [Theory]
     [InlineData("""{"DirectoryStructureMode":"flat"}""", DirectoryStructureMode.Flat, TestDisplayName = "name in lower case")]
     [InlineData("""{"DirectoryStructureMode":"ExcludeRoot"}""", DirectoryStructureMode.ExcludeRoot, TestDisplayName = "canonical name")]
@@ -146,16 +138,12 @@ public class SettingsRecoveryTests
         Assert.Equal(expected, Recover(json).DirectoryStructureMode);
     }
 
-    // === 旧キー ===
-
     /// <summary>旧キー AddToContextMenu は MigrateLegacyContextMenuSettings が新2設定へ移す。回収件数に数え、他の不整合があっても ON/OFF を失わない。</summary>
     [Fact]
     public void LegacyContextMenuKey_AloneCountsAsRecovered()
     {
         Assert.NotNull(Settings.TryRecoverFromJsonDocument("""{"AddToContextMenu": true}"""));
     }
-
-    // === 旧 ExcludedFilePatterns（.lhaignore への移行用にキャッシュする） ===
 
     [Fact]
     public void LegacyPatterns_EmptyArray_IsKeptAsIntentionalNoExclusions()

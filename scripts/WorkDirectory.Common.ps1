@@ -1,7 +1,3 @@
-# 作業出力の保存先検査の共通関数。release-local.ps1 と build-shell-integration.ps1 から dot-source する。
-
-# 作業出力は絶対パスの外部ディレクトリに限定し、リンク経由の書込みも拒否する。
-# -RequireUserTemp を付けると、ユーザーの Temp 配下であることも要求する。
 function Resolve-ExternalWorkDirectory {
     param([string]$Path, [string]$RepositoryRoot, [switch]$RequireUserTemp)
     if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.Path]::IsPathFullyQualified($Path)) { throw 'WorkDirectory は絶対パスで指定してください。' }

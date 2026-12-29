@@ -80,7 +80,6 @@ function Start-RouteRequest([string]$Route, [string]$Source, [string]$Name) {
                 [Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) | Out-Null
             }
         }
-        # 保存済み引数へ入力パスを追加する、実際の .lnk のシェル起動経路。
         $launch = [Diagnostics.ProcessStartInfo]::new($shortcutPath)
         $launch.UseShellExecute = $true
         $launch.Arguments = '"' + $Source + '"'
@@ -110,7 +109,6 @@ function Find-Compressor([string]$OutputPath, [Diagnostics.Process]$RequestProce
             return @{ ProcessId = $processId; Process = $process; ProcessPath = $process.Path; LogPath = $candidate.FullName; Identification = 'worker-log' }
         }
     }
-    # v1.1.4 の初回要求は worker を作らず、起動要求自身で圧縮する。
     if ($RequestProcess -and -not $RequestProcess.HasExited -and
         (Read-Log $mainLogPath).Contains("outputPath=$OutputPath")) {
         $process = Get-Process -Id $RequestProcess.Id -ErrorAction SilentlyContinue
@@ -122,7 +120,6 @@ function Find-Compressor([string]$OutputPath, [Diagnostics.Process]$RequestProce
 }
 
 function Save-CompressorEvidence([string]$Name, [hashtable]$Evidence) {
-    # 終了後も実 worker の終了コードを読めるよう、生存中にハンドルを保持する。
     $null = $Evidence.Process.Handle
     $observedProcesses[$Evidence.ProcessId] = $Evidence.Process
     $result.compressors += [ordered]@{
@@ -141,7 +138,6 @@ function Wait-Until([scriptblock]$Condition, [string]$Failure) {
 }
 
 function Test-CompressionCompleted([string]$LogPath, [string]$OutputPath) {
-    # 圧縮内部の完了ログは private staging を指すため、最終出力への公開完了で判定する。
     return [regex]::IsMatch((Read-Log $LogPath), ('(?m)圧縮処理が完了: [^\r\n]* -> ' + [regex]::Escape($OutputPath) + '\r?$'))
 }
 
@@ -202,7 +198,6 @@ try {
     if ($notification.ExitCode -ne 0) { throw '保存状態の通知が異常終了しました。' }
     $result.passwordNotificationAccepted = $true
 
-    # IPC がトークンを消費せず、独立 worker が一度だけ読み込むことも検証する。
     Set-Content (Join-Path $dataDirectory 'selection-a.txt') 'Selection A 日本語' -Encoding utf8
     Set-Content (Join-Path $dataDirectory 'selection-b.txt') 'Selection B' -Encoding utf8
     $token = [Guid]::NewGuid().ToString('N')
@@ -251,6 +246,5 @@ finally {
     if ($firstEvidence) { Copy-Item $firstEvidence.LogPath (Join-Path $ArtifactDirectory 'first-compressor.log') }
     if ($secondEvidence) { Copy-Item $secondEvidence.LogPath (Join-Path $ArtifactDirectory 'worker.log') }
     if ($mainLogPath) { (Read-Log $mainLogPath) -split "`n" | Where-Object { $_ -match [Regex]::Escape($dataDirectory) -or $_ -match '別プロセスで圧縮' } | Set-Content (Join-Path $ArtifactDirectory 'main.log') }
-    # 失敗時のプロセスと入力は再現用に保持し、清掃は呼び出し側が行う。
 }
 Write-Output "PASS: $ArtifactDirectory\result.json"

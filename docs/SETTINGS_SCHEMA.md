@@ -57,7 +57,7 @@
 | プロパティ | 型 | デフォルト | 説明 |
 |-----------|------|----------|------|
 | `Theme` | string | `"System"` | テーマ。`"System"`, `"Dark"`, `"Light"` |
-| `Locale` | string | `""` | ロケール。空文字はシステム自動検出。例: `"ja_JP"`, `"en_US"` |
+| `Locale` | string | `""` | ロケール。空文字はシステム自動検出。例: `"ja_JP"`, `"en_US"`。対応していない値は読み込み時に空文字へ戻す |
 
 ### 関連付け設定
 
@@ -86,23 +86,23 @@
 
 | プロパティ | 型 | デフォルト | 説明 |
 |-----------|------|----------|------|
-| `CompressionFormat` | string | `"ZIP"` | 圧縮形式。`"ZIP"`, `"7z"`, `"TAR"` |
+| `CompressionFormat` | string | `"ZIP"` | 圧縮形式。`"ZIP"`, `"7z"`, `"TAR"`, `"LZH"`。大文字・小文字は読み込み時に正規化し、`"LHA"` は `"LZH"` へ正規化する。不明な値は `"ZIP"` に戻る |
 | `CompressionOutputDirectory` | string | デスクトップ | 圧縮先ディレクトリ |
 | `CompressionOutputToSameDirectory` | bool | `false` | 元ファイルと同じ場所に作成 |
 | `OpenCompressionOutputFolder` | bool | `true` | 圧縮後にフォルダを開く |
 | `CompressMultipleAsOne` | bool | `true` | 複数ファイルを1つのアーカイブにまとめる |
-| `DirectoryStructureMode` | string | `"IncludeRoot"` | ディレクトリ構造モード（下記参照） |
+| `DirectoryStructureMode` | string | `"IncludeRoot"` | ディレクトリ構造モード（下記参照）。未定義の値は読み込み時に `IncludeRoot` へ戻す |
 | `IncludeHiddenAndSystemEntries` | bool | `true` | 圧縮時に Hidden/System 属性のファイル・フォルダも列挙対象に含める |
-| `ZipCompressionLevel` | int | `5` | ZIP圧縮レベル（0-9） |
-| `SevenZipCompressionLevel` | int | `5` | 7z圧縮レベル（0-9） |
+| `ZipCompressionLevel` | int | `5` | ZIP圧縮レベル。有効値は `0`, `1`, `3`, `5`, `7`, `9`。それ以外は読み込み時に最も近い有効値へ丸める（同距離なら小さい側） |
+| `SevenZipCompressionLevel` | int | `5` | 7z圧縮レベル。有効値と丸め方は `ZipCompressionLevel` と同じ |
 | `LzhCompressionMethod` | string | `"LH5"` | LZH圧縮方式（`LH0`：無圧縮 / `LH5` / `LH6` / `LH7`）。未設定・不正値は `LH5` |
-| `IsPasswordProtectionEnabled` | bool | `false` | パスワード保護を有効化（ZIP=AES-256 / 7z=AES-256、TAR は非対応で UI ガード）。`v1.0.181+` |
+| `IsPasswordProtectionEnabled` | bool | `false` | パスワード保護を有効化（ZIP=AES-256 / 7z=AES-256、TAR と LZH は非対応で UI ガード。非対応の形式で ON になっていれば読み込み時に OFF へ戻す）。`v1.0.181+` |
 | `PasswordMode` | string | `"PromptEachTime"` | パスワード入力モード。`"PromptEachTime"`（ドロップごとに確認）または `"Remember"`（DPAPI で保存）。`v1.0.181+` |
 | `EncryptedCompressionPassword` | byte[]? (Base64) | `null` | DPAPI（CurrentUser scope）で暗号化された圧縮パスワード。`PasswordMode="Remember"` のときのみ書込み。4096 バイト超は破棄。`v1.0.181+` |
 
 > **`EncryptFileNames` は永続化されない**: 7z のヘッダ暗号化（`-mhe=on` 相当）を制御する `EncryptFileNames` は **`[JsonIgnore]` で `settings.json` には保存されない**。`IsPasswordProtectionEnabled` を OFF→ON にする度に既定値 `true` に強制リセットされる仕様（誤って OFF にしたまま放置されるリスクを避けるため）。
 
-> **`EncryptedCompressionPassword` の取り扱い**: DPAPI scope は `CurrentUser`。同じ Windows ユーザー + 同じ PC でのみ復号可能。別 PC への `settings.json` コピーや Windows パスワードリセット後は復号失敗 → UI で「再設定してください」と促す。Settings 側は自動 wipe しない（OneDrive 同期等の一時的失敗でパスワードを失わないため）。`PasswordMode="Remember"` で ciphertext 空の場合は起動時に `"PromptEachTime"` へ自動 degrade される。
+> **`EncryptedCompressionPassword` の取り扱い**: DPAPI scope は `CurrentUser`。同じ Windows ユーザー + 同じ PC でのみ復号可能。別 PC への `settings.json` コピーや Windows パスワードリセット後は復号失敗 → UI で「再設定してください」と促す。Settings 側は自動 wipe しない（OneDrive 同期等の一時的失敗でパスワードを失わないため）。`PasswordMode="Remember"` で ciphertext が空でも `"PromptEachTime"` へは下げず、「保存して再利用」を選んだがまだパスワードがない中間状態として保持する（次の圧縮で入力を求めて保存する）。
 
 > **除外設定には 2 種類ある**: 設定画面で編集する共通ルールは [`%LocalAppData%\Lhamiel\.lhaignore`](#すべての圧縮に共通する除外ルール-lhaignore) に保存され、すべての圧縮に適用される。`RespectNestedGitignore` と `SourceIgnoreFileNames` は、圧縮元フォルダー内のルールファイルをどう探すかを定めるグローバル設定。実際のフォルダー別ルールは各圧縮元に置く。
 
@@ -199,7 +199,7 @@ C:\Users\IMT\dev\
 | `UpdateBaseUrl` | string | `"https://lhamiel.kagayoi.com"` | **設定不可（固定）**。Cloudflare R2 上の `lhamiel-updates` バケットへマップされた中立カスタムドメイン。`[JsonIgnore]` により `settings.json` の読み書き対象外。記述しても反映されない |
 | `UpdateChannel` | string | `"release"` | 更新チャンネル（`"release"` / `"prerelease"`）。case-insensitive で受理し、canonical な小文字（`release` / `prerelease`）に正規化される。未知の値は `release` にサイレントフォールバック |
 | `Check4UpdatesOnStartup` | bool | `true` | メイン画面起動時に Velopack 自動更新チェックを実行するか。`App.Check4Update(manually:false)` UI 経路の ON/OFF を切り替える。「全般」設定タブの「起動時にアップデートを確認」チェックボックスで変更可能 |
-| `IgnoreUpdateTag` | string | `""` | 「このバージョンをスキップ」で記録された Velopack リリースタグ名（例: `"v1.0.166"`）。自動チェックで一致タグの更新は VelopackUpdateDialog で抑止される。手動チェックは無視タグを無視する。`SanitizeAfterLoad` で長さ 256 超 / 制御文字混入時は空文字に正規化される。「バージョン」設定タブの「スキップを取り消す」ボタンでクリア可能 |
+| `IgnoreUpdateTag` | string | `""` | 以前の版の更新画面の「このバージョンをスキップ」で記録された Velopack リリースタグ名（例: `"v1.0.166"`）。自動チェックで一致タグの更新は VelopackUpdateDialog で抑止される。手動チェックは無視タグを無視する。`SanitizeAfterLoad` で長さ 256 超 / 制御文字混入時は空文字に正規化される。「バージョン」設定タブの「スキップを取り消す」ボタンでクリア可能 |
 
 ## DirectoryStructureMode
 
@@ -221,14 +221,21 @@ C:\Users\IMT\dev\
 
 `settings.json` が JSON として解析不能になった場合、Lhamiel は以下の順で処理する：
 
-1. 破損ファイルを `settings.json.corrupt_<YYYYMMDDHHmmss>.bak` に **`File.Move`** で退避（次回起動で同じパースエラーが再発しないようパスから取り除く）
+1. 破損ファイルを `settings.json.corrupt_<yyyyMMddHHmmss_fff>.bak` に **`File.Move`** で退避（次回起動で同じパースエラーが再発しないようパスから取り除く）
 2. Move が失敗した場合（OneDrive 同期中・ウイルス対策ロック中等）は、まず `File.Copy` で同名の退避を試みてから `File.Delete` → 空 JSON `{}` 上書きの順でフォールバック（ログは実際に成功した段に合わせて出し分ける）
 3. デフォルト設定を使用して起動
 4. `Lhamiel_yyyyMMdd.log` に警告ログを出力
 
-また、`ExtractionOutputDirectory` / `CompressionOutputDirectory` が存在しないパスや**システム重大ディレクトリ**（Windows / Program Files / Program Files (x86) / System32 / ドライブルート / プロファイル根 `C:\Users\<user>`）を指している場合は、起動時に自動的にデスクトップへフォールバックする。
+また、`ExtractionOutputDirectory` / `CompressionOutputDirectory` が空、パスとして解釈できない値、または**システム重大ディレクトリ**（Windows / Program Files / Program Files (x86) / System32 / ドライブルート / プロファイル根 `C:\Users\<user>`）を指している場合は、読み込み時にデスクトップへフォールバックする。出力先が存在するかは確かめない（NAS・USB などの未接続ドライブを指定した設定が、起動のたびに消えないようにするため）。
 
 > **🛡️ 設計メモ**: `Desktop` / `Documents` / `Downloads` / `Music` / `Pictures` / `Videos` などの一般的なユーザーコンテンツフォルダは出力先として **正当な選択肢** として扱われ、サニタイズで除去されない（`PathValidator.IsSystemCriticalDirectory` がこれらを除外している）。
+
+## 読めない設定ファイルへの上書き拒否
+
+`settings.json` が存在するのに読めない場合（他プロセスの排他、アクセス拒否など。読み込み状態 `Unreadable`）は破損扱いにせず、ファイルを残したままメモリ上の既定値で起動する。`.lhaignore` の作成・移行もしない。
+
+- 起動時に読めなかったセッションでは、後で読めるようになっても設定を保存しない（既定値で既存の設定と保存済みパスワードを潰さないため）。再起動すると読み直す。
+- 保存の直前にもファイルを読み直し、その時点で読めなければ何も書かずに保存を失敗させる。
 
 ## 関連ファイル
 

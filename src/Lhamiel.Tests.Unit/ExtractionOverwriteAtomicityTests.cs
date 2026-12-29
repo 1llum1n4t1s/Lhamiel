@@ -1,12 +1,10 @@
 using System.Security;
-using System.Text.RegularExpressions;
 using Lhamiel.Util;
 using Xunit;
 namespace Lhamiel.Tests.Unit;
 
 /// <summary>
-/// 一時フォルダ方式の最終配置（<c>ArchiveExtractor.MoveExtractedFilesAsync</c>）と、通常展開の上書き準備
-/// （<c>ArchiveExtractor.PrepareExistingTargetsForOverwrite</c>）が
+/// 一時フォルダ方式の最終配置（<c>ArchiveExtractor.MoveExtractedFilesAsync</c>）が
 /// DESIGN.md の不変条件「Existing outputs use backup/restore semantics」を守ることの回帰テスト。
 /// <para>
 /// この経路は既存衝突がある GUI 展開のすべてが通る。以前は既存ファイルを
@@ -31,6 +29,10 @@ public class ExtractionOverwriteAtomicityTests
     private static void CreateProtectedLink(string linkPath)
         => DirectoryJunction.Create(linkPath, Environment.GetFolderPath(Environment.SpecialFolder.Windows));
 
+    /// <summary>競合画面で置換を決めた項目の配置表。</summary>
+    private static Dictionary<string, string?> Replace(params string[] keys)
+        => keys.ToDictionary(key => key, key => (string?)key);
+
     [Fact]
     public async Task 移動成功時_既存は置き換わりバックアップが残らない()
     {
@@ -42,7 +44,7 @@ public class ExtractionOverwriteAtomicityTests
         Write(Path.Combine(dst, "a.txt"), "orig-a");
         Write(Path.Combine(dst, "sub", "b.txt"), "orig-b");
 
-        await ArchiveExtractor.MoveExtractedFilesAsync(src, dst, null, TestContext.Current.CancellationToken);
+        await ArchiveExtractor.MoveExtractedFilesAsync(src, dst, Replace("a.txt", "sub/b.txt"), TestContext.Current.CancellationToken);
 
         Assert.Equal(["a.txt=new-a", "sub/", "sub/b.txt=new-b"], Snapshot(dst));
     }
@@ -53,16 +55,14 @@ public class ExtractionOverwriteAtomicityTests
         using var temp = TestDirectory.Create("MoveAtomicFail");
         var src = Path.Combine(temp.Path, "src");
         var dst = Path.Combine(temp.Path, "dst");
-        // 列挙順で 01 が先、99 が後になるよう命名する
         Write(Path.Combine(src, "01_first.txt"), "new-first");
         Write(Path.Combine(src, "99_protected"), "new-protected");
         Write(Path.Combine(dst, "01_first.txt"), "orig-first");
         CreateProtectedLink(Path.Combine(dst, "99_protected"));
 
         await Assert.ThrowsAsync<SecurityException>(
-            () => ArchiveExtractor.MoveExtractedFilesAsync(src, dst, null, TestContext.Current.CancellationToken));
+            () => ArchiveExtractor.MoveExtractedFilesAsync(src, dst, Replace("01_first.txt", "99_protected"), TestContext.Current.CancellationToken));
 
-        // 先に処理された 01_first.txt の原本が戻っていること（ここが以前は失われていた）
         Assert.Equal(["01_first.txt=orig-first", "99_protected@"], Snapshot(dst));
     }
 
@@ -77,11 +77,219 @@ public class ExtractionOverwriteAtomicityTests
         Write(Path.Combine(dst, "keep.txt"), "orig-keep");
         Write(Path.Combine(dst, "replace.txt"), "orig-replace");
 
-        var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "keep.txt" };
-        await ArchiveExtractor.MoveExtractedFilesAsync(src, dst, skip, TestContext.Current.CancellationToken);
+        var skip = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["keep.txt"] = null, ["replace.txt"] = "replace.txt" };
+        var placed = await ArchiveExtractor.MoveExtractedFilesAsync(src, dst, skip, TestContext.Current.CancellationToken);
 
-        // 宛先ディレクトリ全体を退避する実装だと keep.txt が失われる
         Assert.Equal(["keep.txt=orig-keep", "replace.txt=new-replace"], Snapshot(dst));
+        Assert.Equal([Path.Combine(dst, "replace.txt")], placed);
+    }
+
+    /// <summary>競合検出 → 選択 → 配置表 → 配置を通す。<paramref name="select"/> は各競合で (書庫側, 既存側) を選ぶ。</summary>
+    private static async Task<IReadOnlyList<string>> ResolveAndMove(
+        string src, string dst, Func<string, (bool Incoming, bool Existing)> select)
+    {
+        var conflicts = ArchiveExtractor.DetectFileSystemConflicts(src, dst);
+        var selected = new List<string>();
+        foreach (var conflict in conflicts)
+        {
+            var (incoming, existing) = select(conflict.ConflictingName);
+            if (incoming) selected.Add(conflict.Entries[0].FullPath);
+            if (existing) selected.Add(conflict.Entries[1].FullPath);
+        }
+
+        var placements = ArchiveExtractor.PlanPlacements(src, dst, conflicts, selected, TestContext.Current.CancellationToken);
+        return await ArchiveExtractor.MoveExtractedFilesAsync(src, dst, placements, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task 両方選択_既存を残して番号付きで置き他の競合も失わない()
+    {
+        using var temp = TestDirectory.Create("MoveKeepBoth");
+        var src = Path.Combine(temp.Path, "src");
+        var dst = Path.Combine(temp.Path, "dst");
+        Write(Path.Combine(src, "a.txt"), "new-a");
+        Write(Path.Combine(src, "a_1.txt"), "new-a1");
+        Write(Path.Combine(dst, "a.txt"), "orig-a");
+        Write(Path.Combine(dst, "a_1.txt"), "orig-a1");
+        Write(Path.Combine(dst, "other.txt"), "orig-other");
+
+        var placed = await ResolveAndMove(src, dst, name => (true, name == "a.txt"));
+
+        Assert.Equal(["a.txt=orig-a", "a_1.txt=new-a1", "a_2.txt=new-a", "other.txt=orig-other"], Snapshot(dst));
+        Assert.Equal(["a_1.txt", "a_2.txt"], placed.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true, false, new[] { "dir/", "dir/x.txt=new-x" })]
+    [InlineData(true, true, new[] { "dir=orig-file", "dir_1/", "dir_1/x.txt=new-x" })]
+    [InlineData(false, true, new[] { "dir=orig-file" })]
+    public async Task 書庫のフォルダーと同名の既存ファイル(bool incoming, bool existing, string[] expected)
+    {
+        using var temp = TestDirectory.Create("MoveDirOverFile");
+        var src = Path.Combine(temp.Path, "src");
+        var dst = Path.Combine(temp.Path, "dst");
+        Write(Path.Combine(src, "dir", "x.txt"), "new-x");
+        Write(Path.Combine(dst, "dir"), "orig-file");
+
+        await ResolveAndMove(src, dst, _ => (incoming, existing));
+
+        Assert.Equal(expected, Snapshot(dst));
+    }
+
+    [Fact]
+    public async Task 入れ子のフォルダーと既存ファイルで両方選択_番号付きの名前の下へ配下を置く()
+    {
+        using var temp = TestDirectory.Create("MoveNestedDirBoth");
+        var src = Path.Combine(temp.Path, "src");
+        var dst = Path.Combine(temp.Path, "dst");
+        Write(Path.Combine(src, "a", "dir", "sub", "y.txt"), "new-y");
+        Directory.CreateDirectory(Path.Combine(src, "a", "dir", "empty"));
+        Write(Path.Combine(src, "a", "dir_1", "z.txt"), "new-z");
+        Write(Path.Combine(dst, "a", "dir"), "orig-file");
+
+        var placed = await ResolveAndMove(src, dst, _ => (true, true));
+
+        Assert.Equal(
+            [
+                "a/", "a/dir=orig-file", "a/dir_1/", "a/dir_1/z.txt=new-z",
+                "a/dir_2/", "a/dir_2/empty/", "a/dir_2/sub/", "a/dir_2/sub/y.txt=new-y",
+            ],
+            Snapshot(dst));
+        Assert.Contains(Path.Combine(dst, "a", "dir_2", "sub", "y.txt"), placed);
+    }
+
+    [Fact]
+    public async Task 配置表に無い宛先が現れていたら置換せず失敗にして元へ戻す()
+    {
+        using var temp = TestDirectory.Create("MoveLateFile");
+        var src = Path.Combine(temp.Path, "src");
+        var dst = Path.Combine(temp.Path, "dst");
+        Write(Path.Combine(src, "a.txt"), "new-a");
+        Write(Path.Combine(src, "b.txt"), "new-b");
+        Write(Path.Combine(src, "c", "c.txt"), "new-c");
+        Write(Path.Combine(dst, "a.txt"), "orig-a");
+        Write(Path.Combine(dst, "b.txt"), "late-b");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ArchiveExtractor.MoveExtractedFilesAsync(
+            src, dst, Replace("A.TXT"), TestContext.Current.CancellationToken));
+
+        Assert.Equal(["a.txt=orig-a", "b.txt=late-b"], Snapshot(dst));
+    }
+
+    [Theory]
+    [InlineData("a.txt", "a_1.txt")]
+    [InlineData("dir", "dir_1/late.txt")]
+    [InlineData(null, "dst")]
+    public async Task 計画の後に使われた名前は置換せず失敗にする(string? conflict, string late)
+    {
+        using var temp = TestDirectory.Create("MoveLateName");
+        var src = Path.Combine(temp.Path, "src");
+        var dst = Path.Combine(temp.Path, "dst");
+        Write(Path.Combine(src, conflict == "dir" ? Path.Combine("dir", "x.txt") : "a.txt"), "new");
+        if (conflict is not null)
+            Write(Path.Combine(dst, conflict), "orig");
+
+        var conflicts = ArchiveExtractor.DetectFileSystemConflicts(src, dst);
+        var placements = ArchiveExtractor.PlanPlacements(src, dst, conflicts,
+            conflicts.SelectMany(c => c.Entries.Select(e => e.FullPath)).ToList(), TestContext.Current.CancellationToken);
+        var lateFile = conflict is null ? dst : Path.Combine(dst, late);
+        Write(lateFile, "late");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ArchiveExtractor.MoveExtractedFilesAsync(
+            src, dst, placements, TestContext.Current.CancellationToken));
+
+        Assert.Equal("late", File.ReadAllText(lateFile));
+        if (conflict is not null)
+            Assert.Equal("orig", File.ReadAllText(Path.Combine(dst, conflict)));
+    }
+
+    [Theory]
+    [InlineData("file", false, "directory")]
+    [InlineData("file", false, "link")]
+    [InlineData("directory", false, "file")]
+    [InlineData("file", true, "directory")]
+    [InlineData("root", true, "directory")]
+    public async Task 置換を決めた後に種類が変わった宛先は置換せず中止する(string before, bool incomingFolder, string after)
+    {
+        using var temp = TestDirectory.Create("MoveKindChanged");
+        var src = Path.Combine(temp.Path, "src");
+        var dst = Path.Combine(temp.Path, "dst");
+        var outside = Path.Combine(temp.Path, "outside");
+        Write(Path.Combine(outside, "x.txt"), "preserve");
+        Write(incomingFolder ? Path.Combine(src, "item", "new.txt") : Path.Combine(src, "item"), "new");
+        var target = before == "root" ? dst : Path.Combine(dst, "item");
+        if (before == "directory")
+            Write(Path.Combine(target, "old.txt"), "orig");
+        else
+            Write(target, "orig");
+
+        var conflicts = ArchiveExtractor.DetectFileSystemConflicts(src, dst);
+        var placements = ArchiveExtractor.PlanPlacements(src, dst, conflicts,
+            conflicts.Select(c => c.Entries[0].FullPath).ToList(), TestContext.Current.CancellationToken);
+        if (before == "directory")
+            Directory.Delete(target, true);
+        else
+            File.Delete(target);
+        if (after == "file")
+            Write(target, "late");
+        else if (after == "link")
+            DirectoryJunction.Create(target, outside);
+        else
+            Write(Path.Combine(target, "late.txt"), "late");
+        var changed = Snapshot(temp.Path);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ArchiveExtractor.MoveExtractedFilesAsync(
+            src, dst, placements, TestContext.Current.CancellationToken));
+
+        Assert.Equal(changed, Snapshot(temp.Path));
+    }
+
+    [Fact]
+    public async Task 除外対象の既存は失敗にせず残しフォルダー同士は統合する()
+    {
+        using var temp = TestDirectory.Create("MoveIgnoredExisting");
+        var src = Path.Combine(temp.Path, "src");
+        var dst = Path.Combine(temp.Path, "dst");
+        Write(Path.Combine(src, "Thumbs.db"), "new-thumbs");
+        Write(Path.Combine(src, "__MACOSX", "m.txt"), "new-mac");
+        Write(Path.Combine(src, "sub", "b.txt"), "new-b");
+        Write(Path.Combine(dst, "Thumbs.db"), "orig-thumbs");
+        Write(Path.Combine(dst, "__MACOSX"), "orig-mac");
+        Write(Path.Combine(dst, "sub", "a.txt"), "orig-a");
+
+        await ResolveAndMove(src, dst, _ => (false, true));
+
+        Assert.Equal(
+            ["Thumbs.db=orig-thumbs", "__MACOSX=orig-mac", "sub/", "sub/a.txt=orig-a", "sub/b.txt=new-b"],
+            Snapshot(dst));
+    }
+
+    [Fact]
+    public async Task 宛先がファイルで両方選択_既存を残して別名のフォルダーへ置く()
+    {
+        using var temp = TestDirectory.Create("MoveDestFileBoth");
+        var src = Path.Combine(temp.Path, "src");
+        var dst = Path.Combine(temp.Path, "dst");
+        Write(Path.Combine(src, "a.txt"), "new-a");
+        Write(dst, "orig-dst-as-file");
+
+        await ResolveAndMove(src, dst, _ => (true, true));
+
+        Assert.Equal(["dst=orig-dst-as-file", "dst_1/", "dst_1/a.txt=new-a", "src/"], Snapshot(temp.Path));
+    }
+
+    [Fact]
+    public void 退避物が一時的にロックされていても破棄する()
+    {
+        using var temp = TestDirectory.Create("DiscardLocked");
+        var original = Path.Combine(temp.Path, "a.txt");
+        var backup = original + ".backup";
+        Write(backup, "old");
+        using var held = new ExtractorBriefLock(backup, 60);
+
+        ArchiveExtractor.DiscardBackups([(original, backup)], temp.Path);
+
+        Assert.False(File.Exists(backup));
     }
 
     [Fact]
@@ -95,9 +303,8 @@ public class ExtractionOverwriteAtomicityTests
         Write(target, "orig-ro");
         File.SetAttributes(target, FileAttributes.ReadOnly);
 
-        await ArchiveExtractor.MoveExtractedFilesAsync(src, dst, null, TestContext.Current.CancellationToken);
+        await ArchiveExtractor.MoveExtractedFilesAsync(src, dst, Replace("ro.txt"), TestContext.Current.CancellationToken);
 
-        // ReadOnly のまま退避したバックアップも破棄できていること（残っていれば一覧に出る）
         Assert.Equal(["ro.txt=new-ro"], Snapshot(dst));
     }
 
@@ -107,16 +314,14 @@ public class ExtractionOverwriteAtomicityTests
         using var temp = TestDirectory.Create("MoveAtomicDirClash");
         var src = Path.Combine(temp.Path, "src");
         var dst = Path.Combine(temp.Path, "dst");
-        // 01_clash は「宛先がディレクトリ・ソースがファイル」のパス型衝突（列挙順で先に処理される）
         Write(Path.Combine(src, "01_clash"), "new-clash-as-file");
         Write(Path.Combine(src, "99_protected"), "new-protected");
         Write(Path.Combine(dst, "01_clash", "inner.txt"), "orig-inner");
         CreateProtectedLink(Path.Combine(dst, "99_protected"));
 
         await Assert.ThrowsAsync<SecurityException>(
-            () => ArchiveExtractor.MoveExtractedFilesAsync(src, dst, null, TestContext.Current.CancellationToken));
+            () => ArchiveExtractor.MoveExtractedFilesAsync(src, dst, Replace("01_clash", "99_protected"), TestContext.Current.CancellationToken));
 
-        // 以前は Directory.Delete(recursive: true) で消していたため、この木ごと戻らなかった
         Assert.Equal(["01_clash/", "01_clash/inner.txt=orig-inner", "99_protected@"], Snapshot(dst));
     }
 
@@ -129,7 +334,7 @@ public class ExtractionOverwriteAtomicityTests
         Write(Path.Combine(src, "a.txt"), "new-a");
         Write(dst, "orig-dst-as-file");
 
-        await ArchiveExtractor.MoveExtractedFilesAsync(src, dst, null, TestContext.Current.CancellationToken);
+        await ArchiveExtractor.MoveExtractedFilesAsync(src, dst, Replace(""), TestContext.Current.CancellationToken);
 
         Assert.Equal(["dst/", "dst/a.txt=new-a", "src/"], Snapshot(temp.Path));
     }
@@ -143,7 +348,7 @@ public class ExtractionOverwriteAtomicityTests
         Write(Path.Combine(src, "a.txt"), "new-a");
         Write(dst, "orig-dst-as-file");
 
-        var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dst" };
+        var skip = new Dictionary<string, string?> { [""] = null };
         await ArchiveExtractor.MoveExtractedFilesAsync(src, dst, skip, TestContext.Current.CancellationToken);
 
         Assert.Equal(["dst=orig-dst-as-file", "src/", "src/a.txt=new-a"], Snapshot(temp.Path));
@@ -213,82 +418,5 @@ public class ExtractionOverwriteAtomicityTests
             () => ArchiveExtractor.MoveExtractedFilesAsync(src, dst, null, TestContext.Current.CancellationToken));
 
         Assert.Equal(["x.txt=preserve"], Snapshot(outside));
-    }
-
-    [Fact]
-    public void 上書き準備_指定した既存パスを退避して元の場所を空ける()
-    {
-        using var temp = TestDirectory.Create("PrepareMovesExisting");
-        var dst = Path.Combine(temp.Path, "dst");
-        var target = Path.Combine(dst, "a.txt");
-        Write(target, "orig-a");
-
-        var backups = ArchiveExtractor.PrepareExistingTargetsForOverwrite([target], dst, CancellationToken.None);
-
-        var (original, backup) = Assert.Single(backups);
-        Assert.Equal(target, original);
-        Assert.Matches("^" + Regex.Escape(target) + @"\.Lhamiel_backup_[0-9a-f]{32}$", backup);
-        Assert.Equal([Path.GetFileName(backup) + "=orig-a"], Snapshot(dst));
-    }
-
-    [Fact]
-    public void 上書き準備_存在しない指定パスは退避しない()
-    {
-        using var temp = TestDirectory.Create("PrepareMissing");
-        var dst = Path.Combine(temp.Path, "dst");
-        Directory.CreateDirectory(dst);
-
-        var backups = ArchiveExtractor.PrepareExistingTargetsForOverwrite(
-            [Path.Combine(dst, "none.txt")], dst, CancellationToken.None);
-
-        Assert.Empty(backups);
-    }
-
-    [Fact]
-    public void 上書き準備_指定パスが無ければ出力先そのものを退避する()
-    {
-        using var temp = TestDirectory.Create("PrepareOutputRoot");
-        var dst = Path.Combine(temp.Path, "dst");
-        Write(Path.Combine(dst, "a.txt"), "orig-a");
-
-        var backups = ArchiveExtractor.PrepareExistingTargetsForOverwrite(null, dst, CancellationToken.None);
-
-        var (original, _) = Assert.Single(backups);
-        Assert.Equal(dst, original);
-    }
-
-    [Fact]
-    public void 上書き準備_途中で失敗_先に退避した原本が復元される()
-    {
-        using var temp = TestDirectory.Create("PrepareFail");
-        var dst = Path.Combine(temp.Path, "dst");
-        var outside = Path.Combine(temp.Path, "outside");
-        var first = Path.Combine(dst, "a.txt");
-        Write(first, "orig-a");
-        Write(Path.Combine(outside, "inner.txt"), "preserve");
-        DirectoryJunction.Create(Path.Combine(dst, "link"), outside);
-
-        // 2 件目はリンクの内側を指すので、退避の前に拒否される。
-        Assert.Throws<InvalidOperationException>(() => ArchiveExtractor.PrepareExistingTargetsForOverwrite(
-            [first, Path.Combine(dst, "link", "inner.txt")], dst, CancellationToken.None));
-
-        Assert.Equal(["a.txt=orig-a", "link@"], Snapshot(dst));
-        Assert.Equal(["inner.txt=preserve"], Snapshot(outside));
-    }
-
-    [Fact]
-    public void 既存対象の退避直後にキャンセル_原本が復元される()
-    {
-        using var temp = TestDirectory.Create("MoveAtomicCancel");
-        var dst = Path.Combine(temp.Path, "dst");
-        var target = Path.Combine(dst, "existing.txt");
-        Write(target, "original");
-        using var cts = new CancellationTokenSource();
-        cts.Cancel();
-
-        Assert.Throws<OperationCanceledException>(() =>
-            ArchiveExtractor.PrepareExistingTargetsForOverwrite([target], dst, cts.Token));
-
-        Assert.Equal(["existing.txt=original"], Snapshot(dst));
     }
 }

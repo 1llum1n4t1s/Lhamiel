@@ -17,7 +17,6 @@ public sealed class ProgramLifecycleTests : IDisposable
     public ProgramLifecycleTests()
     {
         Directory.CreateDirectory(_directory);
-        // 適用済みフラグは static。各テストを「このプロセスではまだ適用していない」状態から始める。
         ShellContextMenu.AppliedInProcess = false;
     }
 
@@ -36,8 +35,6 @@ public sealed class ProgramLifecycleTests : IDisposable
 
     private static InvalidOperationException NotExpected(string message) => new(message);
 
-    // ── MarkShortcutIconRestorePending / RestoreSelectedApplicationShortcutIconsIfPending ──
-
     [Fact]
     public void MarkShortcutIconRestorePending_CreatesMarker()
     {
@@ -55,8 +52,12 @@ public sealed class ProgramLifecycleTests : IDisposable
 
         var restored = Program.RestoreSelectedApplicationShortcutIconsIfPending(
             MarkerPath,
-            variant => appliedVariant = variant,
-            "crystal"); // 小文字の入力が正規化されて適用される
+            variant =>
+            {
+                appliedVariant = variant;
+                return true;
+            },
+            "crystal");
 
         Assert.True(restored);
         Assert.Equal(Settings.AppIconVariantCrystal, appliedVariant);
@@ -68,7 +69,7 @@ public sealed class ProgramLifecycleTests : IDisposable
     {
         Assert.True(Program.MarkShortcutIconRestorePending(MarkerPath));
         Assert.True(Program.RestoreSelectedApplicationShortcutIconsIfPending(
-            MarkerPath, _ => { }, Settings.AppIconVariantClassic));
+            MarkerPath, _ => true, Settings.AppIconVariantClassic));
 
         var restoredAgain = Program.RestoreSelectedApplicationShortcutIconsIfPending(
             MarkerPath,
@@ -78,7 +79,20 @@ public sealed class ProgramLifecycleTests : IDisposable
         Assert.False(restoredAgain);
     }
 
-    // ── CleanupBeforeUninstall ──
+    [Fact]
+    public void RestoreIfPending_RefreshFails_KeepsMarkerAndRetriesNextStartup()
+    {
+        Assert.True(Program.MarkShortcutIconRestorePending(MarkerPath));
+
+        var restored = Program.RestoreSelectedApplicationShortcutIconsIfPending(
+            MarkerPath, _ => false, Settings.AppIconVariantPrism);
+
+        Assert.False(restored);
+        Assert.True(File.Exists(MarkerPath));
+        Assert.True(Program.RestoreSelectedApplicationShortcutIconsIfPending(
+            MarkerPath, _ => true, Settings.AppIconVariantPrism));
+        Assert.False(File.Exists(MarkerPath));
+    }
 
     [Fact]
     public void CleanupBeforeUninstall_ClearsPendingRefreshFirstThenRemovesStartupContextMenuAndFileAssociations()
@@ -99,11 +113,8 @@ public sealed class ProgramLifecycleTests : IDisposable
             },
             () => calls.Add("pendingRefresh"));
 
-        // 保留中の再登録がアンインストール後に登録を復活させないよう、マーカーの削除が先。
         Assert.Equal(["pendingRefresh", "startup", "contextMenu", "fileAssociations"], calls);
     }
-
-    // ── RefreshPendingShellContextMenuRegistration（更新フックが見送った再登録の回収） ──
 
     private bool RefreshPending(
         Func<bool, bool, bool> setEnabled,
@@ -201,7 +212,6 @@ public sealed class ProgramLifecycleTests : IDisposable
 
         var collected = RefreshPending((_, _) =>
         {
-            // 適用中に更新フックが新しいマーカーを書く。
             WritePending(MarkerPath);
             return true;
         });
@@ -234,7 +244,6 @@ public sealed class ProgramLifecycleTests : IDisposable
         WritePending(ClaimedPath);
         var calls = 0;
 
-        // 両方ある場合は、新しい方を確保（上書き）して1回で回収する。
         var collected = RefreshPending((_, _) => { calls++; return true; });
 
         Assert.True(collected);
@@ -260,7 +269,6 @@ public sealed class ProgramLifecycleTests : IDisposable
         WritePending(MarkerPath);
         var collected = true;
 
-        // 別スレッドが適用ゲートを保持している間に回収すると、待たずに譲って保留を残す。
         ShellContextMenu.RefreshPendingRegistration(
             () => (true, true),
             (_, _) =>
@@ -278,7 +286,6 @@ public sealed class ProgramLifecycleTests : IDisposable
     public void RefreshPending_ClaimFails_DoesNotApplyAndKeepsMarker()
     {
         WritePending(MarkerPath);
-        // 確保先にディレクトリがあると Move が失敗する。
         Directory.CreateDirectory(ClaimedPath);
 
         var collected = RefreshPending((_, _) => throw NotExpected("適用されました"));
@@ -309,7 +316,6 @@ public sealed class ProgramLifecycleTests : IDisposable
             () => (true, true),
             (_, _) =>
             {
-                // 適用中（ゲート保持中）に別スレッドから回収を試みると、待たずに譲る。
                 RunOnDedicatedThread(() => inner = ShellContextMenu.RefreshPendingRegistration(
                     () => (true, true), (_, _) => true));
                 return true;
@@ -339,7 +345,52 @@ public sealed class ProgramLifecycleTests : IDisposable
         Assert.False(File.Exists(ClaimedPath));
     }
 
-    // ── RunSilentUpdate（単一インスタンス Mutex 名は注入し、実際の UI の Mutex を使わない） ──
+    [Fact]
+    public void RefreshRegistration_Fails_LeavesTheMarkerForRetry()
+    {
+        Program.RefreshShellContextMenuRegistration(MarkerPath, false, () => (true, true), (_, _) => false);
+
+        Assert.True(File.Exists(MarkerPath));
+    }
+
+    [Fact]
+    public void RefreshRegistration_Succeeds_RemovesTheMarkers()
+    {
+        WritePending(ClaimedPath);
+
+        Program.RefreshShellContextMenuRegistration(MarkerPath, false, () => (true, true), (_, _) => true);
+
+        Assert.False(File.Exists(MarkerPath));
+        Assert.False(File.Exists(ClaimedPath));
+    }
+
+    [Fact]
+    public void RefreshRegistration_MarkerAlreadyExistsWhileRegistering()
+    {
+        var existed = false;
+
+        Program.RefreshShellContextMenuRegistration(MarkerPath, false, () => (true, false), (_, _) =>
+        {
+            existed = File.Exists(MarkerPath);
+            return true;
+        });
+
+        Assert.True(existed);
+    }
+
+    [Fact]
+    public void RunWithStartupErrorLog_DoesNotLogTheExceptionMessageAndRethrows()
+    {
+        var logged = new List<(string Message, LogLevel Level)>();
+
+        Assert.Throws<InvalidOperationException>(() => Program.RunWithStartupErrorLog(
+            () => throw NotExpected("secret-password"), (message, level) => logged.Add((message, level))));
+
+        var entry = Assert.Single(logged);
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Contains(nameof(InvalidOperationException), entry.Message);
+        Assert.DoesNotContain("secret-password", entry.Message);
+    }
 
     private static string NewMutexName() => $@"Local\Lhamiel_Test_{Guid.NewGuid():N}";
 

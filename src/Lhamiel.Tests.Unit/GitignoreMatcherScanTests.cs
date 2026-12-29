@@ -40,7 +40,6 @@ public class GitignoreMatcherScanTests
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, "x");
         }
-        // ネストした .gitignore も 1 つ置き、layer 合成の経路を通す。
         File.WriteAllText(Path.Combine(temp.Path, "sub", ".gitignore"), "!root-only.txt\n");
 
         var entries = await ArchiveCompressor.ScanSourceFiles(
@@ -55,7 +54,6 @@ public class GitignoreMatcherScanTests
             .Order(StringComparer.Ordinal)];
     }
 
-    // 除外・否定再包含・ディレクトリ限定・アンカー・globstar の結果。docs/x/ は中身が全部除外された空フォルダーの印。
     private static readonly string[] ExpectedScan =
     [
         "docs/final.md", "docs/x/", "keep.log", "plain.txt", "sub/.gitignore", "sub/keep.log", "sub/root-only.txt",

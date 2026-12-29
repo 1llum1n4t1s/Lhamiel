@@ -11,9 +11,6 @@ internal static class LockedFileRetryPolicy
     /// <summary>初回リトライの待機ミリ秒の既定値（以後倍増）。</summary>
     internal const int DefaultInitialDelayMs = 50;
 
-    // HResult 定数は Util/WindowsHResults.cs に集約 (RTK レビュー #B2-002 対応)。
-    // ここでは using static や型エイリアスを使わず、明示的に WindowsHResults.* 経由で参照する。
-
     /// <summary>
     /// <paramref name="action"/> を指数バックオフ付きでリトライ実行する。
     /// 一時的なロック（SHARING_VIOLATION / LOCK_VIOLATION / IOException / UnauthorizedAccessException）
@@ -81,7 +78,6 @@ internal static class LockedFileRetryPolicy
             Thread.Sleep(delayMs);
             return;
         }
-        // WaitHandle.WaitOne(delayMs) はタイムアウト時に false、シグナル時 (= キャンセル) に true を返す。
         if (cancellationToken.WaitHandle.WaitOne(delayMs))
             cancellationToken.ThrowIfCancellationRequested();
     }
@@ -93,7 +89,6 @@ internal static class LockedFileRetryPolicy
     /// </summary>
     private static int ApplyJitter(int delayMs)
     {
-        // delayMs が小さいと jitter range が 0 になり Random.Next が ArgumentOutOfRange を出すので最小 1ms 保証
         var range = Math.Max(1, delayMs / 4);
         return delayMs + Random.Shared.Next(-range, range + 1);
     }
@@ -103,22 +98,12 @@ internal static class LockedFileRetryPolicy
         if (ex.HResult is WindowsHResults.ErrorSharingViolation or WindowsHResults.ErrorLockViolation)
             return true;
 
-        // 7z (SevenZipException は IOException 派生) の「アーカイブでない」「パスワード誤り」は
-        // ファイルの中身・入力の問題で、待っても解決しない。リトライすると失敗のたびに約 600ms 遅れ、
-        // NativeArchiveGate を握ったまま失敗するオープンが直列化される。
-        // ただし共有違反 / ロック違反を内部例外に包んで返す経路は一時的なロックとして残す
-        // （例外自身の HResult は上で判定済み）。
         if (ex is SevenZipException { Code: SevenZipCode.IsNotArc or SevenZipCode.WrongPassword } sevenZipEx)
             return sevenZipEx.InnerException?.HResult is WindowsHResults.ErrorSharingViolation or WindowsHResults.ErrorLockViolation;
 
         if (ex is not (IOException or UnauthorizedAccessException))
             return false;
 
-        // リトライしても解決しない永続的エラーを除外。
-        // ※ デバイス切断系 (ERROR_DEV_NOT_EXIST / ERROR_NOT_READY / ERROR_BAD_NETPATH / ERROR_NETWORK_BUSY)
-        //    は USB SSD スリープ / NAS タイムアウト等が原因で、リトライしても復旧しない
-        //    かつユーザーに再接続を促すべき種類なので、即時打ち切り対象に含める。
-        //    RTK レビュー #F-003 対応。
         if (ex.HResult is WindowsHResults.ErrorDiskFull or WindowsHResults.ErrorHandleDiskFull
             or WindowsHResults.ErrorFilenameExcedRange
             or WindowsHResults.ErrorFileNotFound or WindowsHResults.ErrorPathNotFound
@@ -130,9 +115,6 @@ internal static class LockedFileRetryPolicy
             or WindowsHResults.ErrorBadNetpath or WindowsHResults.ErrorNetworkBusy)
             return false;
 
-        // IOException: ファイルシステムドライバーによっては標準 HResult 以外の
-        // ロック関連エラーを発行する場合がある。リトライ回数は制限されているため許容。
-        // UnauthorizedAccessException: AV ソフトが書き込み直後に一時的にアクセスを遮断する場合がある。
         return true;
     }
 }

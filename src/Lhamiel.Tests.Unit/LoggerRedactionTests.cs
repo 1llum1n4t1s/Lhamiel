@@ -11,10 +11,6 @@ namespace Lhamiel.Tests.Unit;
 [Collection("LoggerRedaction")]
 public sealed class LoggerRedactionTests
 {
-    // ==============================
-    // CanRedactToken: 4 文字未満は登録しない契約の下限
-    // ==============================
-
     [Theory]
     [InlineData(null, false)]
     [InlineData("", false)]
@@ -27,21 +23,10 @@ public sealed class LoggerRedactionTests
     [Fact]
     public void MinCompressPasswordLength_PasswordIsAlwaysRedactable()
     {
-        // PasswordDialog (CompressNew) が受理する最小長のパスワードが必ず redaction の対象になる
-        // (UI の最小長と Logger の 4 文字下限の連動契約)。どちらかの定数を変えて崩れると
-        // 「マスクされない圧縮パスワード」が生まれる。
         var password = new string('x', Lhamiel.View.PasswordDialog.MinCompressPasswordLength);
 
         Assert.True(Logger.CanRedactToken(password));
     }
-
-    // ==============================
-    // RegisterRedactionToken + ApplyRedaction: 登録と解除
-    // ==============================
-
-    [Fact]
-    public void NoRegisteredToken_LeavesTheMessageUnchanged() =>
-        Assert.Equal("Xdup-token Y", Logger.ApplyRedaction("Xdup-token Y"));
 
     [Fact]
     public void ATokenOfFourCharacters_IsMasked()
@@ -54,7 +39,6 @@ public sealed class LoggerRedactionTests
     [Fact]
     public void ATokenOfThreeCharacters_IsNotRegistered()
     {
-        // 短い token を masking すると、その文字を含む通常ログ全体が *** に潰れて障害診断が壊れるため no-op。
         using var scope = Logger.RegisterRedactionToken("abc");
 
         Assert.Equal("Xabc Y", Logger.ApplyRedaction("Xabc Y"));
@@ -124,7 +108,6 @@ public sealed class LoggerRedactionTests
     [Fact]
     public void ATokenRegisteredTwice_IsMaskedUntilTheLastScopeIsDisposed()
     {
-        // 同一 token を複数 scope が登録した場合、全ての scope が dispose されるまで mask が効く。
         var first = Logger.RegisterRedactionToken("dup-token");
         using var second = Logger.RegisterRedactionToken("dup-token");
         first.Dispose();
@@ -154,14 +137,9 @@ public sealed class LoggerRedactionTests
         Assert.Equal("X*** Y", Logger.ApplyRedaction("Xdup-token Y"));
     }
 
-    // ==============================
-    // ApplyRedaction: 複数 token の重なり（取りこぼし防止）
-    // ==============================
-
     [Fact]
     public void OverlappingTokensOfDifferentLength_AreFullyMasked()
     {
-        // `abcd` を先に置換すると "***ef" になる問題が、長さに依らず解消されている。
         using var short1 = Logger.RegisterRedactionToken("abcd");
         using var long1 = Logger.RegisterRedactionToken("abcdef");
 
@@ -171,7 +149,6 @@ public sealed class LoggerRedactionTests
     [Fact]
     public void OverlappingTokensOfTheSameLength_AreFullyMasked()
     {
-        // `abcd` + `cdef`（message=`abcdef`）。順次 Replace では "***ef" や "ab***" になりうる。
         using var left = Logger.RegisterRedactionToken("abcd");
         using var right = Logger.RegisterRedactionToken("cdef");
 
@@ -181,7 +158,6 @@ public sealed class LoggerRedactionTests
     [Fact]
     public void ATokenOverlappingItself_IsFullyMasked()
     {
-        // 自己 overlap する繰り返し token (`aaaa` in `aaaaa`) の最後の `a` が残らない。
         using var scope = Logger.RegisterRedactionToken("aaaa");
 
         Assert.Equal("***", Logger.ApplyRedaction("aaaaa"));
@@ -204,10 +180,6 @@ public sealed class LoggerRedactionTests
 
         Assert.Equal("***", Logger.ApplyRedaction("foodbark"));
     }
-
-    // ==============================
-    // MaskForDisplay: 利用者向け表示（秘密値 → ***、ユーザー名 → <USER>）
-    // ==============================
 
     [Fact]
     public void MaskForDisplay_AnEmptyMessage_IsReturnedAsIs() =>

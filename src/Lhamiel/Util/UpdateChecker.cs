@@ -2,7 +2,6 @@ using Velopack;
 using Velopack.Sources;
 namespace Lhamiel.Util;
 
-
 /// <summary>
 /// アプリケーションの更新チェック・ダウンロードを行う共通クラス
 /// </summary>
@@ -63,8 +62,13 @@ public static class UpdateChecker
     /// </para>
     /// </summary>
     /// <param name="settings">Settings インスタンス（呼び出し元で snapshot 推奨）</param>
+    /// <param name="onWaiting">
+    /// 指定すると、ダウンロード後に動作中の圧縮・展開が終わるまで適用を待つ。待ち始めに true、待ち終わりに false で呼ぶ。
+    /// サイレント経路は待たずに適用を見送るので指定しない。
+    /// </param>
     /// <returns>UpdateManager と配信元情報。未設定時は null</returns>
-    internal static (UpdateManager Manager, string BaseUrl, string Channel)? TryBuildUpdateManager(Settings settings)
+    internal static (UpdateManager Manager, string BaseUrl, string Channel)? TryBuildUpdateManager(
+        Settings settings, Action<bool>? onWaiting = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
@@ -73,18 +77,87 @@ public static class UpdateChecker
             return null;
 
         var channel = string.IsNullOrWhiteSpace(settings.UpdateChannel) ? "release" : settings.UpdateChannel;
-        // SimpleWebSource: 静的 HTTP ホスティング (R2) からの取得。
-        // base URL + /releases.{channel}.json を取りに行く。channel は installed channel を
-        // Velopack が自動で再利用する (win / win-arm64)。Settings.UpdateChannel = "prerelease" を
-        // 別 channel として扱う場合は、UpdateOptions.ExplicitChannel で明示指定する必要あり
-        // (現状 vpk pack 側で prerelease 用 channel を生成していないため未対応)。
         var source = new SimpleWebSource(baseUrl);
-        return (new UpdateManager(source), baseUrl, channel);
+        var manager = onWaiting is null ? new UpdateManager(source) : new IdleAwaitingUpdateManager(source, onWaiting);
+        return (manager, baseUrl, channel);
+    }
+
+    private static readonly TimeSpan IdlePollInterval = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// 更新画面はダウンロードの完了直後に適用し、適用はインストール先の全プロセスを強制終了する。
+    /// ダウンロードの完了を、動作中の圧縮・展開が終わるまで遅らせ、以後は適用か取りやめまで新しい処理を始めさせない。
+    /// </summary>
+    private sealed class IdleAwaitingUpdateManager(IUpdateSource source, Action<bool> onWaiting)
+        : UpdateManager(source), IDisposable
+    {
+        private readonly UpdateApplyGate _gate = new();
+
+        public override async Task DownloadUpdatesAsync(
+            UpdateInfo updates, Action<int>? progress = null, CancellationToken cancelToken = default)
+        {
+            await base.DownloadUpdatesAsync(updates, progress, cancelToken).ConfigureAwait(false);
+            await WaitUntilIdleAsync(
+                () => CompressionWorkerLauncher.IsRunning || Program.IsAnotherInstanceRunning(),
+                _gate, onWaiting, IdlePollInterval, cancelToken).ConfigureAwait(false);
+            _ = cancelToken.Register(_gate.Open);
+        }
+
+        /// <summary>適用に失敗したときは、画面を閉じる前でも圧縮・展開を始められるようにする。</summary>
+        public void ReleaseGate() => _gate.Open();
+
+        public void Dispose() => _gate.Dispose();
+    }
+
+    /// <summary>更新画面での適用が失敗したときに呼び、新しい圧縮・展開を始められるようにする。</summary>
+    internal static void OnApplyFailed(UpdateManager manager) => (manager as IdleAwaitingUpdateManager)?.ReleaseGate();
+
+    /// <summary>
+    /// <paramref name="isBusy"/> が false になるまで待ち、<paramref name="gate"/> を閉じて返す。
+    /// 閉じる直前に始まった処理を見落とさないよう、閉じた後にもう一度確かめ、あれば開いて待ち直す。
+    /// 待たなかったときは何も通知しない。
+    /// </summary>
+    internal static async Task WaitUntilIdleAsync(
+        Func<bool> isBusy, UpdateApplyGate gate, Action<bool> onWaiting, TimeSpan pollInterval, CancellationToken cancellationToken)
+    {
+        var waiting = false;
+        var ready = false;
+        try
+        {
+            while (true)
+            {
+                if (!isBusy())
+                {
+                    gate.Close();
+                    if (!isBusy())
+                    {
+                        ready = true;
+                        return;
+                    }
+                    gate.Open();
+                }
+
+                if (!waiting)
+                {
+                    waiting = true;
+                    Logger.Log("動作中の圧縮・展開が終わるまで更新の適用を待ちます。", LogLevel.Warning);
+                    onWaiting(true);
+                }
+                await Task.Delay(pollInterval, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (!ready)
+                gate.Open();
+            if (waiting)
+                onWaiting(false);
+        }
     }
 
     /// <summary>
     /// 更新を確認し、利用可能であればダウンロードまで行う。
-    /// 適用は呼び出し元で行う（サイレント版は ApplyUpdatesAndExit、UI版は ApplyUpdatesAndRestart）。
+    /// 適用は呼び出し元で行う（サイレント版は WaitExitThenApplyUpdates、UI版は ApplyUpdatesAndRestart）。
     /// </summary>
     /// <param name="cancellationToken">キャンセルトークン</param>
     /// <returns>更新チェック結果</returns>
@@ -109,7 +182,6 @@ public static class UpdateChecker
 
             Logger.Log($"更新チェック: 配信元: {baseUrl}, チャンネル: {channel}");
 
-            // 更新チェック（Velopack の CheckForUpdatesAsync は CancellationToken を受け取らないため、タイムアウトは Task.WhenAny で実装）
             UpdateInfo? updateInfo;
             try
             {
@@ -139,7 +211,6 @@ public static class UpdateChecker
 
             Logger.Log("新しいバージョンを検出しました。更新をダウンロードしています...");
 
-            // ダウンロード
             try
             {
                 using var downloadCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

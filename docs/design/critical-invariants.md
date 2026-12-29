@@ -6,7 +6,8 @@
 - Every filesystem-writing `ArchiveReader.Save` call is preceded by complete `FullName` validation. Archive `RawName` is diagnostic input, not an output path.
 - Reparse points are boundaries: do not traverse links below selected roots; validate staging before backup or publication. See [reparse boundaries](security.md#reparse-boundaries).
 - Compression and extraction requests from every entry run in independent workers. Multi-archive extraction uses separate native-library instances; identical or nested extraction outputs and identical compression outputs are protected across processes.
-- Existing outputs use backup/restore semantics so preparation or move failure does not silently discard the original.
+- Existing outputs use backup/restore semantics so preparation or move failure does not silently discard the original. Keeping both sides of a conflict places the incoming item under an unused numbered name (a folder over an existing file takes a numbered name and its contents move under it); compression entry names are numbered the same way.
+- Extraction replaces only what the user chose to replace in the conflict dialog or the overwrite confirmation. Any other existing destination, including one that appears after the check, fails the operation and rolls back; rollback removes only what this operation placed.
 - `LockedFileRetryPolicy` retries only transient failures, within [bounded attempts](troubleshooting.md#transient-locks).
 - Capacity checks use the Windows volume API and fail closed when the target volume or available space cannot be resolved; an inspection failure is never treated as unlimited free space.
 - Unknown archive sizes use -1, distinct from empty; nonzero estimates including -1 require a 100 MiB preflight floor. See [capacity estimates](data-model.md#capacity-estimates).

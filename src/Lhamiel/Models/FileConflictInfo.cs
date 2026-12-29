@@ -20,7 +20,6 @@ public record FileConflictEntry(
         {
             var dir = Path.GetDirectoryName(FullPath) ?? "";
             var name = Path.GetFileName(dir);
-            // ルートパス (C:\) や UNCルート (\\server\share) では GetFileName が空を返す
             return !string.IsNullOrEmpty(name) ? name : dir;
         }
     }

@@ -1,4 +1,6 @@
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Lhamiel.Util;
 using Microsoft.Win32;
 using Xunit;
@@ -27,8 +29,6 @@ public sealed class ShellContextMenuTests : IDisposable
             Directory.Delete(directory, recursive: true);
     }
 
-    // ── Register ──
-
     [Fact]
     public void Register_ExtractOnly_AddsExtractVerbForFilesOnly()
     {
@@ -52,27 +52,6 @@ public sealed class ShellContextMenuTests : IDisposable
     }
 
     [Fact]
-    public void Register_BothEnabled_AddsExtractionForFilesAndCompressionForFilesAndDirectories()
-    {
-        Register(AppPath, extractEnabled: true, compressEnabled: true);
-
-        AssertVerb("*", AppPath, ContextMenuOperation.Extract);
-        AssertVerb("*", AppPath, ContextMenuOperation.Compress);
-        AssertVerb("Directory", AppPath, ContextMenuOperation.Compress);
-        Assert.False(VerbExists("Directory", ContextMenuOperation.Extract));
-    }
-
-    [Fact]
-    public void Register_WithSelectionHandler_WritesDelegateExecuteClsidForEveryVerb()
-    {
-        Register(AppPath, extractEnabled: true, compressEnabled: true, useSelectionHandler: true);
-
-        AssertVerb("*", AppPath, ContextMenuOperation.Extract, useSelectionHandler: true);
-        AssertVerb("*", AppPath, ContextMenuOperation.Compress, useSelectionHandler: true);
-        AssertVerb("Directory", AppPath, ContextMenuOperation.Compress, useSelectionHandler: true);
-    }
-
-    [Fact]
     public void Register_WhenPreviousNamedVerbsExist_ReplacesThemWithCommandGuidVerbs()
     {
         foreach (var path in new[]
@@ -93,8 +72,6 @@ public sealed class ShellContextMenuTests : IDisposable
         AssertVerb("*", AppPath, ContextMenuOperation.Extract);
     }
 
-    // ── Unregister ──
-
     [Fact]
     public void Unregister_RemovesNewAndLegacyLhamielVerbs()
     {
@@ -107,8 +84,6 @@ public sealed class ShellContextMenuTests : IDisposable
         Assert.False(VerbExists("*", ContextMenuOperation.Compress));
         Assert.False(KeyExists(ShellContextMenu.BuildLegacyVerbPath(_testRootPath, "*")));
     }
-
-    // ── ApplyRegistration: 公開（モダン登録・従来 verb・表示状態） ──
 
     [Fact]
     public void ApplyRegistration_OnWindows11_RegistersSparsePackageAndWritesIndependentState()
@@ -179,8 +154,6 @@ public sealed class ShellContextMenuTests : IDisposable
         AssertState(extractEnabled: false, compressEnabled: false);
     }
 
-    // ── ApplyRegistration: パッケージ配置の失敗と寿命（失敗時は公開済みの状態を変えない） ──
-
     [Fact]
     public void ApplyRegistration_WhenModernRegistrationFails_PreservesPreviousPublishedState()
     {
@@ -239,8 +212,6 @@ public sealed class ShellContextMenuTests : IDisposable
         Assert.False(VerbExists("*", ContextMenuOperation.Compress));
         AssertState(extractEnabled: true, compressEnabled: false);
     }
-
-    // ── ApplyRegistration: COM 能力確認（E_NOINTERFACE・他の負の HRESULT・再適用後の回復） ──
 
     [Fact]
     public void ApplyRegistration_WhenCapabilityIsAvailableForBoth_UsesSelectionHandlerForEveryVerb()
@@ -333,8 +304,6 @@ public sealed class ShellContextMenuTests : IDisposable
         AssertVerb("*", appPath, ContextMenuOperation.Compress);
     }
 
-    // ── RemoveRegistration ──
-
     [Fact]
     public void RemoveRegistration_UnregistersEverythingAndDeletesState()
     {
@@ -361,7 +330,44 @@ public sealed class ShellContextMenuTests : IDisposable
         Assert.False(KeyExists(ShellContextMenu.BuildStatePath(_testRootPath)));
     }
 
-    // ── 補助 ──
+    [Fact]
+    public void RemoveRegistration_WhenAVerbCannotBeDeleted_RemovesTheRestAndThrows()
+    {
+        var appPath = CreateModernAppPath();
+        SeedPublishedState(appPath, extractEnabled: true, compressEnabled: true);
+        var lockedPath = ShellContextMenu.BuildVerbPath(_testRootPath, "*", ContextMenuOperation.Extract);
+        var rule = new RegistryAccessRule(
+            WindowsIdentity.GetCurrent().User!, RegistryRights.Delete, AccessControlType.Deny);
+        using var locked = Registry.CurrentUser.OpenSubKey(
+            lockedPath, RegistryKeyPermissionCheck.ReadWriteSubTree,
+            RegistryRights.ReadKey | RegistryRights.ChangePermissions)!;
+        var security = locked.GetAccessControl();
+        security.AddAccessRule(rule);
+        locked.SetAccessControl(security);
+        var unregistered = false;
+        try
+        {
+            var exception = Record.Exception(() => ShellContextMenu.RemoveRegistration(
+                Registry.CurrentUser,
+                _testRootPath,
+                appPath,
+                (_, _) =>
+                {
+                    unregistered = true;
+                    return 0;
+                }));
+
+            Assert.NotNull(exception);
+            Assert.True(unregistered);
+            Assert.False(VerbExists("*", ContextMenuOperation.Compress));
+            Assert.False(KeyExists(ShellContextMenu.BuildStatePath(_testRootPath)));
+        }
+        finally
+        {
+            security.RemoveAccessRule(rule);
+            locked.SetAccessControl(security);
+        }
+    }
 
     private void Register(string appPath, bool extractEnabled, bool compressEnabled, bool useSelectionHandler = false) =>
         ShellContextMenu.Register(

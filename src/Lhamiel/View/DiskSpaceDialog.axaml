@@ -26,14 +26,12 @@
                     TintColor="{DynamicResource Color.Window}" />
             </ExperimentalAcrylicBorder.Material>
         </ExperimentalAcrylicBorder>
-        <!-- 白いデスクトップが透けても文字とのコントラストを保つテーマ色のスクリム -->
         <Border
             Background="{DynamicResource Brush.Window}"
             IsHitTestVisible="False"
             Opacity="0.5" />
         <Grid x:Name="DialogBody" RowDefinitions="Auto,Auto,*,Auto">
 
-            <!-- 警告アイコン + タイトル -->
             <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
                 <TextBlock
                     FontSize="22"
@@ -49,7 +47,6 @@
                     VerticalAlignment="Center" />
             </StackPanel>
 
-            <!-- 容量詳細 -->
             <StackPanel Grid.Row="1" Spacing="6" Margin="0,0,0,12">
                 <Grid ColumnDefinitions="140,*">
                     <TextBlock
@@ -97,7 +94,6 @@
                     Margin="0,4,0,0" />
             </StackPanel>
 
-            <!-- 説明 -->
             <TextBlock
                 Grid.Row="2"
                 FontSize="12"
@@ -106,7 +102,6 @@
                 TextWrapping="Wrap"
                 VerticalAlignment="Top" />
 
-            <!-- ボタン -->
             <StackPanel x:Name="DialogActions"
                 Grid.Row="3"
                 HorizontalAlignment="Right"

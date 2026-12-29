@@ -4,17 +4,15 @@
     <ResourceInclude Source="avares://Lhamiel/Resources/Locales/en_US.axaml"/>
   </ResourceDictionary.MergedDictionaries>
 
-  <!-- Window Titles -->
   <x:String x:Key="Text.Error.DirectoryLinkCompressionOutput" xml:space="preserve">圧縮の出力先がフォルダーへのリンクのため、上書きできません: {0}</x:String>
+  <x:String x:Key="Text.Error.OutputReplacesSource" xml:space="preserve">出力先が圧縮する対象と重なっているため、上書きできません。別の出力先を選んでください: {0}</x:String>
   <x:String x:Key="Text.Progress.TargetCount" xml:space="preserve">対象 {0} 件</x:String>
   <x:String x:Key="Text.Progress.CancelAll" xml:space="preserve">すべてキャンセル</x:String>
   <x:String x:Key="Text.Progress.Title" xml:space="preserve">処理中...</x:String>
 
-  <!-- Drop Zone -->
   <x:String x:Key="Text.DropZone.Message" xml:space="preserve">ここにドロップして圧縮・展開</x:String>
   <x:String x:Key="Text.DropZone.Footer" xml:space="preserve">ウィンドウにファイルをドラッグ＆ドロップして圧縮・展開できます</x:String>
 
-  <!-- Settings Tabs -->
   <x:String x:Key="Text.Settings.Tab.General" xml:space="preserve">全般設定</x:String>
   <x:String x:Key="Text.Settings.Tab.Extraction" xml:space="preserve">展開用設定</x:String>
   <x:String x:Key="Text.Settings.Tab.Compression" xml:space="preserve">圧縮用設定</x:String>
@@ -27,7 +25,6 @@
   <x:String x:Key="Text.Sidebar.Association" xml:space="preserve">関連付け</x:String>
   <x:String x:Key="Text.Sidebar.Version" xml:space="preserve">バージョン</x:String>
 
-  <!-- General Settings -->
   <x:String x:Key="Text.Settings.Theme.Header" xml:space="preserve">テーマ</x:String>
   <x:String x:Key="Text.Settings.Theme.Tooltip" xml:space="preserve">アプリケーションのテーマを切り替えます</x:String>
   <x:String x:Key="Text.Settings.Theme.System" xml:space="preserve">システム（追従）</x:String>
@@ -50,7 +47,6 @@
   <x:String x:Key="Text.Settings.ContextMenu.EnableCompression" xml:space="preserve">Lhamielで圧縮</x:String>
   <x:String x:Key="Text.Settings.Language.Header" xml:space="preserve">言語</x:String>
 
-  <!-- Output Settings (shared) -->
   <x:String x:Key="Text.Settings.Output.Header" xml:space="preserve">出力先設定</x:String>
   <x:String x:Key="Text.Settings.Output.SameDirectory" xml:space="preserve">元のファイルと同じディレクトリに出力</x:String>
   <x:String x:Key="Text.Settings.Output.SpecifyDirectory" xml:space="preserve">ディレクトリを指定する</x:String>
@@ -58,12 +54,10 @@
   <x:String x:Key="Text.Settings.Output.BrowseExtraction" xml:space="preserve">展開先ディレクトリを選択</x:String>
   <x:String x:Key="Text.Settings.Output.BrowseCompression" xml:space="preserve">圧縮先ディレクトリを選択</x:String>
 
-  <!-- Extraction Settings -->
   <x:String x:Key="Text.Settings.Extraction.OpenFolder" xml:space="preserve">展開後に保存先のフォルダを開く</x:String>
   <x:String x:Key="Text.Settings.Extraction.OptionHeader" xml:space="preserve">展開オプション</x:String>
   <x:String x:Key="Text.Settings.Extraction.CreateFolder" xml:space="preserve">アーカイブ名でフォルダを作成する</x:String>
 
-  <!-- Compression Settings -->
   <x:String x:Key="Text.Settings.Compression.OpenFolder" xml:space="preserve">圧縮後に保存先のフォルダを開く</x:String>
   <x:String x:Key="Text.Settings.Compression.OptionHeader" xml:space="preserve">圧縮オプション</x:String>
   <x:String x:Key="Text.Settings.Compression.MergeOption" xml:space="preserve">複数ファイルを1つにまとめて圧縮</x:String>
@@ -97,7 +91,6 @@
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Invalid" xml:space="preserve">単純なファイル名を 1 行に 1 件入力してください。パス、ワイルドカード、予約名は使用できません。</x:String>
   <x:String x:Key="Text.Settings.ExcludedPatterns.SourceFileNames.Notice" xml:space="preserve">このファイル名一覧は Lhamiel 全体の設定です。ここで指定するのは探すファイル名であり、除外ルールの内容ではありません。</x:String>
 
-  <!-- Compression Level Names -->
   <x:String x:Key="Text.CompressionLevel.None" xml:space="preserve">無圧縮</x:String>
   <x:String x:Key="Text.CompressionLevel.Fastest" xml:space="preserve">最速</x:String>
   <x:String x:Key="Text.CompressionLevel.Fast" xml:space="preserve">高速</x:String>
@@ -105,7 +98,6 @@
   <x:String x:Key="Text.CompressionLevel.Maximum" xml:space="preserve">最大</x:String>
   <x:String x:Key="Text.CompressionLevel.Ultra" xml:space="preserve">超圧縮</x:String>
 
-  <!-- Association Settings -->
   <x:String x:Key="Text.Settings.Association.SelectAll" xml:space="preserve">全選択</x:String>
   <x:String x:Key="Text.Settings.Association.DeselectAll" xml:space="preserve">全解除</x:String>
   <x:String x:Key="Text.Settings.Association.IconHeader" xml:space="preserve">ファイルアイコン</x:String>
@@ -116,7 +108,6 @@
   <x:String x:Key="Text.Settings.Association.IconIceCube" xml:space="preserve">角氷のフォルダ</x:String>
   <x:String x:Key="Text.Settings.Association.IconLeather" xml:space="preserve">ピンクの革フォルダ</x:String>
 
-  <!-- Version Tab -->
   <x:String x:Key="Text.Version.Description" xml:space="preserve">アーカイブ圧縮・展開ツール</x:String>
   <x:String x:Key="Text.Version.Label" xml:space="preserve">バージョン</x:String>
   <x:String x:Key="Text.Version.SevenZipLabel" xml:space="preserve">7-Zip</x:String>
@@ -151,13 +142,11 @@
   <x:String x:Key="Text.Support.CodeSent" xml:space="preserve">確認コードをメールで送信しました。</x:String>
   <x:String x:Key="Text.Support.ServerUnreachable" xml:space="preserve">サポートサービスに接続できませんでした。時間をおいてもう一度お試しください。</x:String>
 
-  <!-- Buttons -->
   <x:String x:Key="Text.Button.Cancel" xml:space="preserve">キャンセル</x:String>
   <x:String x:Key="Text.Button.OK" xml:space="preserve">OK</x:String>
   <x:String x:Key="Text.Button.Yes" xml:space="preserve">はい</x:String>
   <x:String x:Key="Text.Button.No" xml:space="preserve">いいえ</x:String>
 
-  <!-- Progress Window -->
   <x:String x:Key="Text.Progress.Processing" xml:space="preserve">処理中</x:String>
   <x:String x:Key="Text.Progress.Cancelled" xml:space="preserve">キャンセルしました。</x:String>
   <x:String x:Key="Text.Progress.PreparingFiles" xml:space="preserve">ファイルを準備中...</x:String>
@@ -170,15 +159,11 @@
   <x:String x:Key="Text.Progress.Finalizing" xml:space="preserve">仕上げ処理中...</x:String>
   <x:String x:Key="Text.Progress.CheckingDiskSpace" xml:space="preserve">空き容量を確認中...</x:String>
 
-  <!-- Overwrite Dialog -->
-
-  <!-- Dialog Titles (MessageService) -->
   <x:String x:Key="Text.Dialog.Error" xml:space="preserve">エラー</x:String>
   <x:String x:Key="Text.Dialog.Info" xml:space="preserve">情報</x:String>
   <x:String x:Key="Text.Dialog.Completed" xml:space="preserve">完了</x:String>
   <x:String x:Key="Text.Dialog.Details" xml:space="preserve">詳細: </x:String>
 
-  <!-- Error Messages -->
   <x:String x:Key="Text.Error.FileNotFound" xml:space="preserve">指定されたファイルが見つかりません。\n{0}</x:String>
   <x:String x:Key="Text.Error.FolderNotFound" xml:space="preserve">指定されたファイルまたはフォルダが見つかりません。\n{0}</x:String>
   <x:String x:Key="Text.Error.IpcForwardFailed">起動中の Lhamiel と通信できませんでした。更新処理中の可能性があります。操作は処理されていないため、しばらくしてからもう一度お試しください。</x:String>
@@ -195,12 +180,10 @@
   <x:String x:Key="Text.Error.DeselectAll" xml:space="preserve">全解除処理でエラーが発生しました。</x:String>
   <x:String x:Key="Text.Error.ExtractionTitle" xml:space="preserve">展開エラー</x:String>
 
-  <!-- Shortcut Messages -->
   <x:String x:Key="Text.Shortcut.Created" xml:space="preserve">デスクトップにショートカットを作成しました。</x:String>
   <x:String x:Key="Text.Shortcut.Failed" xml:space="preserve">ショートカットの作成に失敗しました。</x:String>
   <x:String x:Key="Text.Shortcut.Error" xml:space="preserve">ショートカットの作成中にエラーが発生しました。</x:String>
 
-  <!-- Update Messages -->
   <x:String x:Key="Text.Update.Error" xml:space="preserve">⚠ 更新チェック中にエラーが発生しました。</x:String>
   <x:String x:Key="Text.Update.Timeout" xml:space="preserve">更新チェックがタイムアウトしました。</x:String>
   <x:String x:Key="Text.Update.Downloaded" xml:space="preserve">更新をダウンロードしました。適用中...</x:String>
@@ -210,10 +193,10 @@
   <x:String x:Key="Text.Update.RepoNotConfigured" xml:space="preserve">更新元リポジトリが未設定です。</x:String>
   <x:String x:Key="Text.Update.DevSkip" xml:space="preserve">開発環境では更新チェックできません。</x:String>
 
-  <!-- Self Update Dialog (VelopackUpdateDialog.Avalonia) -->
   <x:String x:Key="Text.Close" xml:space="preserve">閉じる</x:String>
   <x:String x:Key="Text.SelfUpdate.Title" xml:space="preserve">ソフトウェアの更新</x:String>
   <x:String x:Key="Text.SelfUpdate.Available" xml:space="preserve">このソフトウェアの新しいバージョンが利用できます: </x:String>
+  <x:String x:Key="Text.SelfUpdate.WaitingForOperations" xml:space="preserve">圧縮・展開が終わりしだい更新します: </x:String>
   <x:String x:Key="Text.SelfUpdate.Checking" xml:space="preserve">更新を確認中…</x:String>
   <x:String x:Key="Text.SelfUpdate.Error" xml:space="preserve">更新の確認に失敗しました！</x:String>
   <x:String x:Key="Text.SelfUpdate.DownloadAndInstall" xml:space="preserve">ダウンロード＆インストール</x:String>
@@ -224,7 +207,6 @@
   <x:String x:Key="Text.Settings.Version.SkippedVersion" xml:space="preserve">{0} のアップデート通知をスキップしています</x:String>
   <x:String x:Key="Text.Settings.Version.ClearSkippedVersion" xml:space="preserve">スキップを取り消す</x:String>
 
-  <!-- Error Handler -->
   <x:String x:Key="Text.ErrorHandler.FileNotFound" xml:space="preserve">アーカイブファイルが見つかりません</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundDetail" xml:space="preserve">指定されたファイルが存在しません: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileNotFoundAction" xml:space="preserve">ファイルパスを確認し、ファイルが存在することを確認してください。</x:String>
@@ -259,7 +241,6 @@
   <x:String x:Key="Text.ErrorHandler.LastModified" xml:space="preserve">最終更新日時: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.FileInfoFailed" xml:space="preserve">ファイル情報の取得に失敗しました</x:String>
 
-  <!-- ディスク容量不足ダイアログ -->
   <x:String x:Key="Text.DiskSpace.Title" xml:space="preserve">ディスク容量不足</x:String>
   <x:String x:Key="Text.DiskSpace.Required" xml:space="preserve">必要な容量:</x:String>
   <x:String x:Key="Text.DiskSpace.Available" xml:space="preserve">空き容量:</x:String>
@@ -269,10 +250,8 @@
   <x:String x:Key="Text.DiskSpace.Retry" xml:space="preserve">再開</x:String>
   <x:String x:Key="Text.DiskSpace.Cancel" xml:space="preserve">キャンセル</x:String>
 
-  <!-- 進捗ダイアログ注意書き -->
   <x:String x:Key="Text.Progress.ConflictNotice" xml:space="preserve">重複するファイルがある場合、この後に確認ダイアログが表示されます</x:String>
 
-  <!-- ファイル競合ダイアログ -->
   <x:String x:Key="Text.Conflict.Header" xml:space="preserve">{0} 件のファイルの競合</x:String>
   <x:String x:Key="Text.Conflict.Description.Compress" xml:space="preserve">アーカイブに含めるファイルを選択してください。複数選択した場合、ファイル名に番号が追加されます。</x:String>
   <x:String x:Key="Text.Conflict.Description.Extract" xml:space="preserve">どのファイルを保存しますか？</x:String>
@@ -282,6 +261,7 @@
   <x:String x:Key="Text.Conflict.Continue" xml:space="preserve">続行</x:String>
   <x:String x:Key="Text.Conflict.Cancel" xml:space="preserve">キャンセル</x:String>
   <x:String x:Key="Text.Conflict.OverwriteAll" xml:space="preserve">すべて上書き</x:String>
+  <x:String x:Key="Text.Conflict.KeepAll" xml:space="preserve">すべて残す</x:String>
   <x:String x:Key="Text.Overwrite.ConfirmTitle" xml:space="preserve">上書きの確認</x:String>
   <x:String x:Key="Text.Overwrite.Header" xml:space="preserve">同じ名前のファイルが既にあります</x:String>
   <x:String x:Key="Text.Overwrite.Description" xml:space="preserve">上書きすると、既存のファイルは新しいアーカイブに置き換わります。</x:String>
@@ -296,18 +276,15 @@
   <x:String x:Key="Text.Overwrite.SourceMore" xml:space="preserve">ほか {0} 件</x:String>
   <x:String x:Key="Text.Overwrite.Overwrite" xml:space="preserve">上書き</x:String>
 
-  <!-- 進捗完了メッセージ -->
-
-  <!-- 情報表示 -->
   <x:String x:Key="Text.Info.Unknown" xml:space="preserve">不明</x:String>
   <x:String x:Key="Text.Info.LicenseLoadFailed" xml:space="preserve">ライセンス情報を読み込めませんでした。</x:String>
 
-  <!-- エラーメッセージ（例外） -->
   <x:String x:Key="Text.Error.DiskSpaceCancelled" xml:space="preserve">ディスク容量不足でキャンセルされました。</x:String>
   <x:String x:Key="Text.Error.UserCancelledExtraction" xml:space="preserve">ユーザーが展開処理をキャンセルしました。</x:String>
   <x:String x:Key="Text.Error.ArchiveNotFound" xml:space="preserve">アーカイブファイルが見つかりません: {0}</x:String>
   <x:String x:Key="Text.Error.PreparationFailed" xml:space="preserve">展開先の準備中にエラーが発生しました。ファイルが使用中か、削除権限がない可能性があります。</x:String>
-  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">展開先への内容移動に失敗しました。元の内容は退避先に残っています。</x:String>
+  <x:String x:Key="Text.Error.MoveFailed" xml:space="preserve">展開先への内容移動に失敗しました。</x:String>
+  <x:String x:Key="Text.Error.OriginalKeptAt" xml:space="preserve">元の内容は次の退避先に残っています:</x:String>
   <x:String x:Key="Text.Error.NoFilesToCompress" xml:space="preserve">圧縮するファイルが指定されていません。</x:String>
   <x:String x:Key="Text.Error.PathNotFound" xml:space="preserve">指定されたパスが見つかりません: {0}</x:String>
   <x:String x:Key="Text.Error.SaveSettingsFailed" xml:space="preserve">設定の保存に失敗しました: {0}</x:String>
@@ -316,25 +293,21 @@
   <x:String x:Key="Text.Error.SettingsUnreadableStartup" xml:space="preserve">settings.json を読み込めなかったため、既定の設定で起動しました。この起動中の変更は保存されません。保存済みの圧縮パスワード・パスワード保護の設定も読めていないため、このまま圧縮するとパスワード保護なしで作成される場合があります。settings.json を開いている他の Lhamiel やアプリがないか確認し、Lhamiel を再起動してください。</x:String>
   <x:String x:Key="Text.Error.SettingsUnreadableExternalChange" xml:space="preserve">settings.json を読めていないため、この操作（右クリックメニュー・ファイルの関連付け・アイコン・ショートカットの変更）は適用できません。アプリを再起動してください。</x:String>
 
-  <!-- パス検証メッセージ -->
   <x:String x:Key="Text.Validation.PathCheckFailed" xml:space="preserve">パスの検証に失敗しました: {0}</x:String>
   <x:String x:Key="Text.Error.ProtectedDirectory" xml:space="preserve">'{0}' はシステムによって保護されているため、上書きできません。別の場所を選択してください。</x:String>
   <x:String x:Key="Text.Compressor.Processing" xml:space="preserve">圧縮処理中...</x:String>
 
   <x:String x:Key="Text.Error.ZipSlipDetected" xml:space="preserve">アーカイブに展開先の外側を指す不正なエントリが含まれています: {0}</x:String>
 
-  <!-- Password Dialog -->
   <x:String x:Key="Text.Password.Title" xml:space="preserve">パスワードの入力</x:String>
   <x:String x:Key="Text.Password.Message" xml:space="preserve">このアーカイブはパスワードで保護されています。展開するためのパスワードを入力してください。</x:String>
   <x:String x:Key="Text.Password.Placeholder" xml:space="preserve">パスワード</x:String>
   <x:String x:Key="Text.Password.WrongPasswordRetry" xml:space="preserve">パスワードが間違っています。もう一度入力してください。</x:String>
 
-  <!-- Encryption-related error -->
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPassword" xml:space="preserve">パスワードが必要、または不一致です</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordDetail" xml:space="preserve">このアーカイブはパスワード保護されています。パスワードが指定されていない、または一致しませんでした: {0}</x:String>
   <x:String x:Key="Text.ErrorHandler.EncryptedOrWrongPasswordAction" xml:space="preserve">もう一度展開し、正しいパスワードを入力してください。</x:String>
 
-  <!-- パスワード保護 (v1.0.181+) -->
   <x:String x:Key="Text.Settings.Compression.PasswordHeader" xml:space="preserve">パスワード保護</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePassword" xml:space="preserve">パスワードで保護する</x:String>
   <x:String x:Key="Text.Settings.Compression.EnablePasswordDescription" xml:space="preserve">ZIP は AES-256 (WinZip AE-2)、7z は AES-256 で暗号化します。</x:String>
@@ -351,7 +324,6 @@
   <x:String x:Key="Text.Settings.Compression.ChangeSavedPassword" xml:space="preserve">パスワードを変更</x:String>
   <x:String x:Key="Text.Settings.Compression.ClearSavedPassword" xml:space="preserve">パスワードを削除</x:String>
 
-  <!-- PasswordDialog CompressNew モード -->
   <x:String x:Key="Text.Password.SetTitle" xml:space="preserve">パスワードの設定</x:String>
   <x:String x:Key="Text.Password.SetMessage" xml:space="preserve">アーカイブを暗号化するためのパスワードを設定してください。確認のため 2 回入力します。</x:String>
   <x:String x:Key="Text.Password.ConfirmPlaceholder" xml:space="preserve">パスワード (確認)</x:String>
@@ -359,20 +331,17 @@
   <x:String x:Key="Text.Password.EmptyPasswordWarning" xml:space="preserve">パスワードを入力してください。</x:String>
   <x:String x:Key="Text.Password.TooShortWarning" xml:space="preserve">パスワードは 4 文字以上で入力してください。</x:String>
 
-  <!-- Confirm ダイアログ -->
   <x:String x:Key="Text.Confirm.WipeSavedPassword.Title" xml:space="preserve">保存済みパスワードを削除しますか？</x:String>
   <x:String x:Key="Text.Confirm.WipeSavedPassword.Message" xml:space="preserve">「ドロップごとに確認」に切り替えると、現在保存されているパスワードは削除されます。よろしいですか？</x:String>
   <x:String x:Key="Text.Confirm.ClearSavedPassword.Title" xml:space="preserve">保存済みパスワードを削除しますか？</x:String>
   <x:String x:Key="Text.Confirm.ClearSavedPassword.Message" xml:space="preserve">保存されているパスワードを削除します。次回圧縮時にもう一度入力が必要になります。よろしいですか？</x:String>
 
-  <!-- 通知 -->
   <x:String x:Key="Text.Notify.SavedPasswordDecryptFailed" xml:space="preserve">保存されていたパスワードを復元できませんでした (別 PC からの設定コピー / Windows パスワードのリセット等が原因の可能性があります)。再度パスワードを設定してください。</x:String>
   <x:String x:Key="Text.Notify.SavedPasswordZipAsciiOnly" xml:space="preserve">保存済みパスワードには ZIP 形式で使用できない文字が含まれています (ASCII 文字のみ対応)。この圧縮で使用するパスワードを入力してください (保存済みパスワードは変更されません)。</x:String>
   <x:String x:Key="Text.Notify.SavedPasswordTooShort" xml:space="preserve">保存されているパスワードが短すぎるため使用できません（{0} 文字以上が必要です）。新しいパスワードを設定してください。</x:String>
   <x:String x:Key="Text.Notify.PartialSkipWithPassword" xml:space="preserve">{0} 件のファイルがアクセス不能でスキップされました。残りのファイルでパスワード保護アーカイブを作成しました。</x:String>
   <x:String x:Key="Text.Notify.NothingToCompress" xml:space="preserve">圧縮するファイルが残らなかったため、アーカイブは作成されませんでした。</x:String>
 
-  <!-- パスワード関連エラー -->
   <x:String x:Key="Text.Error.AllSourcesInaccessible" xml:space="preserve">すべてのファイルがアクセス不能のため圧縮を中止しました。空のアーカイブは作成していません。</x:String>
   <x:String x:Key="Text.Error.PasswordNotSupportedByFormat" xml:space="preserve">{0} 形式はパスワード保護をサポートしていません。ZIP または 7z を選択してください。</x:String>
   <x:String x:Key="Text.Error.LzhEntryTooLarge" xml:space="preserve">LZHでは1ファイル{1} MiBまでです。上限を超えたファイル: {0}</x:String>

@@ -23,7 +23,6 @@
     TransparencyLevelHint="AcrylicBlur"
     WindowStartupLocation="CenterOwner">
     <Panel>
-        <!-- アクリルブラー背景 -->
         <ExperimentalAcrylicBorder IsHitTestVisible="False">
             <ExperimentalAcrylicBorder.Material>
                 <ExperimentalAcrylicMaterial
@@ -31,14 +30,12 @@
                     TintColor="{DynamicResource Color.Window}" />
             </ExperimentalAcrylicBorder.Material>
         </ExperimentalAcrylicBorder>
-        <!-- 白いデスクトップが透けても文字とのコントラストを保つテーマ色のスクリム -->
         <Border
             Background="{DynamicResource Brush.Window}"
             IsHitTestVisible="False"
             Opacity="0.5" />
     <Grid x:Name="DialogBody" RowDefinitions="Auto,Auto,Auto,*,Auto">
 
-        <!-- ヘッダー -->
         <TextBlock
             x:Name="HeaderText"
             Grid.Row="0"
@@ -48,7 +45,6 @@
             Foreground="{DynamicResource Brush.FG1}"
             Text="{DynamicResource Text.Conflict.Header}" />
 
-        <!-- サブヘッダー -->
         <TextBlock
             x:Name="DescriptionText"
             Grid.Row="1"
@@ -57,7 +53,6 @@
             Foreground="{DynamicResource Brush.FG2}"
             TextWrapping="Wrap" />
 
-        <!-- 同一ファイルスキップ -->
         <CheckBox
             x:Name="SkipIdenticalCheckBox"
             Grid.Row="2"
@@ -65,7 +60,6 @@
             Content="{DynamicResource Text.Conflict.SkipIdentical}"
             FontSize="12" />
 
-        <!-- 列ヘッダー + ファイルリスト（パネル囲み） -->
         <Border
             Grid.Row="3"
             Background="{DynamicResource Brush.Container}"
@@ -74,14 +68,12 @@
             CornerRadius="8"
             ClipToBounds="True">
             <Grid RowDefinitions="Auto,*">
-                <!-- 列ヘッダー（一括チェック） -->
                 <Grid
                     x:Name="ColumnHeaders"
                     Grid.Row="0"
                     Margin="10,8,10,4"
                     ColumnDefinitions="*,*" />
 
-                <!-- ファイルリスト -->
                 <ScrollViewer
                     Grid.Row="1"
                     VerticalScrollBarVisibility="Auto"
@@ -90,7 +82,6 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="view:ConflictRowViewModel">
                             <StackPanel IsVisible="{Binding IsVisible}">
-                                <!-- ファイル名ヘッダー（空の場合は非表示） -->
                                 <Border
                                     Padding="10,6"
                                     Background="{DynamicResource Brush.Container}"
@@ -98,7 +89,6 @@
                                     BorderThickness="0,0,0,1"
                                     IsVisible="{Binding HasFileName}">
                                     <Panel>
-                                        <!-- グループ一括チェック（圧縮時） -->
                                         <CheckBox
                                             IsChecked="{Binding IsGroupSelected}"
                                             IsVisible="{Binding ShowGroupCheckBox}"
@@ -107,7 +97,6 @@
                                             FontWeight="SemiBold"
                                             MinHeight="0"
                                             Padding="4,0" />
-                                        <!-- テキストラベル（展開時） -->
                                         <TextBlock
                                             IsVisible="{Binding ShowGroupLabel}"
                                             Margin="4,1"
@@ -118,10 +107,8 @@
                                     </Panel>
                                 </Border>
 
-                                <!-- 左右2ペイン -->
                                 <Grid ColumnDefinitions="*,Auto,*">
 
-                                    <!-- 左ペイン -->
                                     <Border
                                         Grid.Column="0"
                                         Padding="10,6"
@@ -133,7 +120,8 @@
                                                 MinHeight="0"
                                                 VerticalAlignment="Center"
                                                 AutomationProperties.Name="{Binding Left.AutomationName}"
-                                                IsChecked="{Binding Left.IsSelected}" />
+                                                IsChecked="{Binding Left.IsSelected}"
+                                                IsEnabled="{Binding !Left.IsSkipped}" />
                                             <Image
                                                 Grid.Column="1"
                                                 Width="32"
@@ -145,7 +133,6 @@
                                                 Grid.Column="2"
                                                 VerticalAlignment="Center"
                                                 Spacing="2">
-                                                <!-- 圧縮時: パス名表示 -->
                                                 <TextBlock
                                                     FontSize="12"
                                                     FontWeight="SemiBold"
@@ -154,12 +141,10 @@
                                                     Text="{Binding Left.ParentFolderName}"
                                                     TextTrimming="CharacterEllipsis"
                                                     ToolTip.Tip="{Binding Left.FullPathDisplay}" />
-                                                <!-- 日付 -->
                                                 <TextBlock
                                                     FontSize="12"
                                                     Foreground="{DynamicResource Brush.FG2}"
                                                     Text="{Binding Left.LastModifiedDisplay}" />
-                                                <!-- サイズ -->
                                                 <TextBlock
                                                     FontSize="12"
                                                     Foreground="{DynamicResource Brush.FG2}"
@@ -168,13 +153,11 @@
                                         </Grid>
                                     </Border>
 
-                                    <!-- 中央セパレータ -->
                                     <Border
                                         Grid.Column="1"
                                         Width="1"
                                         Background="{DynamicResource Brush.Border}" />
 
-                                    <!-- 右ペイン -->
                                     <Border
                                         Grid.Column="2"
                                         Padding="10,6"
@@ -186,7 +169,8 @@
                                                 MinHeight="0"
                                                 VerticalAlignment="Center"
                                                 AutomationProperties.Name="{Binding Right.AutomationName}"
-                                                IsChecked="{Binding Right.IsSelected}" />
+                                                IsChecked="{Binding Right.IsSelected}"
+                                                IsEnabled="{Binding !Right.IsSkipped}" />
                                             <Image
                                                 Grid.Column="1"
                                                 Width="32"
@@ -198,7 +182,6 @@
                                                 Grid.Column="2"
                                                 VerticalAlignment="Center"
                                                 Spacing="2">
-                                                <!-- 圧縮時: パス名表示 -->
                                                 <TextBlock
                                                     FontSize="12"
                                                     FontWeight="SemiBold"
@@ -207,12 +190,10 @@
                                                     Text="{Binding Right.ParentFolderName}"
                                                     TextTrimming="CharacterEllipsis"
                                                     ToolTip.Tip="{Binding Right.FullPathDisplay}" />
-                                                <!-- 日付 -->
                                                 <TextBlock
                                                     FontSize="12"
                                                     Foreground="{DynamicResource Brush.FG2}"
                                                     Text="{Binding Right.LastModifiedDisplay}" />
-                                                <!-- サイズ -->
                                                 <TextBlock
                                                     FontSize="12"
                                                     Foreground="{DynamicResource Brush.FG2}"
@@ -222,7 +203,6 @@
                                     </Border>
                                 </Grid>
 
-                                <!-- 行間セパレータ -->
                                 <Border
                                     Height="1"
                                     Background="{DynamicResource Brush.Border}" />
@@ -235,7 +215,6 @@
             </Grid>
         </Border>
 
-        <!-- フッター: 全て上書き + ボタン -->
         <Grid x:Name="DialogActions"
             Grid.Row="4"
             Margin="0,14,0,0"
@@ -247,6 +226,13 @@
                 IsVisible="False"
                 Click="OverwriteAllButton_Click"
                 Content="{DynamicResource Text.Conflict.OverwriteAll}" />
+            <Button
+                x:Name="KeepAllButton"
+                Grid.Column="0"
+                MinWidth="110"
+                IsVisible="False"
+                Click="KeepAllButton_Click"
+                Content="{DynamicResource Text.Conflict.KeepAll}" />
             <Button
                 x:Name="ContinueButton"
                 Grid.Column="2"

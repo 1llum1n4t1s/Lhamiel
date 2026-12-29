@@ -28,7 +28,7 @@ public class FileDeletionTimingTests
             (remaining, "remaining.txt"),
             (deleted, "deleted.txt"),
         ];
-        File.Delete(deleted); // スキャン後にファイルを削除
+        File.Delete(deleted);
 
         await ArchiveCompressor.CompressFilesAsync(
             [temp.Path], archivePath, Format.Zip,

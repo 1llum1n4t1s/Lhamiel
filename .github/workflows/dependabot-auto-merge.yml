@@ -16,7 +16,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 判定は読み取り権限のジョブで行い、書き込み権限はマージだけを行うジョブに限る。
   verify:
     if: >-
       github.repository_owner == '1llum1n4t1s' &&
@@ -41,7 +40,6 @@ jobs:
           EXCLUDED_PATHS: '[]'
         with:
           script: |
-            // GitHub Actions の信頼済み既定ブランチ上で実行する。PR のコードは実行しない。
             const {owner, repo} = context.repo;
             const required = JSON.parse(process.env.REQUIRED_WORKFLOWS);
             const repository = (await github.rest.repos.get({owner, repo})).data;
@@ -49,7 +47,6 @@ jobs:
             const botId = 49699333;
             const report = [];
             const candidates = [];
-            // GitHubがmergeableを計算中（null）の間は短く待って取り直す。
             const settle = async number => {
               let current;
               for (let attempt = 0; attempt < 5; attempt++) {
@@ -71,7 +68,6 @@ jobs:
               const before = lines.filter(line => line[0] === '-').map(line => line.slice(1));
               const after = lines.filter(line => line[0] === '+').map(line => line.slice(1));
               if (!before.length || before.length !== after.length) return false;
-              // uses の値は引用符で囲まれていてもよい（"actions/setup-dotnet@<sha>" など）。
               const normalize = line => line.replace(/(uses:\s*["']?[^\s@"']+@)[A-Za-z0-9._/-]+/g, '$1<VERSION>');
               return before.every((line, i) => /^\s*(?:-\s*)?uses:\s*["']?[^\s@"']+@[A-Za-z0-9._/-]+["']?(?:\s*#.*)?$/.test(line)
                 && /^\s*(?:-\s*)?uses:\s*["']?[^\s@"']+@[A-Za-z0-9._/-]+["']?(?:\s*#.*)?$/.test(after[i])
@@ -91,7 +87,6 @@ jobs:
               const manifest = /(^|\/)(?:Package\.swift|Package\.resolved|vcpkg\.json|vcpkg-configuration\.json|rust-toolchain(?:\.toml)?|Directory\.Build\.(?:props|targets)|package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|Cargo\.toml|Cargo\.lock|Gemfile|Gemfile\.lock|pubspec\.yaml|pubspec\.lock|global\.json|packages\.config|packages(?:\.[A-Za-z0-9_-]+)*\.lock\.json|Directory\.Packages\.props|requirements[^/]*\.txt|setup\.py|setup\.cfg|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(?:\.lock)?|build\.gradle(?:\.kts)?|settings\.gradle(?:\.kts)?|gradle\.properties|libs\.versions\.toml|gradle-wrapper\.properties|gradle\.lockfile|[^/]+\.lockfile|\.terraform\.lock\.hcl)$/.test(name)
                 || /\.(?:csproj|fsproj|vbproj|tf)$/.test(name);
               if (manifest) return true;
-              // 既存submoduleのcommit差分だけを許可し、URL変更や通常コードは許可しない。
               if (file.status !== 'modified' || !file.patch) return false;
               const lines = file.patch.split('\n').filter(line => /^[+-]/.test(line) && !/^\+\+\+|^---/.test(line));
               if (lines.length !== 2) return false;
@@ -109,7 +104,6 @@ jobs:
               }
             }
             
-            // 依存の固定・差し替え定義（overrides / resolutions / patchedDependencies）と、信頼する依存・workspaces は人手で確認する。
             const canonicalJson = value => JSON.stringify(value, (key, item) => item && typeof item === 'object' && !Array.isArray(item)
               ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
             const protectedSection = manifest => canonicalJson({
@@ -122,7 +116,6 @@ jobs:
               if (/(^|\/)patches\//.test(file.filename)) return true;
               if (!/(^|\/)package\.json$/.test(file.filename)) return false;
               try {
-                // 取得の一時的な失敗を保護対象の変更と取り違えないよう、404 以外は間を空けて取り直す。
                 const getContent = async (ref, attempt = 1) => {
                   try {
                     return await github.rest.repos.getContent({owner, repo, path: file.filename, ref});
@@ -160,7 +153,6 @@ jobs:
               let pr = (await github.rest.pulls.get({owner, repo, pull_number: item.number})).data;
               if (pr.state !== 'open' || pr.draft || pr.user?.id !== botId || pr.head.repo?.id !== repository.id || pr.base.ref !== branch) continue;
               const sha = pr.head.sha;
-              // PRのbase.shaは作成時点の値を返すことがあるため、既定ブランチを直接取得する。
               const baseSha = (await github.rest.repos.getBranch({owner, repo, branch})).data.commit.sha;
               const files = await github.paginate(github.rest.pulls.listFiles, {owner, repo, pull_number: pr.number, per_page: 100});
               const blocked = files.find(file => excluded.some(prefix => file.filename.startsWith(prefix) || file.previous_filename?.startsWith(prefix)));
@@ -208,7 +200,6 @@ jobs:
               }
               if (!verified) continue;
               const checks = await github.paginate(github.rest.checks.listForRef, {owner, repo, ref: sha, filter: 'latest', per_page: 100});
-              // 同じ自動マージ処理の実行中checkだけを除き、他のcheckの失敗・未完了は保留する。
               const selfRun = `/actions/runs/${context.runId}`;
               const others = checks.filter(check => !check.details_url?.includes(selfRun));
               if (others.some(check => check.status !== 'completed' || !['success', 'neutral', 'skipped'].includes(check.conclusion))) {
@@ -220,7 +211,6 @@ jobs:
                 held(pr, `commit statusが${statuses.state}のため保留`);
                 continue;
               }
-              // headが変わっていないことは必須。baseだけが進んだ場合は、競合が無ければマージ可能として扱う。
               pr = await settle(pr.number);
               if (pr.state !== 'open' || pr.head.sha !== sha) {
                 held(pr, 'headが変化したため再検証を待機');
@@ -249,8 +239,6 @@ jobs:
       pull-requests: write
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
-      # マージ後に既定ブランチで起動する workflow（ファイル名または .github/workflows/xxx.yml のパスのJSON配列、通常は []）。
-      # ジョブの if は env を参照できないため、dispatch ジョブの起動判定に使えるよう、この1か所に置く。
       post_merge_workflows: '[".github/workflows/dotnet-build.yml"]'
     steps:
       - name: Merge verified Dependabot updates
@@ -269,7 +257,6 @@ jobs:
               report.push(`- #${pr.number}: ${reason}`);
             };
             const mergeMethod = repository.allow_squash_merge ? 'squash' : repository.allow_merge_commit ? 'merge' : 'rebase';
-            // GitHubがmergeableを計算中（null）の間は短く待って取り直す。
             const settle = async number => {
               let current;
               for (let attempt = 0; attempt < 5; attempt++) {
@@ -279,7 +266,6 @@ jobs:
               }
               return current;
             };
-            // 先にマージしたPRでbaseが進んでも、headが同じで競合が無ければ、この実行の中でマージする。
             let merged = false;
             for (const candidate of candidates) {
               const pr = await settle(candidate.number);
@@ -297,7 +283,6 @@ jobs:
               }
               try {
                 const result = (await github.rest.pulls.merge({owner, repo, pull_number: pr.number, sha: candidate.sha, merge_method: mergeMethod})).data;
-                // 途中で後続の処理が失敗しても、1件以上マージ済みなら dispatch ジョブが起動できるよう、マージ成功の時点で出力する。
                 if (result.merged) {
                   merged = true;
                   core.setOutput('merged', 'true');
@@ -310,7 +295,6 @@ jobs:
             }
             core.setOutput('merged', merged ? 'true' : 'false');
             await core.summary.addHeading('Dependabot auto-merge (merge)').addRaw(report.join('\n') || '対象PRなし').write();
-  # GITHUB_TOKEN によるマージでは既定ブランチの push トリガーのCIが起動しないため、有効なリポジトリだけ、マージ後に workflow_dispatch で起動する。
   dispatch:
     needs: merge
     if: ${{ !cancelled() && needs.merge.outputs.merged == 'true' && needs.merge.outputs.post_merge_workflows != '' && needs.merge.outputs.post_merge_workflows != '[]' }}
@@ -327,13 +311,11 @@ jobs:
           script: |
             const {owner, repo} = context.repo;
             const report = [];
-            // 失敗は警告にとどめ、1件の失敗で残りの起動を止めない（マージは済んでいる）。
             const warn = message => {
               core.warning(message);
               report.push(`- ${message}`);
             };
             try {
-              // 全トリガーの payload に repository がある。API 呼び出しを使わない。
               const ref = context.payload.repository?.default_branch;
               if (!ref) {
                 warn('既定ブランチを payload から取得できなかったため、workflow を起動しない');

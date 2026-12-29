@@ -18,6 +18,34 @@ public static class MessageService
         Success,
     }
 
+    [ThreadStatic]
+    private static bool _keepOpen;
+
+    /// <summary>いま表示を依頼されている案内が、全体取消でも閉じないものか。</summary>
+    internal static bool IsKeepingOpen => _keepOpen;
+
+    /// <summary>このプロセスで退避先を案内したか。案内した処理は、取消ではなく失敗として数える。</summary>
+    internal static bool RetainedLocationsShown { get; set; }
+
+    /// <summary>
+    /// 退避先の案内を、全体取消でも閉じないダイアログとして表示する。
+    /// <paramref name="show"/> は、戻る前にこのサービスの表示を呼ぶこと。
+    /// </summary>
+    internal static Task ShowRetainedLocationsAsync(Func<Task> show)
+    {
+        RetainedLocationsShown = true;
+        var previous = _keepOpen;
+        _keepOpen = true;
+        try
+        {
+            return show();
+        }
+        finally
+        {
+            _keepOpen = previous;
+        }
+    }
+
     /// <summary>
     /// アクティブなウィンドウを取得する
     /// </summary>
@@ -38,12 +66,24 @@ public static class MessageService
     /// </summary>
     private static Window? GetActiveWindowInternal(IClassicDesktopStyleApplicationLifetime desktop)
     {
-        var activeWindow = desktop.Windows.FirstOrDefault(w => w.IsActive && w.IsVisible);
-        if (activeWindow != null) return activeWindow;
-        var lastVisibleWindow = desktop.Windows.LastOrDefault(w => w.IsVisible);
-        if (lastVisibleWindow != null) return lastVisibleWindow;
-        return desktop.MainWindow;
+        return SelectOwnerWindow(desktop.Windows, desktop.MainWindow, w => w.IsActive, w => w.IsVisible);
     }
+
+    /// <summary>
+    /// ダイアログの親を選ぶ。表示中の窓だけを対象にし（閉じた窓は非表示）、無ければ null（親なしで表示）。
+    /// </summary>
+    internal static T? SelectOwnerWindow<T>(
+        IEnumerable<T> windows, T? mainWindow, Func<T, bool> isActive, Func<T, bool> isVisible)
+        where T : class
+        => windows.FirstOrDefault(w => isActive(w) && isVisible(w))
+            ?? windows.LastOrDefault(isVisible)
+            ?? (mainWindow is not null && isVisible(mainWindow) ? mainWindow : null);
+
+    /// <summary>ダイアログの親にできる MainWindow（閉じた・非表示なら null）。UI スレッドから呼ぶ。</summary>
+    internal static Window? GetVisibleMainWindow()
+        => Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { IsVisible: true } window }
+            ? window
+            : null;
 
     /// <summary>
     /// メッセージボックスを表示する共通処理
@@ -58,12 +98,16 @@ public static class MessageService
         if (writeDisplayLog)
             Logger.Log($"{kind}メッセージ表示: {title} - {message}", logLevel);
 
+        var keepOpen = _keepOpen;
         return RunOnUiThreadAsync(async () =>
         {
-            var owner = await GetActiveWindowAsync();
-            // 利用者向けエラー詳細にも利用者を特定するパス要素を出さない (AGENTS.md の「利用者を特定するパスをログや診断情報へ出さない」規約に準じる)。ログ側は変えない
+            var owner = keepOpen ? null : await GetActiveWindowAsync();
             var dialog = new MessageDialog(
-                kind == MessageKind.Error ? Logger.MaskForDisplay(message) : message, title);
+                kind == MessageKind.Error ? Logger.MaskForDisplay(message) : message, title)
+            {
+                KeepsOpenOnGroupCancellation = keepOpen,
+                Topmost = keepOpen,
+            };
             _ = await dialog.ShowAsync(owner);
         });
     }

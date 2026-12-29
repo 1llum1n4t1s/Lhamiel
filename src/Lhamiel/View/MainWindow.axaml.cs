@@ -10,10 +10,20 @@ namespace Lhamiel.View;
 /// </summary>
 public partial class MainWindow : Window
 {
+    /// <summary>閉じた後は true。閉じた窓は再表示できないため、呼び出し側は作り直す。</summary>
+    internal bool IsClosed { get; private set; }
+
     /// <summary>
     /// MainWindow のコンストラクタ
     /// </summary>
-    public MainWindow()
+    public MainWindow() : this(null)
+    {
+    }
+
+    /// <summary>
+    /// <paramref name="existingViewModel"/> があれば使い回す（ViewModel はアプリ全体で 1 つ）。
+    /// </summary>
+    internal MainWindow(MainWindowViewModel? existingViewModel)
     {
         try
         {
@@ -28,20 +38,26 @@ public partial class MainWindow : Window
                 w.Show();
                 w.Activate();
             }
-            var viewModel = new MainWindowViewModel(pickExtractionFolder, pickCompressionFolder, ShowProgressWindow);
+            var viewModel = existingViewModel
+                ?? new MainWindowViewModel(pickExtractionFolder, pickCompressionFolder, ShowProgressWindow);
+            existingViewModel?.AttachFolderPickers(pickExtractionFolder, pickCompressionFolder);
             DataContext = viewModel;
             InitDirModeRadioButtons(viewModel.SelectedDirectoryStructureMode);
             InitPasswordModeRadioButtons(viewModel.PasswordMode);
-            // VM の PasswordMode 変化を購読して radio button を同期する (CodeRabbit #3381138457)。
-            // wipe キャンセル時の rollback だけでなく、将来 LoadFromSettings 経由で外部から
-            // PasswordMode が変わる経路でも自動追従する一般化された方式。
-            viewModel.PropertyChanged += (_, e) =>
+            void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
             {
                 if (e.PropertyName == nameof(MainWindowViewModel.PasswordMode))
                 {
                     Avalonia.Threading.Dispatcher.UIThread.Post(
                         () => InitPasswordModeRadioButtons(viewModel.PasswordMode));
                 }
+            }
+
+            viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            Closed += (_, _) =>
+            {
+                IsClosed = true;
+                viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             };
         }
         catch (Exception ex)

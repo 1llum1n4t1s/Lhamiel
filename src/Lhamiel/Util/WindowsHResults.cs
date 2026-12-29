@@ -15,44 +15,30 @@ namespace Lhamiel.Util;
 /// </summary>
 internal static class WindowsHResults
 {
-    // ファイル/パス不在系
-    internal const int ErrorFileNotFound = unchecked((int)0x80070002);   // ERROR_FILE_NOT_FOUND
-    internal const int ErrorPathNotFound = unchecked((int)0x80070003);   // ERROR_PATH_NOT_FOUND
+    internal const int ErrorFileNotFound = unchecked((int)0x80070002);
+    internal const int ErrorPathNotFound = unchecked((int)0x80070003);
 
-    // 書込/容量系
-    internal const int ErrorDiskFull = unchecked((int)0x80070070);        // ERROR_DISK_FULL
-    internal const int ErrorHandleDiskFull = unchecked((int)0x80070027);  // ERROR_HANDLE_DISK_FULL
+    internal const int ErrorDiskFull = unchecked((int)0x80070070);
+    internal const int ErrorHandleDiskFull = unchecked((int)0x80070027);
 
-    // ロック/共有違反系（リトライ対象）
-    internal const int ErrorSharingViolation = unchecked((int)0x80070020);  // ERROR_SHARING_VIOLATION
-    internal const int ErrorLockViolation = unchecked((int)0x80070021);     // ERROR_LOCK_VIOLATION
+    internal const int ErrorSharingViolation = unchecked((int)0x80070020);
+    internal const int ErrorLockViolation = unchecked((int)0x80070021);
 
-    // 重複ファイル系
-    internal const int ErrorFileExists = unchecked((int)0x80070050);     // ERROR_FILE_EXISTS
-    internal const int ErrorAlreadyExists = unchecked((int)0x800700B7);  // ERROR_ALREADY_EXISTS
+    internal const int ErrorFileExists = unchecked((int)0x80070050);
+    internal const int ErrorAlreadyExists = unchecked((int)0x800700B7);
 
-    // 名前長系
-    internal const int ErrorFilenameExcedRange = unchecked((int)0x800700CE); // ERROR_FILENAME_EXCED_RANGE
+    internal const int ErrorFilenameExcedRange = unchecked((int)0x800700CE);
 
-    // 破損系（7z.dll / Windows が返す CRC・データ不正・フォーマット異常）
-    internal const int ErrorCrc = unchecked((int)0x80070017);            // ERROR_CRC
-    internal const int ErrorInvalidData = unchecked((int)0x8007000D);    // ERROR_INVALID_DATA
-    internal const int ErrorBadFormat = unchecked((int)0x8007000B);      // ERROR_BAD_FORMAT
-    internal const int ErrorFileCorrupt = unchecked((int)0x80070570);    // ERROR_FILE_CORRUPT
-    internal const int ErrorDiskCorrupt = unchecked((int)0x80070571);    // ERROR_DISK_CORRUPT
+    internal const int ErrorCrc = unchecked((int)0x80070017);
+    internal const int ErrorInvalidData = unchecked((int)0x8007000D);
+    internal const int ErrorBadFormat = unchecked((int)0x8007000B);
+    internal const int ErrorFileCorrupt = unchecked((int)0x80070570);
+    internal const int ErrorDiskCorrupt = unchecked((int)0x80070571);
 
-    // デバイス切断・準備不可系（USB SSD のスリープによる一時切断、NAS タイムアウト等）
-    // ⚠️ RTK レビュー #F-003 対応: 過去事例「23.5GiB 7z 破損 (1Work.7z)」の原因が USB ドライブ
-    // 切断による ERROR_DEV_NOT_EXIST だったため、明示的に分類してリトライ対象から除外する
-    // （リトライしても復旧しない、かつユーザーに再接続を促すべきエラー）。
-    // Codex P2 指摘対応: 旧値 0x800703E3 は ERROR_OPERATION_ABORTED (995) であって
-    // ERROR_DEV_NOT_EXIST ではない。正しい値は 55 (0x37) = HRESULT 0x80070037。
-    // 旧値のままだと実際の USB / NAS 切断が DeviceDisconnected として分類されず
-    // 無駄リトライに回り、逆に aborted operation が誤って切断扱いされていた。
-    internal const int ErrorDevNotExist = unchecked((int)0x80070037);    // ERROR_DEV_NOT_EXIST (Win32 55)
-    internal const int ErrorNotReady = unchecked((int)0x80070015);       // ERROR_NOT_READY
-    internal const int ErrorBadNetpath = unchecked((int)0x80070035);     // ERROR_BAD_NETPATH
-    internal const int ErrorNetworkBusy = unchecked((int)0x80070036);    // ERROR_NETWORK_BUSY
+    internal const int ErrorDevNotExist = unchecked((int)0x80070037);
+    internal const int ErrorNotReady = unchecked((int)0x80070015);
+    internal const int ErrorBadNetpath = unchecked((int)0x80070035);
+    internal const int ErrorNetworkBusy = unchecked((int)0x80070036);
 
     /// <summary>
     /// 外部デバイス切断 / ネットワーク不通系のエラーかどうか。

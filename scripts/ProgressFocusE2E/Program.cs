@@ -84,7 +84,6 @@ internal static class Probe
                     Write(locale + "-cancel.json", new { individualCancellation, firstCancelled = firstToken.IsCancellationRequested, secondCancelled = secondToken.IsCancellationRequested, second.IsVisible });
                     if (!Before && (!identitiesDistinct || !fullTargets || !individualCancellation)) throw new InvalidOperationException("Progress identity / cancellation contract failed");
                     foreach (var w in windows) w.Close(); windows.Clear();
-                    // 存在確認を伴わない表示試験。実ドライブや UNC share は読み書きしない。
                     var rootSnapshots = new List<object>();
                     foreach (var rootTarget in new[] { @"C:\", @"D:\", @"\\ProgressFocus.invalid\share\" })
                     {

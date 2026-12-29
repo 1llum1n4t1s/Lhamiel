@@ -106,11 +106,9 @@ internal class DialogPreviewContainer
             var pw = new ProgressWindow(App.Text("Progress.Compressing"));
             pw.Show();
 
-            // ① マーキー表示（一時コピー中）
             pw.SetIndeterminate(App.Text("Progress.PreparingFiles"));
             await Task.Delay(3000);
 
-            // ② 通常進捗に戻る（圧縮処理中）
             for (var i = 0; i <= 100; i += 5)
             {
                 pw.UpdateProgress(i);
@@ -131,7 +129,6 @@ internal class DialogPreviewContainer
             var pw = new ProgressWindow(App.Text("Progress.Extracting"));
             pw.Show();
 
-            // ① 展開進捗（0% → 100%）
             for (var i = 0; i <= 100; i += 10)
             {
                 pw.UpdateProgress(i);
@@ -140,11 +137,9 @@ internal class DialogPreviewContainer
 
             await Task.Delay(500);
 
-            // ② マーキー表示（ファイル配置中）
             pw.SetIndeterminate(App.Text("Progress.MovingFiles"));
             await Task.Delay(3000);
 
-            // ③ 完了
             pw.UpdateProgress(100);
             await Task.Delay(500);
             pw.CloseSafe();
@@ -178,12 +173,6 @@ internal class DialogPreviewContainer
         });
     }
 
-    private static Avalonia.Controls.Window? GetMainWindow()
-    {
-        return Avalonia.Application.Current?.ApplicationLifetime
-            is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
-            ? desktop.MainWindow
-            : null;
-    }
+    private static Avalonia.Controls.Window? GetMainWindow() => MessageService.GetVisibleMainWindow();
 }
 #endif

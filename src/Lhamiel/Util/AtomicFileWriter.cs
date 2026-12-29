@@ -35,7 +35,7 @@ internal static class AtomicFileWriter
     /// <c>File.WriteAllText(path, content)</c> 相当にしたい場合は BOM なし UTF-8、
     /// <c>File.WriteAllText(path, content, Encoding.UTF8)</c> 相当にしたい場合は <see cref="Encoding.UTF8"/>（BOM あり）を渡す。
     /// </param>
-    /// <param name="retryInitialDelayMs">上書き Move の再試行で最初に待つミリ秒（以後倍増）。本番は既定値のまま使い、テストだけが短くする。</param>
+    /// <param name="retryInitialDelayMs">上書き Move の再試行で最初に待つミリ秒（以後倍増）。UI を待たせたくない呼び出し元とテストが短くする。</param>
     internal static void WriteAllText(string destinationPath, string content, Encoding encoding,
         int retryInitialDelayMs = LockedFileRetryPolicy.DefaultInitialDelayMs)
     {
@@ -43,7 +43,6 @@ internal static class AtomicFileWriter
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(encoding);
 
-        // GUID 付き一時ファイル名で並列書込時の衝突も回避する（従来の命名を維持）。
         var tmpPath = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
         try
         {
@@ -54,9 +53,8 @@ internal static class AtomicFileWriter
         }
         catch
         {
-            // tmp の後始末（best-effort）。削除失敗は無視し、元の例外を優先して再スローする。
             try { if (File.Exists(tmpPath)) File.Delete(tmpPath); }
-            catch { /* best-effort: 残骸は本体に影響しないため無視する */ }
+            catch { }
             throw;
         }
     }
@@ -96,7 +94,6 @@ internal static class AtomicFileWriter
             }
             catch (IOException) when (File.Exists(destinationPath))
             {
-                // 既存ファイルがある（作成競合に負けた）: 相手の内容を尊重し、自分の一時ファイルだけ片付ける。
                 TryDeleteTemp(tmpPath);
                 return false;
             }
@@ -114,7 +111,7 @@ internal static class AtomicFileWriter
     private static void TryDeleteTemp(string tmpPath)
     {
         try { if (File.Exists(tmpPath)) File.Delete(tmpPath); }
-        catch { /* best-effort: 残骸は本体に影響しないため無視する */ }
+        catch { }
     }
 
     /// <summary>
@@ -124,13 +121,10 @@ internal static class AtomicFileWriter
     {
         var preamble = encoding.GetPreamble();
         var body = encoding.GetBytes(content);
-        // CreateNew: GUID 名なので通常衝突しないが、万一既存ファイルがあっても他者のファイルを上書きしない。
-        // FileShare.None: フラッシュ完了まで他プロセスに中途半端な内容を読ませない。
         using var stream = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
             bufferSize: 1, FileOptions.None);
         stream.Write(preamble);
         stream.Write(body);
-        // flushToDisk: true で FlushFileBuffers を呼び、Move（rename）より先に実データを永続化する。
         stream.Flush(flushToDisk: true);
     }
 }

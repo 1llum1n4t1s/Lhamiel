@@ -20,9 +20,6 @@ public partial class FileConflictDialog : Window
     private readonly bool _isTwoPane;
     private bool _automationRefreshPending;
 
-    // ダイアログ Close 時にアイコン遅延ロードを停止するためのソース。
-    // ユーザーが大量衝突 (例: 数千件) のダイアログを即座に閉じた場合、
-    // バックグラウンドの SHGetFileInfo 呼び出しが続いて無駄なリソースを消費するのを防ぐ。
     private readonly CancellationTokenSource _iconLoadCts = new();
 
     public FileConflictDialog() : this([], true) { }
@@ -33,7 +30,6 @@ public partial class FileConflictDialog : Window
     {
         _isTwoPane = isTwoPane;
         InitializeComponent();
-        // アクリル代替背景 → 共通枠 → アイコンの順で初期化する（順序は DialogChrome.InitializeDialog が固定）。
         DialogChrome.InitializeDialog(this);
 
         if (conflictGroups.Count == 0)
@@ -47,7 +43,6 @@ public partial class FileConflictDialog : Window
 
         if (isTwoPane)
         {
-            // 2ペインモード（展開時）: エントリを左右に配置
             _columnNames =
             [
                 firstGroup.Entries.Count > 0 ? (Path.GetDirectoryName(firstGroup.Entries[0].FullPath) ?? "") : "",
@@ -58,18 +53,21 @@ public partial class FileConflictDialog : Window
             foreach (var g in conflictGroups)
             {
                 var entries = g.Entries;
+                var groupRows = new List<ConflictRowViewModel>();
                 for (var i = 0; i < entries.Count; i += 2)
                 {
                     var left = new ConflictCellViewModel(entries[i]);
                     var right = i + 1 < entries.Count ? new ConflictCellViewModel(entries[i + 1]) : null;
                     var fileName = i == 0 ? g.ConflictingName : "";
-                    _rows.Add(new ConflictRowViewModel(fileName, g.ConflictingName, left, right) { ShowPath = false });
+                    groupRows.Add(new ConflictRowViewModel(fileName, g.ConflictingName, left, right) { ShowPath = false });
                 }
+                foreach (var row in groupRows)
+                    row.GroupRows = groupRows;
+                _rows.AddRange(groupRows);
             }
         }
         else
         {
-            // 圧縮時: エントリを2つずつ左右に配置（2列グリッド）、グループヘッダーに一括CB
             _columnNames = ["", ""];
 
             _rows = [];
@@ -89,23 +87,20 @@ public partial class FileConflictDialog : Window
                     groupRows.Add(row);
                     _rows.Add(row);
                 }
-                if (groupRows.Count > 0)
-                    groupRows[0].GroupRows = groupRows;
+                foreach (var row in groupRows)
+                    row.GroupRows = groupRows;
             }
         }
 
-        // ヘッダーテキスト + ウィンドウタイトル
         var totalConflicts = conflictGroups.Count;
         var headerStr = App.Text("Conflict.Header", totalConflicts);
         Title = headerStr;
         HeaderText.Text = headerStr;
 
-        // 説明文（展開時と圧縮時で異なる）
         DescriptionText.Text = isTwoPane
             ? App.Text("Conflict.Description.Extract")
             : App.Text("Conflict.Description.Compress");
 
-        // 列ヘッダー（2ペインモードのみ表示）
         if (isTwoPane)
         {
             var leftName = _columnNames[0];
@@ -119,7 +114,6 @@ public partial class FileConflictDialog : Window
             ColumnHeaders.IsVisible = false;
         }
 
-        // リストバインド
         RefreshAutomationNames();
         var application = Avalonia.Application.Current;
         if (application != null)
@@ -129,17 +123,13 @@ public partial class FileConflictDialog : Window
         }
         ConflictList.ItemsSource = _rows;
 
-        // 「全て上書き」ボタン（展開時の2ペインモードのみ表示）
         OverwriteAllButton.IsVisible = isTwoPane;
+        KeepAllButton.IsVisible = !isTwoPane;
 
-        // 同一ファイルスキップ（常に表示）
-        var identicalCount = CountIdenticalFiles(conflictGroups);
+        var identicalCount = isTwoPane ? CountIdenticalFiles(conflictGroups) : CountDuplicates(_rows);
         SkipIdenticalCheckBox.Content = App.Text("Conflict.SkipIdentical", identicalCount);
         SkipIdenticalCheckBox.IsCheckedChanged += (_, _) => ApplySkipIdentical(SkipIdenticalCheckBox.IsChecked == true);
 
-        // ダイアログ表示後にアイコンをバックグラウンドでバッチロードする。
-        // ハンドラを async void にすると例外がフレームワーク側で握り潰されるため
-        // fire-and-forget + ContinueWith で例外をログに残す。
         Opened += (_, _) => _ = LoadAllIconsAsync(_iconLoadCts.Token)
             .ContinueWith(
                 t => Logger.LogException("FileConflictDialog のアイコン遅延ロードに失敗", t.Exception!),
@@ -147,13 +137,6 @@ public partial class FileConflictDialog : Window
                 TaskContinuationOptions.OnlyOnFaulted,
                 TaskScheduler.Default);
 
-        // ダイアログが閉じられた時点でアイコンロードを打ち切り、CTS を破棄する。
-        // Closed は Window のライフサイクル末端で発火するため、ここで Cancel すれば
-        // バックグラウンドの Parallel.ForEachAsync ループが OperationCanceledException で抜ける。
-        //
-        // 冪等化: Avalonia 12 で Window.Close() が複数回呼ばれた場合（OverwriteAll → Close、
-        // 同時に何かが Close 呼ぶ等）に Closed が 2 回発火する経路で、2 回目の Cancel/Dispose が
-        // ObjectDisposedException を投げる懸念がある。例外を握って黙らせる。
         Closed += (_, _) =>
         {
             try
@@ -161,9 +144,9 @@ public partial class FileConflictDialog : Window
                 if (!_iconLoadCts.IsCancellationRequested)
                     _iconLoadCts.Cancel();
             }
-            catch (ObjectDisposedException) { /* 二重 Closed の 2 回目: 既に Dispose 済み */ }
+            catch (ObjectDisposedException) { }
             try { _iconLoadCts.Dispose(); }
-            catch (ObjectDisposedException) { /* 同上 */ }
+            catch (ObjectDisposedException) { }
         };
     }
 
@@ -172,7 +155,6 @@ public partial class FileConflictDialog : Window
     /// </summary>
     private async Task LoadAllIconsAsync(CancellationToken cancellationToken)
     {
-        // SelectMany で配列を行ごとに new するのを避け、単純な foreach で詰める。
         var cells = new List<ConflictCellViewModel>(_rows.Count * 2);
         foreach (var row in _rows)
         {
@@ -180,9 +162,6 @@ public partial class FileConflictDialog : Window
             if (row.Right != null) cells.Add(row.Right);
         }
 
-        // Parallel.ForEachAsync は内部で MaxDegreeOfParallelism を超えない範囲でしか
-        // Task を生成しないため、全 cells 分の Task を事前にリスト化する必要がない。
-        // SemaphoreSlim + Task.Run の自前実装より省メモリかつ簡潔。
         var options = new ParallelOptions
         {
             MaxDegreeOfParallelism = ArchiveProgressHelper.IoBoundParallelism,
@@ -198,7 +177,6 @@ public partial class FileConflictDialog : Window
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // ダイアログ Close によるキャンセルは正常系。エラーログは出さない。
         }
     }
 
@@ -214,7 +192,6 @@ public partial class FileConflictDialog : Window
             ? App.Text("Conflict.ColumnLeft", "")
             : App.Text("Conflict.ColumnRight", "");
 
-        // プレフィックス部分（「現在の場所 」）
         var prefixBlock = new TextBlock
         {
             Text = prefix,
@@ -222,7 +199,6 @@ public partial class FileConflictDialog : Window
             VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
         };
 
-        // フォルダ名をクリック可能なリンクにする
         var linkBlock = new TextBlock
         {
             Text = folderName,
@@ -235,12 +211,11 @@ public partial class FileConflictDialog : Window
         ToolTip.SetTip(linkBlock, path);
         linkBlock.PointerPressed += (_, e) =>
         {
-            e.Handled = true; // チェックボックスへの伝播を防止
+            e.Handled = true;
             if (Directory.Exists(path))
                 FolderOpener.OpenFolder(path);
         };
 
-        // フォルダ名が長い場合に改行するよう WrapPanel を使用
         var panel = new Avalonia.Controls.WrapPanel
         {
             Children = { prefixBlock, linkBlock }
@@ -248,7 +223,7 @@ public partial class FileConflictDialog : Window
 
         var checkBox = new CheckBox { Content = panel };
         AutomationProperties.SetName(checkBox, App.Text(isLeft ? "Conflict.ColumnLeft" : "Conflict.ColumnRight", path));
-        checkBox.IsCheckedChanged += (_, _) => SetAllInColumn(isLeft, checkBox.IsChecked == true);
+        checkBox.IsCheckedChanged += (_, _) => SetAllInColumn(_rows, isLeft, checkBox.IsChecked == true);
         Grid.SetColumn(checkBox, column);
         return checkBox;
     }
@@ -257,8 +232,6 @@ public partial class FileConflictDialog : Window
     {
         if (_automationRefreshPending) return;
         _automationRefreshPending = true;
-        // ロケール辞書の差し替え通知は App の active locale 確定より先に発生する。
-        // 一連のリソース更新後に読み直し、同時に remove/add の多重通知をまとめる。
         Dispatcher.UIThread.Post(() =>
         {
             _automationRefreshPending = false;
@@ -289,7 +262,6 @@ public partial class FileConflictDialog : Window
 
     private string GetCellAutomationName(ConflictCellViewModel cell, bool isLeft)
     {
-        // 圧縮時は全候補が圧縮元なので、左右の役割ではなく元のフォルダーで区別する。
         var location = App.Text(_isTwoPane && !isLeft ? "Conflict.ColumnRight" : "Conflict.ColumnLeft", cell.FullPathDisplay);
         return $"{cell.Entry.RelativePath} — {location}";
     }
@@ -297,9 +269,9 @@ public partial class FileConflictDialog : Window
     /// <summary>
     /// 列全体を一括チェック/アンチェック
     /// </summary>
-    private void SetAllInColumn(bool isLeft, bool isChecked)
+    internal static void SetAllInColumn(IEnumerable<ConflictRowViewModel> rows, bool isLeft, bool isChecked)
     {
-        foreach (var row in _rows)
+        foreach (var row in rows.Where(r => r.IsVisible))
         {
             var cell = isLeft ? row.Left : row.Right;
             if (cell != null)
@@ -321,6 +293,7 @@ public partial class FileConflictDialog : Window
         foreach (var row in _rows)
         {
             row.IsVisible = true;
+            if (row.GroupRows != null) ConflictRowViewModel.MoveHeader(row.GroupRows);
             if (row.Left != null) row.Left.IsSelected = true;
             if (row.Right != null) row.Right.IsSelected = false;
         }
@@ -328,52 +301,35 @@ public partial class FileConflictDialog : Window
     }
 
     /// <summary>
-    /// ユーザーが選択したファイルのリストを返す。
-    /// 同じ行で両方選択されたファイルは自動的にリネームされる。
+    /// すべて残す（圧縮用）: チェックボックスやスキップの状態に関係なく、全ファイルを選択して即確定する。
+    /// 同じ名前になる2件目以降には番号が付く。
     /// </summary>
-    public List<(string fullPath, string relativePath)> GetSelectedFiles()
+    private void KeepAllButton_Click(object? sender, RoutedEventArgs e)
+    {
+        KeepAll(_rows);
+        Close(FileConflictResult.Continue);
+    }
+
+    internal static void KeepAll(IReadOnlyList<ConflictRowViewModel> rows)
+    {
+        SkipDuplicates(rows, skip: false);
+        foreach (var cell in rows.SelectMany(r => r.Cells))
+            cell.IsSelected = true;
+    }
+
+    /// <summary>
+    /// ユーザーが選択したファイルのリストを返す（relativePath は元の競合名）。
+    /// 複数選択の番号付けは呼び出し側が <see cref="ConflictNameResolver"/> で行う。
+    /// </summary>
+    public List<(string fullPath, string relativePath)> GetSelectedFiles() => SelectFiles(_rows);
+
+    internal static List<(string fullPath, string relativePath)> SelectFiles(IEnumerable<ConflictRowViewModel> rows)
     {
         var result = new List<(string fullPath, string relativePath)>();
-        var usedPaths = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var row in _rows)
+        foreach (var row in rows)
         {
-            var selected = new List<ConflictCellViewModel>();
-            if (row.Left is { IsSelected: true }) selected.Add(row.Left);
-            if (row.Right is { IsSelected: true }) selected.Add(row.Right);
-
-            if (selected.Count == 0) continue;
-
-            var baseName = row.GroupName;
-
-            // このグループで初めてのファイルならオリジナル名を使用
-            var startIndex = 0;
-            if (!usedPaths.ContainsKey(baseName))
-            {
-                usedPaths[baseName] = 1;
-                result.Add((selected[0].Entry.FullPath, baseName));
-                startIndex = 1;
-            }
-
-            // 2番目以降（または既にオリジナル名が使われている場合は全部）をリネーム
-            for (var i = startIndex; i < selected.Count; i++)
-            {
-                var (stem, ext) = ArchiveCompressor.SplitStemAndExtension(Path.GetFileName(baseName));
-                var dir = Path.GetDirectoryName(baseName) ?? "";
-                var counter = usedPaths.GetValueOrDefault(baseName, 1);
-                string newPath;
-                do
-                {
-                    newPath = string.IsNullOrEmpty(dir)
-                        ? $"{stem}_{counter}{ext}"
-                        : Path.Combine(dir, $"{stem}_{counter}{ext}");
-                    counter++;
-                } while (usedPaths.ContainsKey(newPath));
-
-                usedPaths[baseName] = counter;
-                usedPaths[newPath] = 1;
-                result.Add((selected[i].Entry.FullPath, newPath));
-            }
+            if (row.Left is { IsSelected: true } left) result.Add((left.Entry.FullPath, row.GroupName));
+            if (row.Right is { IsSelected: true } right) result.Add((right.Entry.FullPath, row.GroupName));
         }
 
         return result;
@@ -381,15 +337,13 @@ public partial class FileConflictDialog : Window
 
     /// <summary>
     /// 2つのエントリが同一ファイルかどうかを判定する。
-    /// 片方のサイズが 0（アーカイブ内ファイルでサイズ不明）の場合は日付のみで比較。
+    /// サイズが等しく、更新日時が秒単位で一致すれば同一とみなす。
     /// </summary>
     private static bool AreEntriesIdentical(FileConflictEntry a, FileConflictEntry b)
     {
-        // サイズが異なれば確実に非同一
         if (a.FileSize != b.FileSize)
             return false;
 
-        // 日時は秒単位（切り捨て）で比較（ZIP は偶数秒精度、7z は100ns精度などの差を吸収）
         var aDate = new DateTime(a.LastModified.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond);
         var bDate = new DateTime(b.LastModified.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond);
         return aDate == bDate;
@@ -400,35 +354,86 @@ public partial class FileConflictDialog : Window
     /// </summary>
     private void ApplySkipIdentical(bool skip)
     {
-        // visibleCount を foreach 中に積算して二重走査（O(2N) → O(N)）を避ける
-        var visibleCount = 0;
-        foreach (var row in _rows)
+        if (_isTwoPane)
+            SkipIdenticalRows(_rows, skip);
+        else
+            SkipDuplicates(_rows, skip);
+
+        var displayCount = _rows.Count(r => r.IsVisible && r.HasFileName);
+        var headerStr = App.Text("Conflict.Header", displayCount);
+        HeaderText.Text = headerStr;
+        Title = headerStr;
+    }
+
+    internal static void SkipIdenticalRows(IReadOnlyList<ConflictRowViewModel> rows, bool skip)
+    {
+        foreach (var row in rows)
         {
             if (row.Left == null || row.Right == null)
-            {
-                if (row.IsVisible) visibleCount++;
                 continue;
-            }
 
             if (AreEntriesIdentical(row.Left.Entry, row.Right.Entry))
             {
                 row.IsVisible = !skip;
                 if (skip)
                 {
-                    // 非表示にする行はチェックもOFFに
                     row.Left.IsSelected = false;
                     row.Right.IsSelected = false;
                 }
             }
-
-            if (row.IsVisible) visibleCount++;
         }
 
-        // ヘッダーの件数を更新（表示中の行数 = 衝突ファイル数）
-        var displayCount = skip ? visibleCount : _rows.Count;
-        var headerStr = App.Text("Conflict.Header", displayCount);
-        HeaderText.Text = headerStr;
-        Title = headerStr;
+        foreach (var group in rows.Select(r => r.GroupRows).OfType<List<ConflictRowViewModel>>().Distinct())
+            ConflictRowViewModel.MoveHeader(group);
+    }
+
+    /// <summary>
+    /// 圧縮用。グループ内で先に出たファイルと同じものを対象から外し、先頭の1件を選択して残す。
+    /// 残りが1件だけになったグループは選ぶものが無いので隠す。
+    /// </summary>
+    internal static void SkipDuplicates(IReadOnlyList<ConflictRowViewModel> rows, bool skip)
+    {
+        foreach (var group in rows.Select(r => r.GroupRows).OfType<List<ConflictRowViewModel>>().Distinct())
+        {
+            var cells = group.SelectMany(r => r.Cells).ToList();
+            foreach (var cell in cells)
+                cell.IsSkipped = false;
+            if (skip)
+            {
+                foreach (var (first, duplicate) in FindDuplicates(cells))
+                {
+                    duplicate.IsSkipped = true;
+                    duplicate.IsSelected = false;
+                    first.IsSelected = true;
+                }
+            }
+
+            var hasChoice = cells.Count(c => !c.IsSkipped) > 1;
+            foreach (var row in group)
+                row.IsVisible = !skip || (hasChoice && row.Cells.Any(c => !c.IsSkipped));
+            ConflictRowViewModel.MoveHeader(group);
+        }
+    }
+
+    private static int CountDuplicates(IEnumerable<ConflictRowViewModel> rows)
+        => rows.Select(r => r.GroupRows).OfType<List<ConflictRowViewModel>>().Distinct()
+            .Sum(group => FindDuplicates([.. group.SelectMany(r => r.Cells)]).Count);
+
+    /// <summary>先に出たものと同じファイルの組を返す。フォルダーは中身を比べられないので同じとみなさない。</summary>
+    private static List<(ConflictCellViewModel First, ConflictCellViewModel Duplicate)> FindDuplicates(
+        List<ConflictCellViewModel> cells)
+    {
+        var result = new List<(ConflictCellViewModel, ConflictCellViewModel)>();
+        var kept = new List<ConflictCellViewModel>();
+        foreach (var cell in cells)
+        {
+            var first = kept.Find(k => AreEntriesIdentical(k.Entry, cell.Entry));
+            if (first is null || Directory.Exists(cell.Entry.FullPath) || Directory.Exists(first.Entry.FullPath))
+                kept.Add(cell);
+            else
+                result.Add((first, cell));
+        }
+        return result;
     }
 
     private static int CountIdenticalFiles(List<FileConflictGroup> groups)
@@ -442,17 +447,18 @@ public partial class FileConflictDialog : Window
         return count;
     }
 
-    // ── Static helpers ──
-
     /// <summary>
     /// バックグラウンドスレッドから競合ダイアログを表示する。
     /// </summary>
     /// <param name="groups">表示する衝突グループのリスト</param>
     /// <param name="parentWindow">親ウィンドウ。null の場合はダイアログを表示せず全件選択で返す</param>
     /// <param name="isTwoPane">true: 左右2ペイン（展開時）、false: 縦1列（圧縮時）</param>
+    /// <param name="cancellationToken">処理の取消。進捗窓を閉じた後に、閉じた窓を親にして開かないようにする。</param>
+    /// <exception cref="OperationCanceledException">開く前に取り消されていたとき。</exception>
     public static async Task<(FileConflictResult result, List<(string fullPath, string relativePath)> selectedFiles)>
-        ShowFromBackgroundAsync(List<FileConflictGroup> groups, Window? parentWindow, bool isTwoPane = true)
+        ShowFromBackgroundAsync(List<FileConflictGroup> groups, Window? parentWindow, bool isTwoPane = true, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (parentWindow == null)
         {
             var allFiles = groups.SelectMany(g => g.Entries.Select(e => (e.FullPath, e.RelativePath))).ToList();
@@ -461,6 +467,7 @@ public partial class FileConflictDialog : Window
 
         return await Dispatcher.UIThread.InvokeAsync(async () =>
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var dialog = new FileConflictDialog(groups, isTwoPane);
             var result = await dialog.ShowDialog<FileConflictResult?>(parentWindow) ?? FileConflictResult.Cancel;
             var selectedFiles = result == FileConflictResult.Continue
@@ -471,17 +478,15 @@ public partial class FileConflictDialog : Window
     }
 }
 
-// ── ViewModels ──
-
 /// <summary>
 /// 1行 = 1つの競合ファイル名。左右にセルを持つ。
 /// </summary>
 public class ConflictRowViewModel : ObservableObject
 {
     /// <summary>
-    /// 表示用ファイル名（グループの先頭行のみ設定、2行目以降は空）
+    /// 表示用ファイル名（グループの見出し行のみ設定、他の行は空）
     /// </summary>
-    public string FileName { get; }
+    public string FileName { get; private set; }
 
     /// <summary>
     /// リネーム用のグループ名（常にファイル名を保持）
@@ -490,6 +495,7 @@ public class ConflictRowViewModel : ObservableObject
 
     public ConflictCellViewModel? Left { get; }
     public ConflictCellViewModel? Right { get; }
+    internal IEnumerable<ConflictCellViewModel> Cells => new[] { Left, Right }.OfType<ConflictCellViewModel>();
     public bool HasLeft => Left != null;
     public bool HasRight => Right != null;
     public bool HasFileName => !string.IsNullOrEmpty(FileName);
@@ -521,13 +527,36 @@ public class ConflictRowViewModel : ObservableObject
         set
         {
             if (!SetProperty(ref _isGroupSelected, value)) return;
-            // グループ内の全セルを連動
             if (GroupRows == null) return;
-            foreach (var row in GroupRows)
+            foreach (var row in GroupRows.Where(r => r.IsVisible))
             {
-                if (row.Left != null) row.Left.IsSelected = value;
-                if (row.Right != null) row.Right.IsSelected = value;
+                foreach (var cell in row.Cells.Where(c => !c.IsSkipped))
+                    cell.IsSelected = value;
             }
+        }
+    }
+
+    /// <summary>
+    /// 見出しと一括チェックを、グループ内で最初に表示されている行へ移す（チェック状態は引き継ぐ）。
+    /// </summary>
+    internal static void MoveHeader(List<ConflictRowViewModel> group)
+    {
+        var current = group.FirstOrDefault(r => r.HasFileName);
+        var next = group.FirstOrDefault(r => r.IsVisible);
+        if (current == null || next == null || current == next) return;
+
+        next.FileName = current.FileName;
+        next.ShowGroupCheckBox = current.ShowGroupCheckBox;
+        next._isGroupSelected = current._isGroupSelected;
+        current.FileName = "";
+        current.ShowGroupCheckBox = false;
+        foreach (var row in new[] { current, next })
+        {
+            row.OnPropertyChanged(nameof(FileName));
+            row.OnPropertyChanged(nameof(HasFileName));
+            row.OnPropertyChanged(nameof(ShowGroupCheckBox));
+            row.OnPropertyChanged(nameof(ShowGroupLabel));
+            row.OnPropertyChanged(nameof(IsGroupSelected));
         }
     }
 
@@ -557,6 +586,10 @@ public partial class ConflictCellViewModel : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
+    /// <summary>同じファイルが先にあるため対象から外したか（圧縮のみ）。</summary>
+    [ObservableProperty]
+    private bool _isSkipped;
+
     [ObservableProperty]
     private string _automationName = "";
 
@@ -577,7 +610,6 @@ public partial class ConflictCellViewModel : ObservableObject
     public ConflictCellViewModel(FileConflictEntry entry)
     {
         Entry = entry;
-        // Icon は遅延ロード。コンストラクタでは null のまま返し、後段で LoadIconAsync を呼ぶ。
     }
 
     /// <summary>

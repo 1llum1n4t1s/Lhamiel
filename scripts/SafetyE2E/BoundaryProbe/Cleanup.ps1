@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][ValidateSet('before','after')][string]$Phase)
 
-# 検証済みの作業対象だけを標準APIで削除する。
 function Remove-LocalWorkItem {
     param([string[]]$LiteralPath, [string]$AllowedRoot, [switch]$IgnoreMissing, [switch]$AllowLeafJunction)
     if ([string]::IsNullOrWhiteSpace($AllowedRoot) -or -not [IO.Path]::IsPathRooted($AllowedRoot)) { throw 'Cleanup root must be absolute.' }

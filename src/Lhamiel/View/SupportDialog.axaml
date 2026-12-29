@@ -20,7 +20,6 @@
                     TintColor="{DynamicResource Color.Window}" />
             </ExperimentalAcrylicBorder.Material>
         </ExperimentalAcrylicBorder>
-        <!-- 白いデスクトップが透けても文字とのコントラストを保つテーマ色のスクリム -->
         <Border
             Background="{DynamicResource Brush.Window}"
             IsHitTestVisible="False"
@@ -43,7 +42,6 @@
                     <Grid Grid.Row="2" ColumnDefinitions="*,12,*">
                         <StackPanel Grid.Column="0" Spacing="5">
                             <TextBlock FontSize="13" FontWeight="SemiBold" Text="{DynamicResource Text.Support.Name}" />
-                            <!--  読み上げ名は表示ラベルと同じローカライズ文言を使う (17 言語の切替に追従)  -->
                             <TextBox x:Name="NameBox" AutomationProperties.Name="{DynamicResource Text.Support.Name}" MaxLength="100" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Spacing="5">

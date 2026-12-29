@@ -35,8 +35,6 @@ internal class CancellableProgress<T>(Action<T> handler, CancellationToken token
         }
         catch (Exception ex)
         {
-            // handler 内の例外がネイティブコールバック（7z.dll）に伝搬すると P/Invoke 境界を越える未定義動作になる。
-            // ここで必ず吸収してログに残す。ただしキャンセル時は Report.Cancel で伝える。
             Logger.Log($"進捗コールバック内で例外が発生しました（吸収）: {ex.Message}", LogLevel.Warning);
             if (token.IsCancellationRequested && value is Report report2)
                 report2.Cancel = true;
@@ -48,7 +46,5 @@ internal class CancellableProgress<T>(Action<T> handler, CancellationToken token
     /// </summary>
     public void Dispose()
     {
-        // 現時点では特別な解放処理は不要だが、IDisposableを実装することで
-        // 利用側での明示的なクリーンアップを可能にする
     }
 }

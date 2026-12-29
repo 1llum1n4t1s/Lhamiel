@@ -25,7 +25,7 @@ public sealed class SettingsLoadFailureTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_directory, recursive: true); }
-        catch (Exception) { /* 隔離フォルダーごと終了時に片付く */ }
+        catch (Exception) { }
     }
 
     private string SettingsPath => Path.Combine(_directory, "settings.json");
@@ -56,22 +56,6 @@ public sealed class SettingsLoadFailureTests : IDisposable
     {
         Directory.CreateDirectory(Path.GetDirectoryName(LegacyPath)!);
         new Settings { Theme = theme, IgnoreUpdateTag = "legacy-tag" }.SaveTo(LegacyPath);
-    }
-
-    // === 新位置の読込み（不存在 / 正常 / 読めない） ===
-
-    [Fact]
-    public void LoadFromPath_MissingFile_ReportsCreated()
-    {
-        Assert.Equal(SettingsLoadStatus.Created, Load().Status);
-    }
-
-    [Fact]
-    public void LoadFromPath_MissingFile_WritesTheDefaultsFile()
-    {
-        Load();
-
-        Assert.True(File.Exists(SettingsPath));
     }
 
     [Fact]
@@ -144,7 +128,6 @@ public sealed class SettingsLoadFailureTests : IDisposable
     {
         WriteSavedSettings("Dark");
         var holder = new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.None);
-        // スレッドプールの混雑に左右されないよう専用スレッドで解放し、開始を確認してから読み込む。
         using var started = new ManualResetEventSlim(false);
         var releaser = new Thread(() =>
         {
@@ -201,25 +184,14 @@ public sealed class SettingsLoadFailureTests : IDisposable
         Assert.Equal((SettingsLoadStatus.Unreadable, true), (result.Status, Directory.Exists(SettingsPath)));
     }
 
-    // === 旧位置（実行ディレクトリ）からの引き継ぎ ===
-
     [Fact]
-    public void LoadFromPath_LegacyOnly_LoadsTheLegacyValues()
+    public void LoadFromPath_LegacyOnly_LoadsTheLegacyValuesAndMovesTheFile()
     {
         WriteLegacySettings("Dark");
 
         var result = Load();
 
         Assert.Equal((SettingsLoadStatus.Loaded, "Dark"), (result.Status, result.Settings.Theme));
-    }
-
-    [Fact]
-    public void LoadFromPath_LegacyOnly_MovesTheFileToTheNewLocation()
-    {
-        WriteLegacySettings("Dark");
-
-        Load();
-
         Assert.Equal((true, false), (File.Exists(SettingsPath), File.Exists(LegacyPath)));
     }
 
@@ -229,7 +201,6 @@ public sealed class SettingsLoadFailureTests : IDisposable
         WriteLegacySettings("Dark");
 
         SettingsLoadResult result;
-        // 読めるが移動・削除できない形（FileShare.Delete なし）で旧ファイルを開く。
         using (new FileStream(LegacyPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             result = Load();
@@ -292,7 +263,6 @@ public sealed class SettingsLoadFailureTests : IDisposable
     {
         WriteLegacySettings("Dark");
         var before = File.ReadAllText(LegacyPath);
-        // 親フォルダーが無い新位置への作成は、TryCreateNew が本当に例外を投げる。
         var unreachable = Path.Combine(_directory, "missing-parent", "settings.json");
 
         var error = Settings.AdoptLegacySettingsFile(LegacyPath, unreachable);
@@ -325,7 +295,6 @@ public sealed class SettingsLoadFailureTests : IDisposable
         var result = WithHooks(
             new Settings.LoadFileHooks(AdoptLegacy: (_, settingsPath) =>
             {
-                // 失敗した直後に、別プロセスが新位置を作った。
                 new Settings { Theme = "Light" }.SaveTo(settingsPath);
                 return new IOException("競合");
             }),
@@ -342,7 +311,6 @@ public sealed class SettingsLoadFailureTests : IDisposable
         var result = WithHooks(
             new Settings.LoadFileHooks(AdoptLegacy: (legacyPath, _) =>
             {
-                // 失敗した直後に、旧ファイルも別プロセスに消された。引き継ぐ物は無い。
                 File.Delete(legacyPath);
                 return new IOException("競合");
             }),
@@ -350,8 +318,6 @@ public sealed class SettingsLoadFailureTests : IDisposable
 
         Assert.Equal((SettingsLoadStatus.Created, true), (result.Status, File.Exists(SettingsPath)));
     }
-
-    // === 既定値ファイルの新規作成（競合・失敗） ===
 
     [Fact]
     public void LoadFromPath_DefaultCreationLosesRace_AdoptsWinnersFileWithSingleCreateAttempt()
@@ -373,7 +339,6 @@ public sealed class SettingsLoadFailureTests : IDisposable
     [Fact]
     public void LoadFromPath_DefaultCreationLosesRaceAndWinnersFileIsUnreadable_IsUnreadable()
     {
-        // 勝った側の「ファイル」が読めない（ここではフォルダー）。
         var result = WithHooks(
             new Settings.LoadFileHooks(
                 CreateNew: (path, _) =>
@@ -406,12 +371,9 @@ public sealed class SettingsLoadFailureTests : IDisposable
         Assert.Equal((SettingsLoadStatus.Created, false), (result.Status, File.Exists(SettingsPath)));
     }
 
-    // === .lhaignore の初期化・移行との順序 ===
-
     [Fact]
     public void LoadWithStatusFrom_LegacyPatternsWithContextMenuMigration_MigratesPatternsToLhaignore()
     {
-        // 旧 AddToContextMenu の移行保存が .lhaignore の初期化より先に走っても、旧パターンを失わない。
         File.WriteAllText(SettingsPath, """{ "AddToContextMenu": true, "ExcludedFilePatterns": ["old.tmp", "foo[1].log"] }""");
 
         var result = LoadWithLhaignore();
@@ -447,7 +409,6 @@ public sealed class SettingsLoadFailureTests : IDisposable
     public void LoadWithStatusFrom_LegacyPatternsAndCreationBlocked_KeepsLegacyInMemoryAndJson()
     {
         File.WriteAllText(SettingsPath, """{ "AddToContextMenu": true, "ExcludedFilePatterns": ["old.tmp"] }""");
-        // .lhaignore の親パスをファイルにして作成を失敗させる。
         File.WriteAllText(Path.Combine(_directory, "data"), "x");
 
         var result = LoadWithLhaignore();
@@ -473,25 +434,14 @@ public sealed class SettingsLoadFailureTests : IDisposable
             (result.Status, File.Exists(LhaignorePath), Directory.Exists(Path.GetDirectoryName(LhaignorePath))));
     }
 
-    // === 部分的な破損の回収・旧キーの移行・破損の退避 ===
-
     [Fact]
-    public void LoadFromPath_PartiallyBrokenFile_LoadsTheRecoveredValues()
+    public void LoadFromPath_PartiallyBrokenFile_LoadsTheRecoveredValuesWithoutQuarantine()
     {
         File.WriteAllText(SettingsPath, """{ "Theme": 5, "Locale": "ja_JP" }""");
 
         var result = Load();
 
         Assert.Equal((SettingsLoadStatus.Loaded, "ja_JP"), (result.Status, result.Settings.Locale));
-    }
-
-    [Fact]
-    public void LoadFromPath_PartiallyBrokenFile_IsNotQuarantined()
-    {
-        File.WriteAllText(SettingsPath, """{ "Theme": 5, "Locale": "ja_JP" }""");
-
-        Load();
-
         Assert.Equal((true, 0), (File.Exists(SettingsPath), Directory.GetFiles(_directory, "*.bak").Length));
     }
 
@@ -509,20 +459,11 @@ public sealed class SettingsLoadFailureTests : IDisposable
     }
 
     [Fact]
-    public void LoadFromPath_CorruptJson_ReportsCorruptReset()
+    public void LoadFromPath_CorruptJson_ReportsCorruptResetAndMovesTheFileToATimestampedBackup()
     {
         File.WriteAllText(SettingsPath, "{ not json");
 
         Assert.Equal(SettingsLoadStatus.CorruptReset, Load().Status);
-    }
-
-    [Fact]
-    public void LoadFromPath_CorruptJson_MovesTheFileToATimestampedBackup()
-    {
-        File.WriteAllText(SettingsPath, "{ not json");
-
-        Load();
-
         Assert.Equal(
             (false, 1),
             (File.Exists(SettingsPath), Directory.GetFiles(_directory, "settings.json.corrupt_*.bak").Length));
@@ -547,7 +488,6 @@ public sealed class SettingsLoadFailureTests : IDisposable
     {
         File.WriteAllText(SettingsPath, "{ broken");
         var timestamp = new DateTime(2026, 11, 25, 1, 2, 3, 456);
-        // 退避先と同名のフォルダーがあると Move も Copy も失敗する。次の段（Delete）へ進むことを確かめる。
         Directory.CreateDirectory(SettingsPath + ".corrupt_20261125010203_456.bak");
 
         var message = Settings.QuarantineCorruptSettingsFile(SettingsPath, timestamp, "元のエラー");
